@@ -5297,6 +5297,23 @@ int main() {
                 unsigned(applied),unsigned(session.hp()));
         }
         g_stage_carry.reset();g_stage_arrival.reset();
+        // DIAGNOSTIC only (slice checks from a diagnostic boot): story flags in
+        // diagnostic_flags_01516.txt (hex numbers) are set once, at the first
+        // stage load. Not a retail state; every use is traced as CANDIDATE.
+        {
+            static bool diagnostic_flags_done=false;
+            if(!diagnostic_flags_done){
+                diagnostic_flags_done=true;
+                if(FILE* f=std::fopen("sdmc:/3ds/Legends3DS/diagnostic_flags_01516.txt","r")){
+                    unsigned flag=0,count=0;
+                    while(std::fscanf(f,"%x",&flag)==1&&count<256){
+                        if(flag<l3::kL3StoryFlagBytes*8u){session.set_story_flag(uint16_t(flag),true);++count;}
+                    }
+                    std::fclose(f);
+                    hardware_test_trace("# diagnostic_flags,count=%u,stage=%u,evidence=CANDIDATE_DIAGNOSTIC_STATE",count,unsigned(g_stage));
+                }
+            }
+        }
         auto player_track=l3::pbd_main_body_track_begin(animation,
             session.compat_player().bytes[0xAC], session.compat_player().bytes[0xA4]);
 
