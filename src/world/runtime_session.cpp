@@ -2205,7 +2205,7 @@ void RuntimeSession::spawn_st03_object_set(uint8_t n){
         const bool trapped=stage_==9&&r.family==0x20&&r.object_class==0x13&&r.subtype==1;
         st09_trapped_[r.slot].reset();st09_trapped_ticks_[r.slot]={};
         if(trapped){St09TrappedMan man;man.message_0c=r.word_08[0];st09_trapped_[r.slot]=man;st03_objects_[r.slot].w.flags_00|=2u;
-            st03_objects_[r.slot].check_box={{-32,32,-32,32,-32,0}};}   // 0x8011DF4C
+            st03_objects_[r.slot].check_box={{-32,32,-32,32,-32,32}};}   // +0x10 = 0x8011DF58 (+0x78 0x8011DF4C is the floor bounds)
         if(r.family==0x60){   // 0x8002F9C4 on the family-0x60 row: one-part static mesh (no banks)
             st03_static_pose_[r.slot].reset();
             budget+=m.decoded_bytes;m={};st03_model_class_[r.slot]=0xFF;

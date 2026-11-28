@@ -26,7 +26,7 @@ constexpr uint32_t kSt09TrappedManBox = 0x8011DF64u;   // {min x, min z, width, 
 // actions 0x8011DF40: 0 0x801080B8 (ported), 1 0x80108384 and
 // 2 0x80108430 (event 0x17's rescue and exit; reported).
 // Init: request 20, +0x34A from 0x8007FE50, target (22789, 0, 9890) at
-// +0x37C..+0x380, +0x6E = 128, check box 0x8011DF4C, floor bounds 0x8011DF58.
+// +0x37C..+0x380, +0x6E = 128, check box +0x10 = 0x8011DF58, floor bounds +0x78 = 0x8011DF4C.
 // Tick: 0x80051B68(work, 3, -1, 0) registers the talk (kind 3), the hit
 // proxy 0x800341BC (+0x348 bit 1; not ported: shots at him), shadow 48/512.
 // Action 0 phase 0: phase 1, request 20, timer +0x34C = 60. Phase 1, each
