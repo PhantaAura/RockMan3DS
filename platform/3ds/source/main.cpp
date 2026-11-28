@@ -6569,6 +6569,17 @@ int main() {
                 }
                 if(!g_game_over_freeze)session.tick(in,g_actor_rng.admitted()&&!g_source_scene_rng_replay?&g_actor_rng:nullptr);
                 if(!g_game_over_freeze&&session.stage()==9){
+                    {   // The 0x800411DC gates (talk): +0x174 & 0xC0, +0x177, held & action, +0x74.
+                        const auto& pb=session.compat_player().bytes;
+                        const uint32_t key=(uint32_t(pb[0x174])<<24)|(uint32_t(pb[0x177])<<16)|(uint32_t(pb[0x74])<<8)|
+                            ((uint32_t(pb[0x11C]|(pb[0x11D]<<8))&uint32_t(pb[0x136]|(pb[0x137]<<8)))?1u:0u);
+                        static uint32_t key_was=0xFFFFFFFFu;
+                        if(key!=key_was)hardware_test_trace("# st09_action_gates,frame=%lu,b174=%02x,b177=%02x,b74=%02x,held=%04x,action=%04x,npc=%d",
+                            (unsigned long)session.frame_counter(),unsigned(pb[0x174]),unsigned(pb[0x177]),unsigned(pb[0x74]),
+                            unsigned(pb[0x11C]|(pb[0x11D]<<8)),unsigned(pb[0x136]|(pb[0x137]<<8)),
+                            session.player_check_npc()?int(*session.player_check_npc()):-1);
+                        key_was=key;
+                    }
                     for(size_t i=0;i<session.st09_trapped().size();++i){
                         if(!session.st09_trapped()[i])continue;
                         const auto& t=session.st09_trapped_ticks()[i];const auto& m=*session.st09_trapped()[i];
