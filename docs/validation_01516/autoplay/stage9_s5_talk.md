@@ -10,7 +10,8 @@ Diagnostic boot (PROCESS.md slice check), not a story state:
 - FLAGS=stage9_s5_talk.flags: area 0's region-0 defeat flags 0x611..0x621
   (class 20/03 and 20/19), so E0/00 spawns none of them (CANDIDATE state:
   the fight itself is verified separately, run64: 0x613, 0x61A..0x621).
-- Route stage9_s5_talk.txt: talk (ffffd 1), wait for flag 12.
+- Route stage9_s5_talk.txt: three A taps (the talk; ffffd only advances an
+  open dialogue), then ffffd 1 (advance) and wait for flag 12.
 - Oracle m3_11 (after the event): player (22626, -577, 7563) facing 2401
   (event 0x17's end target), man at his exit (22789, -385, 9883).
 Expected: st09_trapped_man flag=1548 (0x60C), st03_event8 event=23 states
