@@ -23,7 +23,8 @@ One page. The full log of this checkpoint is in
   defeated, flags 0x61A..0x621, 0x613), run71 slice (diagnostic ST09 boot at
   the oracle's talk spot, defeat flags preset): talk -> 0x60C -> event 0x17
   -> 0x60D -> flag 12 -> 0x397. The fight needs tutorial-boss e9e7cae (actor
-  floor/wall). Next: S6, and the full S5 route at the milestone run (the man
+  floor/wall). Next: S6 (starting point, saves m3_11..m3_13, flags, events 0x60/0x61:
+  STAGE_LOADING.md "S6 starting point"), and the full S5 route at the milestone run (the man
   stands on a raised level, y -577; the approach is not routed yet).
 - **shared systems** (`claude/tutorial-boss-4a9127`): collision — the original
   contact-list rule (0x8003A3B4), the ST0C gate swap and sloped diagonals

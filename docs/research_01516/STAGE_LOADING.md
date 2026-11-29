@@ -700,3 +700,38 @@ owner (likely the area-0 E0 objects E0/21 or E0/2F) and port them.
 - Open: the man is not drawn (slot live, drawn=0); window 4 uses the slot-0
   dialogue; action 2's hops (no floor pass); the full route's approach to
   the raised level; ST09 functions 0x80119074 / 0x80119390 (unported).
+
+## S6 starting point (handoff, 2026-11-28)
+
+Roadmap: docs/validation_01516/M3_ROADMAP.md "S6 — Reward, Roll's
+workshop, Citizen's Card". Oracle saves: start `m3_11_st09_husband_saved`,
+`m3_12_st04_mine_parts_kit` (after the reward), `m3_13_st03_citizen_card`
+(after events 0x60/0x61). Load them with `savestate op=load slot=10` after
+the oracle has booted (copy the .pst to slot 10 first; back up and restore
+slot 10; see the commands in this file's S5 notes / PSXRECOMP_ORACLE.md).
+
+State after S5 (what S6 starts from): flags 0xE (junk shop Yes), 0x16
+(ruin visited), 0xC, 0x397 (event 0x17), 0x60D, area-0 defeat flags
+0x611..0x621 as fought. Player leaves stage 9 by the entrance door back to
+ST03 area 2.
+
+S6 pieces and where they start:
+1. Junk shop reward (stage 4 area 1, ST04_01): `st04_area1_setup_step`
+   (source_st04.h) already picks object set 6 when flag 12 is set (the man
+   back home) — set 6's records and the man's talk are not ported. The
+   reward gives the Mine Parts Kit (item 0x2F3) and sets 0x22, 0x24: the
+   item/key-item inventory is not ported (shop/menu owners: shared-systems
+   session's Data/shop work).
+2. ST03 area 2: Roll and Data at the support car ((5870,19954) /
+   (6078,19844)); the crash-site objects are gone. Talking to Roll starts
+   **event 0x60** (EXE event table 0x80089024 -> ST03 handler 0x80104B80):
+   sets 0x1A, 0x45, then Roll's workshop (main phase 0505..07, the
+   development menu, Yes/No "explain again"). Cook it with
+   `cook_cutscene.py --event 96 --stage 3` like event 8 / 0x17.
+3. **Event 0x61** (ST03 handler 0x80104FF4): the officer brings the
+   Citizen's Card (0x23, 0x46).
+Tools that already exist: the ST03 event-8 step framework (source_st03_event8,
+reused for ST09 event 0x17 via St03Event8::event), object sets via
+stage.l3sd, tools/azahar_run.sh with STAGE= / FLAGS= for slice checks
+(stage9_s5_talk.md is the template), the function coverage list
+(FUNCTION_COVERAGE.md, ST03 and ST04 sections).
