@@ -78,8 +78,14 @@ EXTRA_STAGES={
     # and m3_26 (area 2). Areas 3..8 use their own containers, not
     # identified yet (None: map data only).
     3:{'container':'ST03.BIN','areas':('ST03_00.BIN','ST03_00.BIN','ST03_00.BIN',None,None,None,None,None,None),
-       'ebd':{0:r'..\EMBIN\ST03_00A.EBD',1:r'..\EMBIN\ST03_00A.EBD',2:r'..\EMBIN\ST03_00A.EBD'},'events':(8,),
-       'event_extra':{8:['80116578:64','801154B0:280','801158E8:340','80116E68:64','80116DAC:112','80116ED4:112','80117274:88','801152E4:128']}},
+       'ebd':{0:r'..\EMBIN\ST03_00A.EBD',1:r'..\EMBIN\ST03_00A.EBD',2:r'..\EMBIN\ST03_00A.EBD'},'events':(8,96,97),
+       # Event 8's package also carries the object set table (23 sets, 0x80116578) and every set's records
+       # (0x80115384.., 0x801154B0.., 0x801158E8..), the generic NPC tables, police paths and doors.
+       'event_extra':{8:['80116578:184','80115384:100','801154B0:560','801158E8:1360','80116E68:64','80116DAC:112','80116ED4:112','80117274:88','801152E4:128'],
+                      # S6: event 0x60 (Roll at the car, record 0x80116754) and 0x61 (spawns 0x801167E8 / 0x801167FC).
+                      96:['80116754:20']},
+       # Roll's workshop (main phase 5): SUPPORT.BIN's message file, cooked as messages/support.l3msg.
+       'support_msg':'SUPPORT.BIN'},
     # Stage 4 (Apple Market, S4): area 0 the town (ST04_00.BIN; B..F are story
     # variants, CANDIDATE: 00 until checked on the oracle), areas 1..5 the shops.
     4:{'container':'ST04.BIN','areas':('ST04_00.BIN','ST04_01.BIN','ST04_02.BIN','ST04_03.BIN','ST04_04.BIN','ST04_05.BIN'),
@@ -731,6 +737,14 @@ def _cook_extra_stage(dat:Path,tools:Path,td:Path,runtime:Path,out:Path,manifest
             mp.write_bytes(cp.read_bytes()[m.payload_start:m.payload_start+m.size])
             (sout/'messages').mkdir(exist_ok=True)
             run(tools,'l3cook_msg',mp,sout/'messages'/f'area_{area_index:02d}.l3msg')
+    if 'support_msg' in spec:
+        sp=dat/spec['support_msg']
+        msgs=[m for m in iter_resources(sp) if m.internal.lower().startswith('..\\mess\\') and m.internal.lower().endswith('.msg')]
+        if len(msgs)!=1: raise RuntimeError(f"{spec['support_msg']}: expected one message file")
+        m=msgs[0]; mp=work/'msg_support.msg'
+        mp.write_bytes(sp.read_bytes()[m.payload_start:m.payload_start+m.size])
+        (sout/'messages').mkdir(exist_ok=True)
+        run(tools,'l3cook_msg',mp,sout/'messages'/'support.l3msg')
     if with_material_cache:
         mout=sout/'materials'; mout.mkdir()
         # Same VRAM order as ST00: boot/player containers, the stage container,
