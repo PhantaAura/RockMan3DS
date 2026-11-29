@@ -82,7 +82,7 @@ void hardware_test_begin(bool xyz_candidate) {
     std::snprintf(path,sizeof(path),"sdmc:/3ds/Legends3DS/hardware_" MML_CHECKPOINT_ID "_%llu.csv",static_cast<unsigned long long>(osGetTime()));
     log_file=std::fopen(path,"w");
     if(!log_file){log_failed=true;return;}
-    std::fprintf(log_file,"# build=" MML_CHECKPOINT_VERSION ",model_query_rc=%ld,new3ds=%d,memory_layout=%lu,app_region_bytes=%lu,heap_reserved=%lu,linear_reserved=%lu,stack_reserved=262144\n",
+    std::fprintf(log_file,"# build=" MML_CHECKPOINT_VERSION ",model_query_rc=%ld,new3ds=%d,memory_layout=%lu,app_region_bytes=%lu,heap_reserved=%lu,linear_reserved=%lu,stack_reserved=1048576\n",
         static_cast<long>(model_result),model_new?1:0,static_cast<unsigned long>(osGetApplicationMemType()),
         static_cast<unsigned long>(osGetMemRegionSize(MEMREGION_APPLICATION)),
         static_cast<unsigned long>(envGetHeapSize()),static_cast<unsigned long>(envGetLinearHeapSize()));

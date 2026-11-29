@@ -96,7 +96,14 @@
 #include "legends3ds/render/ps1_texture_modulation.h"
 
 // Retain the 0.0.14.3 stack fix that is already proven on the user's Old 3DS XL.
-u32 __stacksize__ = 256 * 1024;
+// 1 MiB main stack. The title -> attract demo (run_attract_event10's mesh/animation decodes,
+// called from main()'s very large frame) overflowed the 256 KiB stack from 39e513d on: the
+// attract hung at its first frame (trace cut mid-line after the title's result=4). A build of
+// main with only this value raised plays the attract to its end (Azahar, 2026-11-29).
+u32 __stacksize__ = 1024 * 1024;
+// Low-stack check: main() records the address of a local at its top; deep call sites log how
+// much of the stack lies below it (the attract demo, the deepest known path).
+static uintptr_t g_stack_top_estimate = 0;
 
 namespace {
 constexpr const char* kDataRoot = "sdmc:/3ds/Legends3DS/data/legends3ds/tutorial/";
@@ -402,6 +409,15 @@ void boot_log(MMLBootStage stage, const char* label) {
                      (unsigned long)g_texture_count);
         std::fclose(f);
     }
+}
+static void log_stack_depth(const char* where) {
+    volatile char here = 0;
+    if (!g_stack_top_estimate) return;
+    const uintptr_t used = g_stack_top_estimate - reinterpret_cast<uintptr_t>(&here);
+    char line[128];
+    std::snprintf(line, sizeof(line), "STACK_DEPTH %s used=%lu of=%lu%s", where, (unsigned long)used,
+                  (unsigned long)__stacksize__, used * 4u > __stacksize__ * 3u ? " WARNING_over_75pct" : "");
+    boot_log(MML_BOOT_DATA, line);
 }
 
 bool use_uv_renderer();
@@ -3669,6 +3685,7 @@ void run_intro_event71(bool scripted) {
     u64 last_tick = svcGetSystemTick();
     uint32_t tick = 0;
     bool skipped = false;
+    consoleClear();   // loaders above print NEG/IDX lines; the bottom screen stays blank here
     while (aptMainLoop() && !event.done) {
         hidScanInput();
         if (scripted) { u32 down = 0, held = 0, up = 0; circlePosition cp{}; if (!diagnostic_autoplay_frame(down, held, up, cp)) break; }
@@ -3827,6 +3844,7 @@ void run_attract_event10(bool scripted, const std::function<void()>& restore) {
         boot_log(MML_BOOT_DATA, line);
         return;
     }
+    log_stack_depth("attract_load");
     // The cast's EBD and the Gesellschaft.
     l3::EbdDirectory cast;
     std::shared_ptr<const l3::ActorMeshResource> ship_mesh;
@@ -3967,6 +3985,7 @@ void run_attract_event10(bool scripted, const std::function<void()>& restore) {
     l3::GameplayClock clock;
     u64 last_tick = svcGetSystemTick();
     uint32_t tick = 0;
+    consoleClear();   // loaders above print NEG/IDX lines; the bottom screen stays blank here
     while (aptMainLoop() && !event.done) {
         hidScanInput();
         u32 down = hidKeysDown();
@@ -4292,6 +4311,9 @@ void run_attract_event10(bool scripted, const std::function<void()>& restore) {
 
 // Returns NewGame, Attract (title timeout, 0x80013420) or None (no front end).
 l3::FrontendResult run_frontend_title(bool scripted) {
+    // The bottom screen is blank on the title and the attract demo (the original has no second
+    // screen); clear the boot console that would otherwise stay up there.
+    consoleClear();
     const auto path = data_path("materials/frontend.l3mc");
     if (FILE* present = std::fopen(path.c_str(), "rb")) std::fclose(present);
     else { boot_log(MML_BOOT_DATA, "FRONTEND_TITLE=0 frontend.l3mc absent"); return l3::FrontendResult::None; }
@@ -4781,6 +4803,7 @@ void draw_game_over_overlay(const l3::SourceGameOverState& go) {
 
 
 int main() {
+    { volatile char top = 0; g_stack_top_estimate = reinterpret_cast<uintptr_t>(&top); }
     gfxInitDefault();
     gfxSet3D(false); // Only the left eye is rendered; explicitly own 2D output.
     gfxSetScreenFormat(GFX_TOP,GSP_BGR8_OES);
