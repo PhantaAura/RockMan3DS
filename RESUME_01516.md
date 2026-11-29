@@ -15,9 +15,16 @@ One page. The full log of this checkpoint is in
   seed, shop message commands (host only), map-only bottom screen.
 
 ## In flight (two sessions)
-- **stage-loading** (`claude/stage-loading-9d47ea`): S5 — stage 9 ruin entry,
-  trapped man, class-0x19 Reaverbots on a reusable enemy framework, event 0x17
-  (rescue). Host-tested; full S5 route running in Azahar. Next: S6+.
+- **stage-loading** (`claude/stage-loading-9d47ea`): **S5 slice ready
+  (2026-11-28)**. Stage 9 ruin entry; E0/00 spawns per stage (ST09 catalog);
+  class 20/03 and 20/19 run ST00's ports (relocated overlay copies, see
+  STAGE_LOADING.md); 20/03 HP takes the +0x0F multiplier; trapped man
+  (actions 0-2); event 0x17. Azahar: run64 fight (8 Reaverbots + a 20/03
+  defeated, flags 0x61A..0x621, 0x613), run71 slice (diagnostic ST09 boot at
+  the oracle's talk spot, defeat flags preset): talk -> 0x60C -> event 0x17
+  -> 0x60D -> flag 12 -> 0x397. The fight needs tutorial-boss e9e7cae (actor
+  floor/wall). Next: S6, and the full S5 route at the milestone run (the man
+  stands on a raised level, y -577; the approach is not routed yet).
 - **shared systems** (`claude/tutorial-boss-4a9127`): collision — the original
   contact-list rule (0x8003A3B4), the ST0C gate swap and sloped diagonals
   0x24/0x34/0x44/0x54; regression runs finishing. Then M1 as a playable
@@ -47,7 +54,12 @@ One page. The full log of this checkpoint is in
    checks clears and fails on extra flags; flags only, not movement/camera).
 
 ## Rules that bit us
-- One Azahar run at a time (shared SD folder); check `pgrep "[a]zahar -w"`.
+- One Azahar run at a time: use `tools/azahar_run.sh` (shared lock, marker
+  file, restores the SD folder; `FLAGS=` presets diagnostic story flags).
+- The private RNG profile lives at `owner-data/source_rng.l3rg`; a build
+  without it freezes every enemy at its first random draw.
+- Host tests count only in the default CMake config (Release strips asserts).
+- The autoplay talk step (ffffd) only advances an open dialogue; tap A first.
 - A locked Mac screen stops Azahar and the oracle; keep it unlocked.
 - Killing `m1_mac_build.sh` leaves a stale lock at
   `$PROJECT/work/mml3ds-cache-01500/.installer.lock` (holds the PID).

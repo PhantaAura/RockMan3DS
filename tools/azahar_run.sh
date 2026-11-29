@@ -5,7 +5,7 @@
 #
 # Usage:
 #   OWNER=<session-name> PASS=pass-YYYYMMDD-HHMMSS-m2-01516 ROUTE=<route.txt> \
-#   [STAGE="stage 2 area 0"] [MAXMIN=15] [WAITMIN=180] [BOOTMIN=20] [STOPRE=<regex>] \
+#   [STAGE="stage 2 area 0"] [FLAGS=<hex flag list file>] [MAXMIN=15] [WAITMIN=180] [BOOTMIN=20] [STOPRE=<regex>] \
 #   tools/azahar_run.sh <outdir>
 #
 # Rules it enforces:
@@ -98,6 +98,7 @@ echo "$RUNID" > "$D/.installed_by"
 cmp -s "$W/sd_out/3ds/Legends3DS/Legends3DS.3dsx" "$D/Legends3DS.3dsx" || { restore; release; echo "installed 3dsx differs"; exit 7; }
 cp "$ROUTE" "$D/diagnostic_autoplay.txt"
 [ -n "${STAGE:-}" ] && echo "$STAGE" > "$D/diagnostic_stage_01516.txt"
+[ -n "${FLAGS:-}" ] && cp "$FLAGS" "$D/diagnostic_flags_01516.txt"   # DIAGNOSTIC story-flag preset
 cp "$B/dspfirm.cdc" "$D/" 2>/dev/null
 
 # 4. Run with a cap; stop on the end marker or when the trace stops growing.
