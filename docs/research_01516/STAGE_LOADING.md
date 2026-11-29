@@ -686,3 +686,17 @@ Genuinely missing (ST09-specific, no ST00 copy): 0x80119074 (GTE math,
 story-flag test, pointer-called; ~67k calls in the m3_09..11 saves) and
 0x80119390 (story-flag set/test, pointer-called). Next: identify their
 owner (likely the area-0 E0 objects E0/21 or E0/2F) and port them.
+
+### S5 slice ready (2026-11-28)
+- Fight (run64, full route, build with tutorial-boss e9e7cae and the RNG
+  profile): 8 of 9 Reaverbots and a class 20/03 defeated, flags 0x61A..0x621
+  and 0x613 set; the 20/03 HP fix (814f152) made them damageable.
+- Story chain (run71, stage9_s5_talk.md: diagnostic ST09 boot at the oracle
+  m3_10 talk spot (22624, -577, 7424), defeat flags 0x611..0x621 preset as a
+  CANDIDATE state): talk at frame 129 -> 0x60C; event 0x17 state 1 at 130;
+  the player walks to (22626, -577, 7563) (= oracle m3_11); the man's talk
+  (block 7) -> action 2 -> 0x60D (544); release at his exit -> flag 12
+  (2085) -> 0x397, event ended.
+- Open: the man is not drawn (slot live, drawn=0); window 4 uses the slot-0
+  dialogue; action 2's hops (no floor pass); the full route's approach to
+  the raised level; ST09 functions 0x80119074 / 0x80119390 (unported).
