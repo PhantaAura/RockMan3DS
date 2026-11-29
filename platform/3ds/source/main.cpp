@@ -6571,10 +6571,11 @@ int main() {
                 if(!g_game_over_freeze&&session.stage()==9){
                     {   // The 0x800411DC gates (talk): +0x174 & 0xC0, +0x177, held & action, +0x74.
                         const auto& pb=session.compat_player().bytes;
-                        const uint32_t key=(uint32_t(pb[0x174])<<24)|(uint32_t(pb[0x177])<<16)|(uint32_t(pb[0x74])<<8)|
-                            ((uint32_t(pb[0x11C]|(pb[0x11D]<<8))&uint32_t(pb[0x136]|(pb[0x137]<<8)))?1u:0u)|
-                            (uint32_t(pb[8])<<1)^(uint32_t(pb[9])<<4)^(uint32_t(pb[0xBD])<<9)^(uint32_t(session.camera().owner)<<20)^
-                            (session.dialogue().active?0x40000000u:0u)^(uint32_t(in.held_psx_mask)<<3);
+                        const uint32_t gates=(uint32_t(pb[0x174])<<24)|(uint32_t(pb[0x177])<<16)|(uint32_t(pb[0x74])<<8)|
+                            (((uint32_t(pb[0x11C]|(pb[0x11D]<<8))&uint32_t(pb[0x136]|(pb[0x137]<<8)))!=0u)?1u:0u);
+                        const uint32_t extra=(uint32_t(pb[8])<<1)^(uint32_t(pb[9])<<4)^(uint32_t(pb[0xBD])<<9)^
+                            (uint32_t(session.camera().owner)<<20)^(session.dialogue().active?0x40000000u:0u)^(uint32_t(in.held_psx_mask)<<3);
+                        const uint32_t key=gates^extra;
                         static uint32_t key_was=0xFFFFFFFFu;
                         if(key!=key_was)hardware_test_trace("# st09_action_gates,frame=%lu,b174=%02x,b177=%02x,b74=%02x,held=%04x,action=%04x,npc=%d,state=%u/%u,bd=%02x,camera_owner=%u,dialogue=%u,pad_in=%04x",
                             (unsigned long)session.frame_counter(),unsigned(pb[0x174]),unsigned(pb[0x177]),unsigned(pb[0x74]),
