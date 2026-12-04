@@ -31,6 +31,7 @@
 #include "legends3ds/visual_bridge.h"
 #include "legends3ds/reference_tables.h"
 #include "legends3ds/source_profile_class60_06.h"
+#include "legends3ds/source_arm_set.h"
 #include "legends3ds/source_event_pipeline.h"
 #include "legends3ds/source_event_package.h"
 #include "legends3ds/source_event_command_package.h"
@@ -229,6 +230,13 @@ static uint8_t g_area_primitive_lods = 7;
 static std::vector<std::pair<uint32_t,uint8_t>>* g_area_lod_shared = nullptr;
 static std::vector<GpuMaterial> g_player_materials;
 static std::vector<GpuMaterial> g_actor_materials;
+// Gameplay background layers (sky): the area setup's 0x80022FD4 table, its
+// pages, and 0x80023144's camera-scroll state. Empty when the area has none.
+static std::vector<GpuMaterial> g_stage_bg_materials;
+static l3::SourceBgLayers g_stage_bg_layers{};
+static bool g_stage_bg_active=false;
+static l3::SourceBgCameraState g_stage_bg_camera_state;
+static std::optional<std::array<int32_t,2>> g_stage_bg_prev_eye;
 static std::vector<GpuMaterial> g_scene_materials;
 static std::vector<GpuMaterial> g_frontend_materials;   // title logo / PRESS START / menu
 // OPTION settings at their original bytes 0x800C1B64..69 (boot: all 0,
@@ -783,6 +791,9 @@ void release_actor_materials() {
     require_gpu_idle_for_release();
     for(auto& m:g_actor_materials)release_gpu_texture(m.texture,m.texture_ready);
     std::vector<GpuMaterial>().swap(g_actor_materials);
+    for(auto& m:g_stage_bg_materials)release_gpu_texture(m.texture,m.texture_ready);
+    std::vector<GpuMaterial>().swap(g_stage_bg_materials);
+    g_stage_bg_layers={};g_stage_bg_active=false;g_stage_bg_prev_eye.reset();
 }
 
 void release_scene_materials() {
@@ -1971,119 +1982,113 @@ E0ObjectDrawStats draw_source_e0_objects_uv(const l3::RuntimeSession& session) {
 static C3D_Mtx g_frame_view{};
 static C3D_Mtx g_frame_projection{};
 static bool g_frame_view_mirrored=true;
-struct EffectMesh { uint32_t token=0; l3::SceneE0MeshResource mesh; };
-static std::vector<EffectMesh> g_effect_meshes;
+// Draw passes after the player (0x80027678): 0x80029A38 walks the Buster pool
+// (0x800BFB20, 16 x 0x10C) and the class-0x60 pool (0x8009CF88, 32 x 0x10C)
+// with the record at +0x88; 0x80029B10 walks the effect pool (0x800A3B40,
+// 64 x 0x48) with the record at +0x14. A slot with +0 & +6 & 2 calls
+// 0x800898D0[+0 & 0x1C](record, flags = (int8)+0):
+//   0x00/0x08 -> 0x80029C18 camera-facing 32x32 sprite (bit 3: no depth cue,
+//                bit 5: rotation by record +0x12 & 63 over the 64-step tables);
+//   0x04/0x0C -> 0x8002A160 mesh (record +0 resident mesh, +4 matrix,
+//                +0x24 position, +0x2C modulation);
+//   0x10/0x14/0x18 -> 0x8002AB70/0x8002B2C8/0x8002BD48 (not ported, counted);
+//   0x1C -> overlay 0x800F5600 (not ported, counted).
+// Sprite record: +0 TPAGE, +2 CLUT, +4 colour word, +8 centre, +0xE uv,
+// +0x10 half size, +0x12 angle. Screen-right follows the frontend mirror
+// (CANDIDATE orientation); the 0x1F800006*4 / 192 depth cut is not modelled.
+struct EffectMesh { uint32_t token=0; bool ok=false; l3::SceneE0MeshResource mesh; };
+static std::vector<EffectMesh> g_effect_meshes;   // per-area cache, misses included
 static const l3::EbdDirectory* g_effect_mesh_owner=nullptr;
 static size_t g_effect_mesh_area=SIZE_MAX;
-static void bind_effect_meshes(const l3::EbdDirectory& ebd,size_t area){
-    if(g_effect_mesh_owner==&ebd&&g_effect_mesh_area==area)return;
-    g_effect_meshes.clear();g_effect_mesh_owner=&ebd;g_effect_mesh_area=area;
-    for(size_t row=0;row<ebd.entries.size();++row){
-        const auto& e=ebd.entries[row];
-        if(e.object_class!=0x80||(e.subtype!=0x80&&e.subtype!=0x8b&&e.subtype!=0x8c)||e.resource_offset[0]==UINT32_MAX)continue;
-        try{g_effect_meshes.push_back({ebd.load_base+e.resource_offset[0],l3::decode_scene_e0_mesh(ebd,row,l3::SceneE0MeshTier::Near)});}
+static const l3::SceneE0MeshResource* effect_mesh_for_token(const l3::EbdDirectory& ebd,size_t area,uint32_t token){
+    if(g_effect_mesh_owner!=&ebd||g_effect_mesh_area!=area){g_effect_meshes.clear();g_effect_mesh_owner=&ebd;g_effect_mesh_area=area;}
+    for(const auto& m:g_effect_meshes)if(m.token==token)return m.ok?&m.mesh:nullptr;
+    EffectMesh e;e.token=token;
+    for(size_t row=0;row<ebd.entries.size()&&!e.ok;++row){
+        const auto& r=ebd.entries[row];
+        if(r.resource_offset[0]==UINT32_MAX||ebd.load_base+r.resource_offset[0]!=token)continue;
+        try{e.mesh=l3::decode_scene_e0_mesh(ebd,row,l3::SceneE0MeshTier::Near);e.ok=true;}
         catch(const std::exception& error){boot_log(MML_BOOT_DATA,error.what());}
     }
+    g_effect_meshes.push_back(std::move(e));
+    return g_effect_meshes.back().ok?&g_effect_meshes.back().mesh:nullptr;
 }
-struct EffectDrawStats { size_t models=0,sprites=0,held=0,passes=0; };
-EffectDrawStats draw_source_effects_uv(const l3::ChildRuntime& children,const l3::EbdDirectory& ebd,size_t area){
-    EffectDrawStats stats;
-    if(!use_uv_renderer())return stats;
-    bind_effect_meshes(ebd,area);
-    configure_immediate_attributes_uv();
-    static l3::SceneE0MeshResource sprite;
-    if(sprite.part.vertices.empty()){
-        sprite.part.vertices={{-1,-1,0,0},{1,-1,0,0},{-1,1,0,0},{1,1,0,0}};
-        sprite.part.quads.resize(1);sprite.part.quads[0].index={{0,1,2,3}};
-    }
-    // Screen-right / screen-down in source units (frontend is x, -y, z).
-    const float sign=g_frame_view_mirrored?-1.f:1.f;
-    const std::array<float,3> right{{sign*g_frame_view.r[0].x,-sign*g_frame_view.r[0].y,sign*g_frame_view.r[0].z}};
-    const std::array<float,3> down{{-g_frame_view.r[1].x,g_frame_view.r[1].y,-g_frame_view.r[1].z}};
-    const auto& pool=children.effect_pool();
+struct DrawPassStats { size_t sprites=0,meshes=0,held=0,passes=0;std::array<uint16_t,8> unported{}; uint64_t drawn_slots=0; };
+template<class Work>
+void draw_pass_record_uv(const Work& w,size_t slot,size_t rec,const l3::EbdDirectory& ebd,size_t area,
+    const l3::ReferenceTables& refs,DrawPassStats& stats){
+    if(!(int8_t(w[0])&w[6]&2))return;
+    const auto u16=[&](size_t o){return uint16_t(w[rec+o]|(w[rec+o+1]<<8));};
+    const auto u32=[&](size_t o){return uint32_t(u16(o))|(uint32_t(u16(o+2))<<16);};
+    const auto s16=[&](size_t o){return int16_t(u16(o));};
+    const uint8_t kind=w[0]&0x1cu;
     bool semi=false;
-    for(size_t slot=0;slot<l3::source_effect_capacity;++slot){
-        if(!(pool.allocated_80098838[slot/32]&(0x80000000u>>(slot%32))))continue;
-        const auto& w=pool.slots[slot];
-        if(w[2]==0x80){
-            const auto v=l3::source_effect_model_view(w);if(!v)continue;
-            const EffectMesh* found=nullptr;
-            for(const auto& m:g_effect_meshes)if(m.token==v->descriptor_14){found=&m;break;}
-            if(!found){++stats.held;continue;}
-            const auto& m=v->matrix_18;const auto& q=v->position_38;
-            const auto transform=[&](const auto& p)->std::array<float,3>{
-                return {{float(q[0])+(float(m[0])*p.x+float(m[1])*p.y+float(m[2])*p.z)/4096.f,
-                         float(q[1])+(float(m[3])*p.x+float(m[4])*p.y+float(m[5])*p.z)/4096.f,
-                         float(q[2])+(float(m[6])*p.x+float(m[7])*p.y+float(m[8])*p.z)/4096.f}};
-            };
-            if(draw_e0_mesh_planned(found->mesh,g_actor_materials,actor_textures_requested(),v->color_40&0x02ffffffu,
-                transform,stats.passes,semi))++stats.models;
-            else ++stats.held;
-        } else if(w[2]==0x83){
-            const auto p=l3::source_effect_primitive(w);if(!p)continue;
-            sprite.material_word=uint32_t(p->tpage)|(uint32_t(p->clut)<<16);
-            auto& quad=sprite.part.quads[0];const uint8_t u=p->uv[0],v=p->uv[1];
-            quad.uv={{u,v,uint8_t(u+31),v,u,uint8_t(v+31),uint8_t(u+31),uint8_t(v+31)}};
-            const float h=float(p->half_extent);
-            const auto transform=[&](const auto& c)->std::array<float,3>{
-                std::array<float,3> out{};
-                for(size_t i=0;i<3;++i)out[i]=float(p->center[i])+h*(float(c.x)*right[i]+float(c.y)*down[i]);
-                return out;
-            };
-            if(draw_e0_mesh_planned(sprite,g_actor_materials,actor_textures_requested(),p->color_command,
-                transform,stats.passes,semi))++stats.sprites;
-            else ++stats.held;
+    if(kind==0x00u||kind==0x08u){
+        static l3::SceneE0MeshResource sprite;
+        if(sprite.part.vertices.empty()){
+            sprite.part.vertices={{-1,-1,0,0},{1,-1,0,0},{-1,1,0,0},{1,1,0,0}};
+            sprite.part.quads.resize(1);sprite.part.quads[0].index={{0,1,2,3}};
         }
-    }
-    return stats;
-}
-// Class-0x10 shots (pool 0x800BFB20), draw pass 0x80029A38: a record with
-// +0 & +6 & 2 renders through 0x800898D0[+0 & 0x1C] at +0x88. The 0x81 Buster
-// shot sets flags 0x2A: kind 0x08 = sprite 0x80029C18 with rotation (0x20,
-// angle +0x9A & 63 over the 64-step rcos/rsin tables built at 0x80012028) and
-// the flat colour word (0x08, no depth cue). Half size +0x98, UV +0x96/+0x97
-// across 32 texels, TPAGE/CLUT +0x88, colour +0x8C, centre +0x90.
-size_t draw_source_buster_sprites_uv(const l3::ChildRuntime& children,const l3::ReferenceTables& refs){
-    if(!use_uv_renderer())return 0;
-    configure_immediate_attributes_uv();
-    static l3::SceneE0MeshResource sprite;
-    if(sprite.part.vertices.empty()){
-        sprite.part.vertices={{-1,-1,0,0},{1,-1,0,0},{-1,1,0,0},{1,1,0,0}};
-        sprite.part.quads.resize(1);sprite.part.quads[0].index={{0,1,2,3}};
-    }
-    const float sign=g_frame_view_mirrored?-1.f:1.f;
-    const std::array<float,3> right{{sign*g_frame_view.r[0].x,-sign*g_frame_view.r[0].y,sign*g_frame_view.r[0].z}};
-    const std::array<float,3> down{{-g_frame_view.r[1].x,g_frame_view.r[1].y,-g_frame_view.r[1].z}};
-    const auto& pool=children.buster_pool();
-    const auto u16=[](const l3::SourceBusterWork& w,size_t o){return uint16_t(w[o]|(w[o+1]<<8));};
-    size_t drawn=0,passes=0;bool semi=false;
-    for(size_t slot=0;slot<l3::source_buster_capacity;++slot){
-        if(!(pool.allocated_800989f0&(0x80000000u>>slot)))continue;
-        const auto& w=pool.slots[slot];
-        if(!(int8_t(w[0])&w[6]&2)||(w[0]&0x1cu)!=0x08u)continue;
-        const uint32_t material=uint32_t(u16(w,0x88))|(uint32_t(u16(w,0x8a))<<16);
-        if(!material)continue;
+        const uint32_t material=uint32_t(u16(0))|(uint32_t(u16(2))<<16);
+        if(!material){++stats.held;return;}
         sprite.material_word=material;
-        auto& quad=sprite.part.quads[0];const uint8_t u=w[0x96],v=w[0x97];
+        auto& quad=sprite.part.quads[0];const uint8_t u=w[rec+0xe],v=w[rec+0xf];
         quad.uv={{u,v,uint8_t(u+31),v,u,uint8_t(v+31),uint8_t(u+31),uint8_t(v+31)}};
-        const float h=float(u16(w,0x98));
+        const float sign=g_frame_view_mirrored?-1.f:1.f;
+        const std::array<float,3> right{{sign*g_frame_view.r[0].x,-sign*g_frame_view.r[0].y,sign*g_frame_view.r[0].z}};
+        const std::array<float,3> down{{-g_frame_view.r[1].x,g_frame_view.r[1].y,-g_frame_view.r[1].z}};
+        const float h=float(u16(0x10));
         float c=1.f,s=0.f;
         if(w[0]&0x20u){
-            const int32_t angle=int32_t(u16(w,0x9a)&63u)*64;
+            const int32_t angle=int32_t(u16(0x12)&63u)*64;
             c=float(l3::reference_rcos_8007a12c(refs,angle))/4096.f;
             s=float(l3::reference_rsin_8007a060(refs,angle))/4096.f;
         }
-        const std::array<float,3> centre{{float(int16_t(u16(w,0x90))),float(int16_t(u16(w,0x92))),float(int16_t(u16(w,0x94)))}};
+        const std::array<float,3> centre{{float(s16(8)),float(s16(10)),float(s16(12))}};
         const auto transform=[&](const auto& p)->std::array<float,3>{
             const float x=float(p.x)*c-float(p.y)*s,y=float(p.x)*s+float(p.y)*c;
             std::array<float,3> out{};
             for(size_t i=0;i<3;++i)out[i]=centre[i]+h*(x*right[i]+y*down[i]);
             return out;
         };
-        const uint32_t colour=uint32_t(u16(w,0x8c))|(uint32_t(u16(w,0x8e))<<16);
-        if(draw_e0_mesh_planned(sprite,g_actor_materials,actor_textures_requested(),colour,transform,passes,semi))++drawn;
-    }
-    return drawn;
+        if(draw_e0_mesh_planned(sprite,g_actor_materials,actor_textures_requested(),u32(4),transform,stats.passes,semi)){
+            ++stats.sprites;if(slot<64)stats.drawn_slots|=1ull<<slot;}
+        else ++stats.held;
+    } else if(kind==0x04u||kind==0x0cu){
+        const uint32_t token=u32(0);
+        const auto* mesh=token?effect_mesh_for_token(ebd,area,token):nullptr;
+        if(!mesh){++stats.held;return;}
+        std::array<int16_t,9> m{};for(size_t i=0;i<9;++i)m[i]=s16(4+2*i);
+        const std::array<int16_t,3> q{{s16(0x24),s16(0x26),s16(0x28)}};
+        const auto transform=[&](const auto& p)->std::array<float,3>{
+            return {{float(q[0])+(float(m[0])*p.x+float(m[1])*p.y+float(m[2])*p.z)/4096.f,
+                     float(q[1])+(float(m[3])*p.x+float(m[4])*p.y+float(m[5])*p.z)/4096.f,
+                     float(q[2])+(float(m[6])*p.x+float(m[7])*p.y+float(m[8])*p.z)/4096.f}};
+        };
+        if(draw_e0_mesh_planned(*mesh,g_actor_materials,actor_textures_requested(),u32(0x2c)&0x02ffffffu,
+            transform,stats.passes,semi)){++stats.meshes;if(slot<64)stats.drawn_slots|=1ull<<slot;}
+        else ++stats.held;
+    } else ++stats.unported[kind>>2];
+}
+struct DrawPassFrame { DrawPassStats buster,class60,effect; };
+DrawPassFrame draw_source_draw_passes_uv(const l3::ChildRuntime& children,const l3::EbdDirectory& ebd,size_t area,
+    const l3::ReferenceTables& refs){
+    DrawPassFrame f;
+    if(!use_uv_renderer())return f;
+    configure_immediate_attributes_uv();
+    const auto& busters=children.buster_pool();
+    for(size_t slot=0;slot<l3::source_buster_capacity;++slot)
+        if(busters.allocated_800989f0&(0x80000000u>>slot))
+            draw_pass_record_uv(busters.slots[slot],slot,0x88,ebd,area,refs,f.buster);
+    const auto& c60=children.pool();
+    for(size_t slot=0;slot<l3::class60_pool_capacity;++slot)
+        if(c60.allocated_bitmap&(0x80000000u>>slot))
+            draw_pass_record_uv(c60.slots[slot],slot,0x88,ebd,area,refs,f.class60);
+    const auto& fx=children.effect_pool();
+    for(size_t slot=0;slot<l3::source_effect_capacity;++slot)
+        if(fx.allocated_80098838[slot/32]&(0x80000000u>>(slot%32)))
+            draw_pass_record_uv(fx.slots[slot],slot,0x14,ebd,area,refs,f.effect);
+    return f;
 }
 // The scene view of the current frame (0x8001E550), when bound.
 static std::optional<l3::SourceSceneViewFrame> g_scene_view_frame;
@@ -2350,7 +2355,7 @@ size_t draw_source_busters_uv(const l3::ChildRuntime& children) {
         if(!(pool.allocated_800989f0&(0x80000000u>>slot)))continue;
         const auto& w=pool.slots[slot];
         if(!(int8_t(w[0])&w[6]&1)||(w[2]!=0x80&&w[2]!=0x81)||w[8]!=1)continue;
-        // 0x81 shots with a sprite block are drawn by draw_source_buster_sprites_uv.
+        // 0x81 shots with a sprite block are drawn by draw_source_draw_passes_uv.
         if(w[2]==0x81&&(w[0x88]|w[0x89]|w[0x8a]|w[0x8b]))continue;
         if(!drawn){configure_texenv_uv(false);configure_immediate_attributes_uv();++g_runtime_diag.draw_calls;C3D_ImmDrawBegin(GPU_TRIANGLES);}
         const auto& segment=segments[slot];
@@ -2370,13 +2375,14 @@ size_t draw_source_busters_uv(const l3::ChildRuntime& children) {
 // is not ported. A small diamond at the source position, sized by +0x3E,
 // hidden while the original visible bit (+0 bit 1) is clear, so the blink
 // state flashes like the original.
-size_t draw_source_reward_pickups_uv(const l3::ChildRuntime& children) {
+size_t draw_source_reward_pickups_uv(const l3::ChildRuntime& children,uint64_t drawn_by_pass=0) {
     const auto& pool=children.effect_pool();
     size_t drawn=0;
     for(size_t slot=0;slot<l3::source_effect_capacity;++slot){
         if(!(pool.allocated_80098838[slot/32]&(0x80000000u>>(slot%32))))continue;
         const auto& w=pool.slots[slot];
         if(w[2]!=l3::kSourceRewardPickupSubtype||!(w[0]&w[6]&1u)||!(w[0]&2u)||w[8]>=7)continue;
+        if(drawn_by_pass&(1ull<<slot))continue;   // the real model went through 0x8002A160
         if(!drawn){configure_texenv_uv(false);configure_immediate_attributes_uv();++g_runtime_diag.draw_calls;C3D_ImmDrawBegin(GPU_TRIANGLES);}
         const auto h16=[&](size_t o){return float(int16_t(uint16_t(w[o]|(w[o+1]<<8))));};
         const float x=h16(0x38),y=h16(0x3a),z=h16(0x3c),s=std::max(4.0f,h16(0x3e)/8.0f);
@@ -2508,6 +2514,8 @@ const PsxResolved& psx_resolve(uint16_t clut, uint16_t tpage) {
     if (it != g_psx_resolved.end()) return it->second;
     PsxResolved r;
     for (const auto& m : g_frontend_materials)
+        if (m.material_word == word) { r.found = true; r.texture = m.texture_ready ? &m.texture : nullptr; r.base_word = word; break; }
+    if (!r.found) for (const auto& m : g_stage_bg_materials)
         if (m.material_word == word) { r.found = true; r.texture = m.texture_ready ? &m.texture : nullptr; r.base_word = word; break; }
     // Pass 0 needs a fitted scale for k > 0; pass 1 accepts the page's own
     // palette (scale 1) when the ramp palette was never fitted (counted).
@@ -4709,6 +4717,35 @@ void rebuild_actor_materials(size_t area,uint64_t remaining) {
     }
 }
 
+// The area's background layers (0x80022FD4 at area setup): bg/area_NN.l3bg
+// and its pages materials/bg_area_NN.l3mc. Absent files: no layers.
+void rebuild_stage_bg(size_t area) {
+    if(!g_sidecars_bound)return;
+    char bg_rel[64],mc_rel[64];
+    std::snprintf(bg_rel,sizeof(bg_rel),"bg/area_%02lu.l3bg",(unsigned long)area);
+    std::snprintf(mc_rel,sizeof(mc_rel),"materials/bg_area_%02lu.l3mc",(unsigned long)area);
+    const auto bg_path=stage_path(bg_rel);
+    FILE* f=std::fopen(bg_path.c_str(),"rb");if(!f)return;std::fclose(f);
+    try{
+        l3::SourceBgProfile profile;
+        if(!l3::load_source_bg_profile(read_binary(bg_path,512u*1024u),profile))throw std::runtime_error("stage bg L3BG rejected");
+        l3::init_source_bg_layers_80022fd4(profile,g_stage_bg_layers);
+        g_stage_bg_camera_state={};g_stage_bg_prev_eye.reset();
+        const auto cache=l3::load_l3material_cache(read_binary(stage_path(mc_rel)),false);
+        for(const auto& e:cache.entries){
+            if(!e.resolved)continue;
+            GpuMaterial m;m.material_word=e.material_word;g_stage_bg_materials.push_back(m);
+            auto& owned=g_stage_bg_materials.back();owned.texture_ready=upload_material_texture(&e,owned.texture);
+        }
+        g_stage_bg_active=true;
+        char label[128];std::snprintf(label,sizeof(label),"stage_bg area=%lu pages=%lu source=80022FD4+80023144",
+            (unsigned long)area,(unsigned long)g_stage_bg_materials.size());
+        boot_log(MML_BOOT_DATA,label);
+    }catch(const std::exception& error){
+        g_stage_bg_layers={};g_stage_bg_active=false;boot_log(MML_BOOT_DATA,error.what());
+    }
+}
+
 void preflight_current_terrain(const l3::RuntimeMap& map,
                                const l3::St00RenderSource& render, size_t area) {
     validate_area_vertex_budget(map,render,area);
@@ -4745,6 +4782,7 @@ void rebuild_current_terrain(const l3::RuntimeMap& map,
     if (!use_material_batches()) {
         rebuild_terrain_uv_flat(map, render, area);
         rebuild_actor_materials(area,kAreaMaterialDecodedLimit);
+        rebuild_stage_bg(area);
         return;
     }
 
@@ -4762,6 +4800,7 @@ void rebuild_current_terrain(const l3::RuntimeMap& map,
         rebuild_player_materials(player_cache);
     }
     rebuild_actor_materials(area,kAreaMaterialDecodedLimit-terrain_resident-player_resident);
+    rebuild_stage_bg(area);
 }
 
 } // namespace
@@ -5172,6 +5211,25 @@ int main() {
         // retain this owner across frames and reset it with the child pools.
         std::optional<uint32_t> source_buster_proxy_mask=0xffu;
         auto local_visuals=l3::build_player_visuals(models,composition,nullptr);
+        // 0x8002786C set 0 (plain arms): the cooked *_set0 arm banks replace
+        // set 2's (BUSTER_ARM_MESH_SET.md). Swapped on area entry below.
+        std::vector<l3::PlayerVisualPrimitive> other_visuals;
+        bool set0_cooked=false;
+        {
+            auto models0=models;
+            for(const auto& [slot,name]:{std::pair<l3::PlayerComponentSlot,const char*>{l3::PlayerComponentSlot::RightArm,"right_set0.l3model"},
+                                         {l3::PlayerComponentSlot::LeftArm,"left_set0.l3model"}}){
+                const auto path=data_path((std::string("player/")+name).c_str());
+                if(FILE* f=std::fopen(path.c_str(),"rb")){std::fclose(f);
+                    try{models0[size_t(slot)]=l3::load_l3model(read_binary(path),true);set0_cooked=true;}
+                    catch(const std::exception& e){boot_log(MML_BOOT_DATA,e.what());}}
+            }
+            if(set0_cooked)other_visuals=l3::build_player_visuals(models0,composition,nullptr);
+            boot_log(MML_BOOT_PLAYER,set0_cooked?"ARM_SETS=2 (0x8002786C sets 2 and 0)":"ARM_SETS=1 (set 2 only; *_set0 arms absent)");
+        }
+        uint8_t active_arm_set=2;
+        l3::SourcePlayerLoadout arm_loadout;   // tutorial: +0x44E = 1 (MEASURED), +0x173 = 1
+        int arm_area_key=-1;
         // Retain only the source head-part UV templates. Actual native draw
         // primitives are reset when the original phase-7 caller requests it.
         // NEW GAME -> opening. The original menu starts stage 0 with flag 1540,
@@ -5211,8 +5269,11 @@ int main() {
             std::optional<l3::SourceEventHeadUvBaseline>{};
         if(g_source_event_boot)hardware_test_trace("# source_head_uv_owner,admitted=%u,records=%lu,full_face_animation=false",
             unsigned(head_uv_baseline.has_value()),(unsigned long)(head_uv_baseline?head_uv_baseline->record_count():0));
-        const auto player_material_words=l3::collect_player_visual_material_words(local_visuals);
-        std::vector<l3::PosedPlayerVisualPrimitive> player_pose_storage(local_visuals.size());
+        auto player_material_words=l3::collect_player_visual_material_words(local_visuals);
+        for(const auto w:l3::collect_player_visual_material_words(other_visuals))
+            if(std::find(player_material_words.begin(),player_material_words.end(),w)==player_material_words.end())
+                player_material_words.push_back(w);
+        std::vector<l3::PosedPlayerVisualPrimitive> player_pose_storage(std::max(local_visuals.size(),other_visuals.size()));
         const auto& fallback_action=choose_probe_action(animation);
         boot_log(MML_BOOT_PLAYER, "player model/composition/animation/skeleton");
 
@@ -7944,6 +8005,42 @@ int main() {
                 // One OT per frame: terrain and the player write packets,
                 // drawn after the player (opaque) and after the actors (semi).
                 psx_begin_frame();
+                // 0x80023144 (called before the scene draw): scroll and draw the
+                // area's background layers behind everything (OT entries 28+).
+                // CANDIDATE: every layer drawn behind the scene (front entries
+                // <= 32 too); the 400-px view adds 40 px of columns each side.
+                if(g_stage_bg_active&&source_follow_view&&!source_camera_bound){
+                    l3::SourceBgCamera cam;
+                    cam.eye_x_800a39f0=source_follow.eye_800a39f0[0];cam.eye_z_800a39f8=source_follow.eye_800a39f0[2];
+                    const auto prev=g_stage_bg_prev_eye.value_or(std::array<int32_t,2>{{cam.eye_x_800a39f0,cam.eye_z_800a39f8}});
+                    cam.prev_x_800a3a00=prev[0];cam.prev_z_800a3a08=prev[1];
+                    cam.pitch_800a3a10=int16_t(source_follow.rotation_800a3a10[0]);cam.yaw_800a3a12=int16_t(source_follow.rotation_800a3a10[1]);
+                    cam.target_y_800a39a4=source_follow.target_800a39a0[1];
+                    cam.rsin_user=&refs;cam.rsin=[](const void* u,int32_t a){return l3::reference_rsin_8007a060(*static_cast<const l3::ReferenceTables*>(u),a);};
+                    const auto upd=l3::update_source_bg_layers_80023144(g_stage_bg_layers,&cam,&g_stage_bg_camera_state);
+                    g_stage_bg_prev_eye=std::array<int32_t,2>{{cam.eye_x_800a39f0,cam.eye_z_800a39f8}};
+                    const auto bg_packets=l3::draw_source_bg_layers_80023144(g_stage_bg_layers,40);
+                    const bool xy=g_psx_xy_from_gte;g_psx_xy_from_gte=true;
+                    for(auto it=bg_packets.rbegin();it!=bg_packets.rend();++it){   // AddPrim prepends
+                        const auto& fp=*it;
+                        const uint32_t packet=g_psx_prims.allocate(fp.length,12);
+                        for(unsigned k=0;k<fp.length;++k)g_psx_prims.payload(packet)[k]=fp.words[k];
+                        float* extra=reinterpret_cast<float*>(g_psx_prims.payload(packet)+fp.length);
+                        for(unsigned k=0;k<12;++k)extra[k]=0.f;
+                        g_psx_ot.add_prim(g_psx_prims,fp.bucket,packet);
+                    }
+                    C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
+                    psx_draw_ot(false,true);
+                    C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_ALL);
+                    g_psx_xy_from_gte=xy;
+                    const auto bg_unresolved=g_psx_stats.unresolved,bg_packets_drawn=g_psx_stats.packets;
+                    {const auto keep=g_psx_last_stats;psx_begin_frame();g_psx_last_stats=keep;}
+                    if(session.frame_counter()%120u==0u)
+                        hardware_test_trace("# stage_bg,frame=%lu,packets=%lu,drawn=%lu,unresolved=%lu,updated=%u,camera_held=%u,x=%d,y=%d,acc=%ld,source=80022FD4+80023144",
+                            (unsigned long)session.frame_counter(),(unsigned long)bg_packets.size(),(unsigned long)bg_packets_drawn,(unsigned long)bg_unresolved,
+                            unsigned(upd.updated),unsigned(upd.camera_held),int(g_stage_bg_layers[0].x),int(g_stage_bg_layers[0].y),
+                            (long)g_stage_bg_camera_state.accumulator_80098a78);
+                }
                 g_psx_camera = faces;
                 g_psx_far_1f800006 = session.source_event_phase6_context().half_1f800006;
                 g_psx_tr_1f800030.reset();
@@ -7996,6 +8093,29 @@ int main() {
             const bool scene_hides_player=(session.compat_player().bytes[0xBD]&0x40u)&&!(session.compat_player().bytes[0]&2u);
             const bool draw_legacy_player=!isolate_scene_actor&&!opening_hides_player&&!scene_hides_player&&
                 g_hardware_scene_draw!=HardwareSceneDraw::TerrainOnly;
+            {   // Area entry (0x8001F3C8): the stage's 0x800B55FE store, then 0x8001F4DC; 0x8002786C picks the set.
+                const int key=int(session.stage())*256+int(session.map_area_index());
+                if(key!=arm_area_key){
+                    arm_area_key=key;
+                    const uint8_t set=l3::source_area_entry_arm_set(session.stage(),uint8_t(session.map_area_index()),0,   // 0x800C1B62 = 0 (CANDIDATE)
+                        [&](uint16_t f){return session.story_flag(f);},arm_loadout);
+                    const bool swap=set0_cooked&&set!=active_arm_set&&(set==0||set==2);
+                    if(swap){
+                        // Keep the live head primitives (face UV state) across the swap.
+                        size_t a=0,b=0;
+                        const auto head=uint8_t(l3::PlayerComponentSlot::Head);
+                        while(a<local_visuals.size()&&b<other_visuals.size()){
+                            if(local_visuals[a].component_slot!=head){++a;continue;}
+                            if(other_visuals[b].component_slot!=head){++b;continue;}
+                            other_visuals[b++]=local_visuals[a++];
+                        }
+                        std::swap(local_visuals,other_visuals);active_arm_set=set;
+                    }
+                    hardware_test_trace("# arm_set,frame=%lu,stage=%u,area=%u,mode_44e=%d,sel170=%u,sel171=%u,set=%u,drawn_set=%u,source=8001F4DC+8002786C",
+                        (unsigned long)session.frame_counter(),unsigned(session.stage()),unsigned(session.map_area_index()),int(arm_loadout.arm_mode_44e),
+                        unsigned(arm_loadout.selection_170),unsigned(arm_loadout.selection_171),unsigned(set),unsigned(active_arm_set));
+                }
+            }
             const u64 player_start=svcGetSystemTick();
             if(draw_legacy_player) {
                 if (use_uv_renderer())
@@ -8146,15 +8266,18 @@ int main() {
                 if(const auto drawn=draw_source_busters_uv(g_children))
                     hardware_test_trace("# source_buster_draw,frame=%lu,drawn=%lu,segment=8003430C_REGISTRATION,presentation=FRONTEND_DIAGNOSTIC",
                         (unsigned long)session.frame_counter(),(unsigned long)drawn);
-                (void)draw_source_reward_pickups_uv(g_children);
-                const auto fx=draw_source_effects_uv(g_children,session.active_area().ebd,session.map_area_index());
-                if(const auto shots=draw_source_buster_sprites_uv(g_children,refs);shots&&session.frame_counter()%10u==0u)
-                    hardware_test_trace("# source_buster_sprite,frame=%lu,drawn=%lu,renderer=80029C18,flags=2A",
-                        (unsigned long)session.frame_counter(),(unsigned long)shots);
-                if((fx.models||fx.sprites||fx.held)&&session.frame_counter()%10u==0u)
-                    hardware_test_trace("# effect_draw,frame=%lu,models=%lu,sprites=%lu,held=%lu,passes=%lu,meshes=%lu,tier=NEAR_CANDIDATE",
-                        (unsigned long)session.frame_counter(),(unsigned long)fx.models,(unsigned long)fx.sprites,
-                        (unsigned long)fx.held,(unsigned long)fx.passes,(unsigned long)g_effect_meshes.size());
+                const auto passes=draw_source_draw_passes_uv(g_children,session.active_area().ebd,session.map_area_index(),refs);
+                (void)draw_source_reward_pickups_uv(g_children,passes.effect.drawn_slots);
+                const auto busy=[](const DrawPassStats& d){size_t n=d.sprites+d.meshes+d.held;for(auto u:d.unported)n+=u;return n;};
+                if((busy(passes.buster)||busy(passes.class60)||busy(passes.effect))&&session.frame_counter()%10u==0u){
+                    const auto un=[](const DrawPassStats& d){return (unsigned long)(d.unported[4]|(d.unported[5]<<8)|(d.unported[6]<<16)|(uint32_t(d.unported[7])<<24));};
+                    hardware_test_trace("# draw_pass,frame=%lu,buster=%lu/%lu/%lu,class60=%lu/%lu/%lu,effect=%lu/%lu/%lu,unported_buster=%08lx,unported_class60=%08lx,unported_effect=%08lx,meshes=%lu,source=80029A38+80029B10",
+                        (unsigned long)session.frame_counter(),
+                        (unsigned long)passes.buster.sprites,(unsigned long)passes.buster.meshes,(unsigned long)passes.buster.held,
+                        (unsigned long)passes.class60.sprites,(unsigned long)passes.class60.meshes,(unsigned long)passes.class60.held,
+                        (unsigned long)passes.effect.sprites,(unsigned long)passes.effect.meshes,(unsigned long)passes.effect.held,
+                        un(passes.buster),un(passes.class60),un(passes.effect),(unsigned long)g_effect_meshes.size());
+                }
             }
             // The OT holds terrain, Mega Man, class-20 actors and E0 meshes:
             // opaque packets now, semi-transparent ones in the see-through pass.

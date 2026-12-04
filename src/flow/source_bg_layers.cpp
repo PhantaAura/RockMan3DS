@@ -1,4 +1,5 @@
 #include "legends3ds/source_bg_layers.h"
+#include <cmath>
 
 namespace l3 {
 namespace {
@@ -21,7 +22,33 @@ int32_t wrap(int32_t v, int16_t cells) noexcept {
 }
 } // namespace
 
+// L3BG v4 (gameplay stages): variable size. Per layer: present byte, 3 pad,
+// 11 init halfwords, then width*height tile words (none when absent).
+static bool load_source_bg_profile_v4(const std::vector<uint8_t>& b, SourceBgProfile& out) {
+    SourceBgProfile p{};
+    size_t at = 16 + 32;
+    for (auto& d : p) {
+        if (at + 26 > b.size()) return false;
+        d.present = b[at] == 1;
+        for (size_t k = 0; k < 11; ++k) d.init[k] = rd16(&b[at + 4 + 2 * k]);
+        at += 26;
+        if (!d.present) continue;
+        const size_t cells = size_t(d.init[1]) * d.init[2];
+        if (!cells || cells > kSourceBgMaxCellsV4 || at + 4 * cells > b.size()) return false;
+        d.tiles.reserve(cells);
+        for (size_t k = 0; k < cells; ++k) d.tiles.push_back(rd32(&b[at + 4 * k]));
+        at += 4 * cells;
+    }
+    if (at != b.size()) return false;
+    out = std::move(p);
+    return true;
+}
+
 bool load_source_bg_profile(const std::vector<uint8_t>& b, SourceBgProfile& out) {
+    if (b.size() >= 16 + 32 && b[0] == 'L' && b[1] == '3' && b[2] == 'B' && b[3] == 'G' && rd16(&b[4]) == 4) {
+        if (rd16(&b[6]) != 16 || rd32(&b[8]) != b.size() || rd32(&b[12]) != crc32(b.data() + 16, b.size() - 16)) return false;
+        return load_source_bg_profile_v4(b, out);
+    }
     const bool v3 = b.size() == kSourceBgProfileBytes + 40;
     if ((b.size() != kSourceBgProfileBytes && !v3) || b[0] != 'L' || b[1] != '3' || b[2] != 'B' || b[3] != 'G' ||
         rd16(&b[4]) != (v3 ? 3 : 2) || rd16(&b[6]) != 16 || rd32(&b[8]) != b.size() || rd32(&b[12]) != crc32(b.data() + 16, b.size() - 16))
@@ -69,11 +96,37 @@ void init_source_bg_layers_80022fd4(const SourceBgProfile& profile, SourceBgLaye
     }
 }
 
-SourceBgUpdate update_source_bg_layers_80023144(SourceBgLayers& layers) noexcept {
+SourceBgUpdate update_source_bg_layers_80023144(SourceBgLayers& layers, const SourceBgCamera* cam,
+                                                SourceBgCameraState* st) noexcept {
     SourceBgUpdate out;
+    if (cam && st && cam->rsin) {
+        // 0x80023144 head: side motion of the eye since the previous frame.
+        const int32_t dx = cam->eye_x_800a39f0 - cam->prev_x_800a3a00, dz = cam->eye_z_800a39f8 - cam->prev_z_800a3a08;
+        const int64_t sq = int64_t(dx) * dx + int64_t(dz) * dz;
+        int32_t dist = 0;
+        if (sq > 0) { int64_t r = int64_t(std::sqrt(double(sq))); while (r * r > sq) --r; while ((r + 1) * (r + 1) <= sq) ++r;
+                      dist = int32_t((int32_t(sq) / int32_t(r) + int32_t(r)) >> 1); }
+        ++st->counter_80098970;
+        const int32_t angle = int32_t(std::lround(std::atan2(double(dx), double(dz)) * 2048.0 / 3.14159265358979323846));
+        const int32_t s = cam->rsin(cam->rsin_user, int32_t(cam->yaw_800a3a12) - angle);
+        st->accumulator_80098a78 -= (dist * s) / 0x18;
+    }
     for (auto& l : layers) {
         if (!l.present || !(l.flags & 1u)) continue;
-        if (!l.mode) { ++out.camera_held; continue; }   // camera scroll 0x8002330C..0x8002340C
+        if (!l.mode) {   // camera scroll 0x8002330C..0x8002340C
+            if (!cam || !st || !cam->rsin || l.width == 0) { ++out.camera_held; continue; }
+            const int32_t w = l.width, ww = w * w;
+            const uint32_t drift = uint32_t(int32_t(l.vx) * int32_t(st->counter_80098970)) >> 8;
+            const int32_t a = ((int32_t(cam->yaw_800a3a12) + l.x28 + st->accumulator_80098a78 / ww) * 8 + int32_t(drift)) & 0x7fff;
+            l.x16 = a * 0x20 * w * 2;
+            int32_t t = int32_t(cam->pitch_800a3a10);
+            t = (t < 0x800 ? t : t - 0x1000) * 0xf0;
+            l.y16 = int32_t(l.y30) * 0x10000 + (t / 13 - cam->target_y_800a39a4) * -0x800;
+            l.x16 = wrap(l.x16, l.width); l.y16 = wrap(l.y16, l.height);
+            l.x = int16_t(l.x16 >> 16); l.y = int16_t(l.y16 >> 16);
+            ++out.updated;
+            continue;
+        }
         l.x16 = int32_t(uint32_t(l.x16) + (uint32_t(int32_t(l.vx)) << 8));
         l.y16 = int32_t(uint32_t(l.y16) + (uint32_t(int32_t(l.vy)) << 8));
         l.x16 = wrap(l.x16, l.width); l.y16 = wrap(l.y16, l.height);

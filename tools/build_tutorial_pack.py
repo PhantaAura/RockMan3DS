@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from mml_pipeline import known_negative_material_overlay, NEGATIVE_OVERLAY_SHA256
 from cook_actor_combat import OwnerExe, build_metadata
+import cook_intro_bg
 from cook_source_fade import cook as cook_source_fade
 from cook_source_event_phase5 import cook as cook_source_event_phase5
 from cook_source_event_phase6 import cook as cook_source_event_phase6
@@ -371,6 +372,17 @@ def _cook_pack(dat:Path,tools:Path,out:Path,with_indexed:bool,with_material_cach
         manifest['player_mesh_set']=meshes
         model_names=[(meshes['resources'][slot],slot+'.l3model') for slot in ('body','head','right','left','feet')]
         for src,dst in model_names: run(tools,'l3cook_pbd',player/src,pout/dst)
+        # Set 0 (+0x171 == 0: town areas, 0x800B55FE == 0 at area entry, see
+        # BUSTER_ARM_MESH_SET.md) differs only in its arm banks. Cook the ones
+        # that differ from set 2 as *_set0.l3model; the runtime swaps them per area.
+        meshes0=select_player_meshes(rock_neo.read_bytes(),
+            {r.load:internal for internal,(r,_) in found.items() if internal.endswith('P.PBD')},0,0)
+        manifest['player_mesh_set0']=meshes0
+        set0_extra=[]
+        for slot in ('right','left'):
+            if meshes0['resources'][slot]!=meshes['resources'][slot]:
+                run(tools,'l3cook_pbd',player/meshes0['resources'][slot],pout/f'{slot}_set0.l3model')
+                set0_extra.append(pout/f'{slot}_set0.l3model')
         run(tools,'l3cook_player_comp',*[player/x for x,_ in model_names],pout/'player.l3pc')
         def load(internal): return found[internal][0].load
         run(tools,'l3cook_anim',player/'PL00M00S.PBD',hex(load(r'..\PLBIN\PL00M00S.PBD')),player/'PL00M00M.PBD',hex(load(r'..\PLBIN\PL00M00M.PBD')),pout/'main.l3anim')
@@ -459,7 +471,7 @@ def _cook_pack(dat:Path,tools:Path,out:Path,with_indexed:bool,with_material_cach
                 # the common player pages with the same last-writer semantics.
                 run(tools,'l3cook_player_material_cache',
                     pout/'body.l3model',pout/'head.l3model',pout/'right.l3model',pout/'left.l3model',pout/'feet.l3model',
-                    mout/f'player_area_{area_index:02d}.l3mc',*upload_prefix,area_container)
+                    mout/f'player_area_{area_index:02d}.l3mc',*set0_extra,*upload_prefix,area_container)
                 # Effect pages: the subtype-0x83 puff page (TPAGE 0x2E) comes
                 # from the common file loaded at boot (EXIT_SUP; DEMO_DAT holds
                 # the same common bank), the subtype-0x80 burst page (0x2B)
@@ -744,9 +756,18 @@ def _cook_extra_stage(dat:Path,tools:Path,td:Path,runtime:Path,out:Path,manifest
                 *upload_prefix,area_container,'--ramp-out',mout/f'area_{area_index:02d}.l3cr')
             run(tools,'l3cook_player_material_cache',
                 pout/'body.l3model',pout/'head.l3model',pout/'right.l3model',pout/'left.l3model',pout/'feet.l3model',
-                mout/f'player_area_{area_index:02d}.l3mc',*upload_prefix,area_container)
+                mout/f'player_area_{area_index:02d}.l3mc',*sorted(pout.glob('*_set0.l3model')),*upload_prefix,area_container)
             run(tools,'l3cook_actor_material_cache',sout/'ebd'/f'area_{area_index:02d}.l3ebd',
                 mout/f'actor_area_{area_index:02d}.l3mc',dat/'EXIT_SUP.BIN',*upload_prefix,area_container)
+            # Background layers (sky): the area setup's 0x80022FD4 table (L3BG v4)
+            # and the pages its tile words use, same upload order (CANDIDATE).
+            if f'st{number:02x}' in cook_intro_bg.STAGES:
+                bg_pkg,bg_words=cook_intro_bg.cook((work/'overlay').read_bytes(),f'st{number:02x}',area_index)
+                if bg_words:
+                    (sout/'bg').mkdir(exist_ok=True)
+                    (sout/'bg'/f'area_{area_index:02d}.l3bg').write_bytes(bg_pkg)
+                    bgw=work/f'bg_words_{area_index:02d}.txt'; bgw.write_text(''.join(f'{w:08x}\n' for w in bg_words))
+                    run(tools,'l3cook_word_materials',mout/f'bg_area_{area_index:02d}.l3mc',bgw,*upload_prefix,area_container)
     manifest.setdefault('stages',{})[f'st{number:02x}']={'format':1,'status':'SOURCE_BACKED_PARTIAL',
         'areas':len(spec['areas']),'path':str(sout.relative_to(out)),
         'flow':'l3cook_st00_flow --stage (overlay area setup tables)',
