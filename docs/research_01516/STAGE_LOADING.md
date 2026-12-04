@@ -904,3 +904,27 @@ ST04 area 0 update 0x80100594, flag 0x46 path (S6 sets 0x46):
   - 0x16 v2 = 0x801078A0 (dispatch on +3 via 0x8010CAA8; the scene
     controller 0x80107990 has 27 states)
 - Oracle saves: m3_14 / m3_15 (M3_ROADMAP S7).
+
+### S6 slice ready (2026-12-04)
+Azahar run2: build pass-20261129-222425 (b0ff723, RNG profile included),
+route stage3_s6.txt (diagnostic ST03 area 2 boot in front of Roll, m3_12
+flags preset).
+- Talk (frame 247) -> event 0x60, messages 13..17 -> 0x45 and 0x3E0 (1598).
+- Workshop: -0x24 +0x1A +0x4CB -0x558 -0x5D8, blocks 30 / 31 / 32 /
+  28 -> 3.
+- 0x46 (2573) -> event 0x61. The officer's 177 sets 0x23 and 0x52A; then
+  178..185. 0x3E1 at 4603. The player ends at the script target
+  (5879,-1,20122).
+- `tools/compare_recomp_3ds.py compare` against the oracle log (m3_12 run,
+  frames >= 200 of the 3DS trace): 11 / 11 flag events, none missing or
+  extra, order matches.
+Open (CANDIDATE / presentation):
+- The workshop shows the field behind the window: no car interior, no Roll
+  model, no fades, and no exit position (6736,-1,17664).
+- Only the first visit is ported; later visits open message 0 and then
+  leave.
+- Special weapon 11 is written to the player work but not usable (special
+  weapons are not ported).
+- Officer and Roll sounds play without position (0x8001A050).
+- The trace repeats st03_event8 lines while the workshop runs: the step is
+  not cleared then (log noise only).

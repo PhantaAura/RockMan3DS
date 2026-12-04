@@ -42,6 +42,12 @@ One page. The full log of this checkpoint is in
 - Not covered by the oracle runs: M1 tutorial route except the extra slot
   states, title/new game, and anything after the Tron fight start.
 
+## S6 (claude/adoring-lamarr-ffdeb2, 2026-12-04)
+- S6 slice ready. Roll at the car -> event 0x60 -> Roll's workshop (first visit) ->
+  event 0x61 (Citizen's Card): the Azahar flags match the oracle 11/11, in order
+  (STAGE_LOADING.md "S6 slice ready"). Next: S7, whose starting point is mapped
+  (STAGE_LOADING.md "S7 starting point").
+
 ## Open, in order
 1. M1 release: death/continue bug (player keeps playing at 0 HP, invisible);
    uninterrupted normal-start tutorial → boss → post-win → ST02 run.
