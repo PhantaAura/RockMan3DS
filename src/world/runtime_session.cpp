@@ -1918,7 +1918,15 @@ void RuntimeSession::update_st03_event8(const RuntimeInputFrame& in){
     if(stage_==0x0C&&!loaded_now&&!story_flag(0x1FF))
         (void)st0c_area0_enter_801012d4(0,[&](uint16_t f){return story_flag(f);},[&](uint16_t f,bool v){set_story_flag(f,v);});   // block +4 = 0 (CANDIDATE)
     if(stage_==0x0C&&story_flag(0x1FF)&&map_area_index_==0){
-        if(st0c_area0_update_80100ed4(st0c_area0_state_))spawn_st03_object_set(0);   // the ruin guard (0x8010CB70)
+        if(st0c_area0_update_80100ed4(st0c_area0_state_)){
+            spawn_st03_object_set(0);   // the ruin guard (0x8010CB70)
+            // 0x80100F14..0x80100F38: 0x8003AC9C(0x80048C60(0xB00, 0, 0x900), 0x000E0100) puts the
+            // variant-1 descriptor (floor only: the gate walls of variant 0 drop out) on that IDX row.
+            // Oracle: row 413 0x801952C0 -> 0x801952F0 at 0x8003ACD4 on the first frame after load.
+            if(const auto c=runtime_map_find_cell(*map_,map_area_index_,0xB00,0x900);c&&c->packed_cell>0)
+                if(const auto d=source_descriptor_by_word0_8003ac24(*map_,0x000E0100u))
+                    write_idx_descriptor(uint16_t(c->packed_cell),*d);
+        }
     }else if(stage_!=0x0C||loaded_now)st0c_area0_state_=0;
     // An area load frees the outgoing area's ST03 objects (0x80103BA0 path).
     if(loaded_now)release_st03_objects();
@@ -2284,7 +2292,7 @@ void RuntimeSession::update_st03_objects(SourceRngService* rng){
     // stub (no A0:30 call), so nothing reseeds after boot.
     if(stage_!=3&&stage_!=4&&stage_!=9&&stage_!=0x0C)return;
     // The talk runner's block +0 clears once the talk's window closed.
-    if(st03_talk_active_&&!dialogue_.active&&!save_screen_frames_)st03_talk_active_=false;
+    if(st03_talk_active_&&!dialogue_.active&&!save_screen_frames_&&!window_talk_open_)st03_talk_active_=false;
     for(size_t i=0;i<st03_objects_.size();++i){
         auto& o=st03_objects_[i];auto& t=st03_object_ticks_[i];t={};
         if(o.w.live&&st09_trapped_[i]){update_st09_trapped_man(i);continue;}
@@ -2336,7 +2344,10 @@ void RuntimeSession::update_st03_objects(SourceRngService* rng){
             // 0x80063BC8 + the talk runner: message +0x0C in slot 0 of the
             // area's bank; player action 16 (talk pose) is not ported.
             st03_talk_active_=true;
-            if(!dialogue_.active)try{if(map_area_index_<message_banks_->size())start_source_tutorial_dialogue({uint16_t(map_area_index_),*t.talk_start});}
+            if(t.talk_window&&map_area_index_<message_banks_->size()){
+                window_talk_request_=MessageRef{uint16_t(map_area_index_),*t.talk_start};window_talk_open_=true;
+            }
+            else if(!dialogue_.active)try{if(map_area_index_<message_banks_->size())start_source_tutorial_dialogue({uint16_t(map_area_index_),*t.talk_start});}
                 catch(const std::exception&){}
         }
         if(shared){
@@ -2728,6 +2739,11 @@ void RuntimeSession::write_idx_descriptor(uint16_t idx,uint16_t descriptor){
     door_map_->idx[idx].descriptor_index=descriptor;
     ++idx_descriptor_generation_;
 }
+// ST00 door object per-frame entry 0x8011216C (pointer-called; ~136k oracle calls in the
+// function-coverage audit): state routine from table 0x8011C928 by +8; in state 0x0A it
+// writes the object's descriptor (+0x30) to its IDX row (0x8015C008 + 12 * (+0x44)) - the
+// closed/open swap below; it tests flags 0x606 and 0x7B0 and projects the player
+// (0x800B51C4) against the door through the GTE. Ported in part (CANDIDATE spawn, see below).
 void RuntimeSession::update_source_door_objects(){
     const bool f7b1=story_flag(0x7B1);
     // CANDIDATE: the area object list that spawns 0x801124B0 is not cooked.
@@ -3303,6 +3319,11 @@ void RuntimeSession::set_story_flag(uint16_t bit,bool value){
         auto& source=source_event_flags_.values[bit>>3u];if(value)source=uint8_t(source|mask);else source=uint8_t(source&uint8_t(~mask));}
 }
 bool RuntimeSession::story_flag(uint16_t bit)const{return bit<kL3StoryFlagBytes*8u && (story_flags_[bit>>3u]&(1u<<(bit&7u)))!=0;}
+std::vector<uint8_t> RuntimeSession::raw_message_bank(size_t bank) const{
+    if(!message_banks_||bank>=message_banks_->size())return {};
+    return mml_message_raw_bytes((*message_banks_)[bank]);
+}
+void RuntimeSession::raise_life_max(uint16_t add) noexcept{hp_max_=uint16_t(hp_max_+add);hp_=hp_max_;wr16w(player_,0x6E,hp_);}
 RuntimeSaveState RuntimeSession::native_save_state() const{return make_save_state(0x80000000u|(uint32_t(stage_)<<8)|uint32_t(map_area_index_&0xFFu));}
 RuntimeSaveState RuntimeSession::make_save_state(uint32_t checkpoint)const{
     RuntimeSaveState s;s.checkpoint_id=checkpoint;s.area_id=static_cast<uint16_t>(area_index_);s.player_yaw=player_yaw();s.player_x=player_position_.x;s.player_y=player_position_.y;s.player_z=player_position_.z;s.hp=hp_;s.hp_max=hp_max_;s.play_frames=frame_counter_;s.qol=settings_;s.story_flags=story_flags_;return s;

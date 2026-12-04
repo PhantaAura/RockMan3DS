@@ -253,6 +253,7 @@ static bool g_retail_actor_animation = false;
 static bool g_actor_state_fields = false;
 static bool g_actor_rng_candidate = false;
 static bool g_source_event_boot = false;
+static bool g_source_event_boot_config = false;   // SOURCE_EVENT_BOOT as configured, restored on a return to the title
 static bool g_new_game_opening = false;   // NEW GAME plays ST00 event 1
 // Exact first E0 callback stores, with an explicitly diagnostic native sweep
 // and frontend Near LOD. Main-phase scheduling and source camera depth are held.
@@ -524,6 +525,7 @@ void load_actor_rng_candidate_gate() {
         const bool invalid=n==0||std::ferror(file)!=0||!std::feof(file);std::fclose(file);
         g_source_event_boot=!invalid&&std::sscanf(data,"SOURCE_EVENT_BOOT=%u %c",&enabled,&trailing)==1&&enabled==1;
     }
+    g_source_event_boot_config=g_source_event_boot;
     g_source_actor_proxy=load_default_gate("sdmc:/3ds/Legends3DS/source_actor_proxy.ini",
         "SOURCE_ACTOR_PROXY",g_gameplay_defaults.source_actor_proxy);
     if(FILE* file=std::fopen("sdmc:/3ds/Legends3DS/source_scene_e0.ini","rb")) {
@@ -1550,6 +1552,10 @@ static std::optional<std::array<int16_t,3>> g_player_point_3e8;
 // Main phase 9 (game over) and whether this update freezes gameplay.
 static l3::SourceGameOverState g_game_over;
 static bool g_game_over_freeze=false, g_game_over_front_end_logged=false;
+// Game over ends in 0x80016798's front-end request: the original returns to the
+// title (PSXRecomp, tutorial death from savestate 3: main 9/6 -> stage 0 area 0 ->
+// main 1 title with NEW GAME/CONTINUE/OPTION; NEW GAME restarts at 80/80).
+static bool g_return_to_title=false, g_skip_intro_once=false;
 // The shared target every effect-128 proxy names (0x800A86C0).
 static l3::SourceHitProxyTarget g_effect_shared_target{0x800a86c0u};
 struct DiagnosticAutoplay {
@@ -1560,6 +1566,10 @@ struct DiagnosticAutoplay {
 static DiagnosticAutoplay g_autoplay;
 // Autoplay only: the Area 3 boss is winding up a slam (substate 6, phase <= 3).
 static bool g_autoplay_boss_slam=false;
+// DIAGNOSTIC (diagnostic_padlog.txt present): the PSX pad mask the session got on each
+// game update, with the player's pose, for replaying the same inputs on PSXRecomp
+// and finding the first divergence. One line per change, else every 30 updates.
+static int g_padlog=-1;static uint32_t g_padlog_last=0xFFFFFFFFu;
 static int g_autoplay_boss_x=0;
 // Autoplay combat (diagnostic only): face the target and fire, keeping it in
 // a distance band. approach > 0: walk in to `approach`, backpedal (still
@@ -5563,6 +5573,8 @@ int main() {
         // Data's Save: the phase-6 memory-card screen (0x800665FC) on the bottom screen, with the
         // 3DS files save_01516_slotN.blk as memory card 1 (CANDIDATE placement and card model).
         std::unique_ptr<l3::SourceSaveScreen> save_screen;l3::GameplayClock save_clock;uint16_t save_pending=0;
+        // Shop counters (generic NPC behaviours 6 / 8): their talk on the message windows, bottom screen.
+        std::unique_ptr<l3::MessageWindows> shop_windows;l3::GameplayClock shop_clock;uint16_t shop_pending=0;
         if(subscreen)session.set_save_screen_host(true);
         l3::GameplayClock subscreen_clock;
         {
@@ -5672,7 +5684,9 @@ int main() {
             if(FILE* f=std::fopen("sdmc:/3ds/Legends3DS/diagnostic_title.txt","r")){std::fclose(f);title_file=true;}
             if(!spawn_file&&(!g_autoplay.active||title_file)){
                 // Oracle cold boot: narration (event 71), then the title.
-                if(!g_autoplay.active)run_intro_event71(false);
+                // Not after a game over: the original goes straight to the title.
+                if(!g_autoplay.active&&!g_skip_intro_once)run_intro_event71(false);
+                g_skip_intro_once=false;
                 // Title timeouts alternate the attract scenes (oracle): ST07
                 // event 10, then the narration, then event 10 again.
                 bool attract_bonne=true;
@@ -5719,6 +5733,8 @@ int main() {
 
         bool stage_request_held=false;
         while(aptMainLoop()) {
+            // Game over finished: tear the stage down and rebuild from the title.
+            if(g_return_to_title)break;
             // Stage change: the hand-off named another stage. Leave the loop;
             // the teardown below releases this stage and boot reloads.
             if(const auto stage_request=session.source_stage_request()) {
@@ -5949,6 +5965,58 @@ int main() {
                     }
                 }
                 down=0;held=0;   // the paused game sees no input
+            }
+            if(auto req=session.take_window_talk()){
+                try{
+                    shop_windows=std::make_unique<l3::MessageWindows>(l3::load_exe_excerpt(read_binary(data_path("frontend/option.l3ex"))));
+                    shop_windows->map_range(0x80160000u,session.raw_message_bank(req->bank));   // load address CANDIDATE
+                    shop_windows->story_flag=[&session](uint16_t f){return session.story_flag(f);};
+                    shop_windows->set_story_flag=[&session](uint16_t f,bool on){session.set_story_flag(f,on);};
+                    shop_windows->phase_800c1b10=3;
+                    shop_windows->set_settings(g_option_settings);
+                    if(!shop_windows->open_8005382c(0,0x80160000u,uint8_t(req->block))){shop_windows.reset();session.finish_window_talk();}
+                    else{shop_clock.reset();shop_pending=0;
+                        hardware_test_trace("# shop_talk,frame=%lu,open=1,bank=%u,block=%u",(unsigned long)session.frame_counter(),unsigned(req->bank),unsigned(req->block));}
+                }catch(const std::exception&){shop_windows.reset();session.finish_window_talk();}
+            }
+            if(shop_windows&&!subscreen){shop_windows.reset();session.finish_window_talk();}   // no font pages: no window host
+            if(shop_windows&&subscreen){
+                const auto pad_bits=[](u32 k){
+                    uint16_t m=0;
+                    if(k&(KEY_A|KEY_B))m|=0x4000u;
+                    if(k&KEY_X)m|=0x1000u;
+                    if(k&(KEY_DUP|KEY_CPAD_UP))m|=0x0010u;
+                    if(k&(KEY_DDOWN|KEY_CPAD_DOWN))m|=0x0040u;
+                    if(k&(KEY_DLEFT|KEY_CPAD_LEFT))m|=0x0080u;
+                    if(k&(KEY_DRIGHT|KEY_CPAD_RIGHT))m|=0x0020u;
+                    return m;
+                };
+                shop_pending|=pad_bits(down);
+                shop_clock.advance((svcGetSystemTick()-previous_update_clock)/CPU_TICKS_PER_USEC,false);
+                while(shop_windows&&shop_clock.consume()){
+                    auto& w=*shop_windows;
+                    w.zenny_800c1b2c=uint32_t(std::max<int32_t>(0,session.source_money_800c1b2c()));
+                    w.life_max_800b5260=int16_t(session.hp_max());
+                    for(size_t b=0;b<w.flags_800be378.size();++b){uint8_t v=0;for(int k=0;k<8;++k)if(session.story_flag(uint16_t(b*8+size_t(k))))v|=uint8_t(0x80u>>k);w.flags_800be378[b]=v;}
+                    auto frame=w.tick_80053b40(pad_bits(held),shop_pending);shop_pending=0;
+                    session.set_money_800c1b2c(int32_t(w.zenny_800c1b2c));
+                    if(frame.shop_bought==0x23)session.raise_life_max(16);   // 0x800572C8: max life +16, life to max
+                    if(frame.shop_bought>=0||frame.shop_sold>=0)   // 0x24/0x25 canteen bytes and the 0x80061320 re-equip: no port state yet
+                        hardware_test_trace("# shop,frame=%lu,bought=%d,sold=%d,zenny=%lu",(unsigned long)session.frame_counter(),
+                            int(frame.shop_bought),int(frame.shop_sold),(unsigned long)w.zenny_800c1b2c);
+                    for(const auto& snd:frame.sounds)(void)l3::enqueue_source_audio_8001a008(session.source_audio_queue(),snd[0],snd[1],0);
+                    if(sfx.ready()){(void)sfx.consume(session.source_audio_queue(),l3::SourceSoundListener{});sfx.tick(44100u/30u);}
+                    else l3::finish_source_audio_queue_batch_8001a1d0(session.source_audio_queue());
+                    auto& target=(++subscreen_hash&1)?subscreen_rgb2:subscreen_rgb;
+                    std::fill(target.begin(),target.end(),0);
+                    (void)l3::rasterize_message_windows(frame.packets,subscreen_pages,target.data());
+                    mockup_hud_set_fullscreen(target.data(),subscreen_hash);
+                    if(!(w.flags_80098a58&0x80000000u)){   // every window closed: the talk runner ends
+                        shop_windows.reset();session.finish_window_talk();mockup_hud_set_fullscreen(nullptr,0);mockup_hud_invalidate();
+                        hardware_test_trace("# shop_talk,frame=%lu,open=0",(unsigned long)session.frame_counter());
+                    }
+                }
+                down=0;held=0;
             }
             if(session.save_screen_open()&&subscreen){
                 const auto pad_bits=[](u32 k){
@@ -6306,8 +6374,8 @@ int main() {
                     if(go.cd_8001d854)music.fade_out();
                     if(go.clear_flag_1fe)session.set_story_flag(0x1fe,false);
                     if(go.to_front_end&&!g_game_over_front_end_logged){
-                        g_game_over_front_end_logged=true;
-                        hardware_test_trace("# game_over_front_end,frame=%lu,held=1,reason=return_to_title_not_ported",(unsigned long)session.frame_counter());
+                        g_game_over_front_end_logged=true;g_return_to_title=true;
+                        hardware_test_trace("# game_over_front_end,frame=%lu,return_to_title=1",(unsigned long)session.frame_counter());
                     }
                     g_game_over_freeze=!go.update_pass;
                     if(sub_before!=uint8_t(g_game_over.sub))
@@ -6600,6 +6668,18 @@ int main() {
                     hardware_test_trace("# player_hit,frame=%lu,packet=%08lx,hp=%u,action=%u",(unsigned long)session.frame_counter(),
                         (unsigned long)g_player_proxy_target.packet_00,unsigned(session.hp()),unsigned(session.compat_player().bytes[9]));
                     g_player_proxy_target.packet_00=0;
+                }
+                if(g_padlog<0){FILE* f=std::fopen("sdmc:/3ds/Legends3DS/diagnostic_padlog.txt","r");g_padlog=f?1:0;if(f)std::fclose(f);}
+                if(g_padlog==1&&!g_game_over_freeze){
+                    const uint32_t key=(uint32_t(in.held_psx_mask)<<16)|in.pressed_psx_mask;
+                    if(key!=g_padlog_last||session.frame_counter()%30u==0u){
+                        g_padlog_last=key;const auto& pl=session.compat_player();
+                        hardware_test_trace("# pad,frame=%lu,held=%04x,pressed=%04x,stage=%u,area=%u,pos=%d:%d:%d,heading=%u,hp=%u,state=%u/%u",
+                            (unsigned long)session.frame_counter(),unsigned(in.held_psx_mask),unsigned(in.pressed_psx_mask),
+                            unsigned(session.stage()),unsigned(g_current_area),int(session.player_position().x),int(session.player_position().y),
+                            int(session.player_position().z),unsigned(uint16_t(pl.bytes[0x56]|(pl.bytes[0x57]<<8))),unsigned(session.hp()),
+                            unsigned(pl.bytes[8]),unsigned(pl.bytes[9]));
+                    }
                 }
                 if(session.stage()==9){   // the trapped man's class-20 pool scan (0x801080B8)
                     std::vector<std::array<int16_t,2>> enemies;
@@ -8297,6 +8377,14 @@ int main() {
                     (unsigned long)music.player().key_ons(),(unsigned long)music.player().loops(),(unsigned long)music.player().sounding_voices(),
                     (unsigned long)music.player().errors(),(unsigned long)music.underruns(),
                     unsigned(music.player().reverb_type()),int(music.player().reverb_out()));
+            {   // DIAGNOSTIC (diagnostic_shots.txt present): the top framebuffer every 240 updates,
+                // at most 40 shots, so an unattended Azahar run can be looked at afterwards.
+                static int shots_enabled=-1;static unsigned shots_taken=0;static uint64_t shots_last=~0ull;
+                if(shots_enabled<0){FILE* f=std::fopen("sdmc:/3ds/Legends3DS/diagnostic_shots.txt","r");shots_enabled=f?1:0;if(f)std::fclose(f);}
+                const uint64_t fc=session.frame_counter();
+                if(shots_enabled==1&&shots_taken<40u&&fc%240u==0u&&fc!=shots_last){
+                    shots_last=fc;++shots_taken;dump_top_framebuffer("play",uint32_t(fc));}
+            }
             hardware_test_sample(session,g_runtime_diag,frame_start,held,down,g_current_area);
             hardware_test_actor_target_event(session, actors,
                 actor_angle_steps ? &*actor_angle_steps : nullptr);
@@ -8312,6 +8400,18 @@ int main() {
         session.release_inactive_locations();
         hardware_test_area_event("gpu_unloaded",g_current_area,0,
             g_package_bytes,g_package_decoded_estimate,g_package_peak_estimate);
+        if(g_return_to_title) {
+            // A fresh boot of stage 0 (no arrival, no carry): the title runs and NEW GAME
+            // builds a new session, so life, the player work and the flags start over.
+            g_return_to_title=false;g_skip_intro_once=true;
+            g_stage=0;g_stage_arrival.reset();g_stage_carry.reset();
+            g_game_over={};g_game_over_freeze=false;g_game_over_front_end_logged=false;
+            g_source_event_boot=g_source_event_boot_config;g_new_game_opening=false;
+            g_children.initialize();
+            l3::NegativeMaterialTables().swap(g_negative_materials);
+            hardware_test_trace("# return_to_title,stage=0");
+            goto stage_reload;
+        }
         if(g_stage_arrival) {
             g_stage=g_stage_arrival->stage;
             g_children.initialize();
