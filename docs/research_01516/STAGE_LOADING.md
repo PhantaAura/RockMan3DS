@@ -884,3 +884,23 @@ Flag events (in this order): +0x45 +0x3E0 +0x1A -0x24 +0x4CB -0x558
 -0x5D8 +0x46 +0x23 +0x52A +0x3E1.
 Not ported: the workshop's car-interior scene and its exit position
 (6736,-1,17664) (CANDIDATE: the port keeps the field behind the window).
+
+## S7 starting point (2026-12-03, static R3_ST04; not ported yet)
+ST04 area 0 update 0x80100594, flag 0x46 path (S6 sets 0x46):
+- State 0: set 2. Without flag 32, 0x8001EB98 spawns the four records at
+  0x8010C9DC. They are the three kids, class 0x0F / 0x0D / 0x16 v2 at
+  (-3584,-1,3068), (-3712,-1,3280), (-3456,-1,3280), and class 9 v2 +3 = 1
+  at (-4380,-1,5422). Records 2 and 3 copy record 1's +0x14..+0x1B into
+  their +0xC4. Then state 10.
+- State 10: player z < 3584 -> state 11, block +5 = (player +9 != 1),
+  so 0 means slow walk (sneaking).
+- State 11: 0x80042238 -> player +8 = 3, +9 = 0, +0x448 = 48, +0x0C = 0.
+  Flag 0x60F when sneaking (+5 == 0), else 0x610. Then state 12.
+- State 12: neither 0x60F nor 0x610 -> state 10, +5 = 0. With flag 32:
+  0x8010207C(2), (3), set 28, state 255.
+- Kid callbacks (class rows at 0x8010A570):
+  - 0x0D v2 = 0x80105B18 (-> 0x80105C08)
+  - 0x0F v2 = 0x801060E8 (-> 0x801061D8)
+  - 0x16 v2 = 0x801078A0 (dispatch on +3 via 0x8010CAA8; the scene
+    controller 0x80107990 has 27 states)
+- Oracle saves: m3_14 / m3_15 (M3_ROADMAP S7).
