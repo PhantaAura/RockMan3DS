@@ -1,0 +1,54 @@
+# Function notes: one line per original function, written after reading its Ghidra decompilation.
+# All notes are CANDIDATE (a reading, not a port). Columns: image<TAB>address<TAB>note.
+# Used by tools/function_coverage.py report. No retail bytes or decompiler output here.
+EXE	0x80048BEC	map-cell lookup: world x/z (+0x8000, >>9) minus the area grid origin (scratchpad 0x1F800040/41), bounds-checked against the grid size (0x1F800044/46); returns the 512-unit cell index or 0
+EXE	0x800346AC	depth-orders two objects' primitive chains: compares squared distances of two 12-byte entries in the table at 0x800A2F48 and relinks the 24-bit OT chain pointers (0x00FFFFFF / 0xFF000000 masks)
+EXE	0x8005D298	2D sprite: writes a textured quad primitive at the prim cursor (scratchpad 0x1F800070) from a sprite record (x/y, u/v, w/h, CLUT/TPAGE) plus x/y offset (optional size override in a3), links it into the current OT (0x80098934+0x78); HUD/text art
+EXE	0x800333B4	matrix-stack push: copies a 32-byte MATRIX onto the stack whose pointer is 0x80098A80 (grows down)
+EXE	0x8003340C	matrix-stack pop: copies the top 32-byte MATRIX from 0x80098A80 back to the caller and moves the pointer up
+EXE	0x800333A0	matrix-stack reset: points 0x80098A80 at 0x800BC728 (called once per frame before drawing)
+EXE	0x80017684	word copy: copies n 32-bit words from a0 to a1 (memcpy by words)
+EXE	0x80012350	pad key repeat for one button: held/edge masks at pad+0x2A/+0x2E, per-button state +0x38[i] and 6-frame repeat counter +0x40[i]
+EXE	0x800122D0	runs the key-repeat step (0x80012350) for Up, Right, Down, Left, L1 and R1 (bits 0x10/0x20/0x40/0x80/0x400/0x800)
+EXE	0x800121AC	controller update: from raw pad data builds held (+0x26), previous (+0x28), new-press (+0x2A) and release (+0x2C) masks and the type byte, then key repeat; a disconnected pad (0xFF) clears everything
+EXE	0x80012298	per-frame input: updates both controller blocks (0x800C0C00 and 0x800C0D68) through 0x800121AC
+EXE	0x80012C80	cooperative task scheduler: walks the task slots at 0x801F8100..0x801F82FF (0x80 bytes each), counts down waits and ChangeTh()s into each task that is ready (states 1/2/4/0x7F), restarting finished ones
+EXE	0x80012E98	task wait: marks the current task (slot pointer 0x801F8300) as waiting a0 frames and switches back to the main thread (ChangeTh)
+EXE	0x80052674	transform helper: for mode 0, copies an object's position (+0x1C..+0x24) and rotates it by the negated rotation of another object (+0x54..+0x58, RotMatrix 0x8007B5A8), result matrix in scratchpad 0x1F8000C0
+EXE	0x80051F08	model-part attachment transform: rotation of a part relative to its parent (difference of +0x54..+0x58, offsets +0x114..+0x118, RotMatrixYXZ), translation from 0x800536B0 anchors; used for held/attached models
+EXE	0x800536B0	anchor position: an object's origin (+0x1C/+0x34 blocks) or joint N from the joint table at +0x180 (8 bytes per joint)
+EXE	0x80025874	mesh packet walker: copies 3 header words to scratchpad 0x1F8001C8..D0, then draws the packet's primitives two at a time through 0x80025900
+EXE	0x80024E94	mesh packet walker (second variant): copies N header words to scratchpad 0x1F8001C8+, then draws primitive pairs through 0x80024F30
+EXE	0x8001AE6C	fade/volume ramp: moves a 0..127 level up or down by the global step at 0x80098840, clamped
+EXE	0x80036D40	effect/projectile slot: when an actor within range passes the line test 0x8003081C, starts at the player's position (y-100) and aims at it (50-frame life), otherwise flies straight up (15 frames)
+EXE	0x80033A28	animation decode: unpacks the current keyframe's 12-bit packed rotations (table +0xA0, clip +0xAC, frame +0x98) into scratchpad 0x1F800120
+EXE	0x800301A8	transforms the vector (a - b) by a matrix (0x8007A9B8)
+EXE	0x8002D0D0	pointer fix-up after a load: adds a base address to the offsets in two tables of a resource header (0x44/0x54-byte groups)
+EXE	0x80017734	frame mirror: copies each dirty 512-byte block of 0x800AD168.. into its second-buffer copy (+0x4000) and clears the dirty mask 0x80098868
+EXE	0x80017B24	screen fade: links a full-screen tinted primitive (colour = fade level 0x80098A76) into the OT when a fade is active (0x80098A70)
+EXE	0x8001C95C	per-frame CD service: stops pending streaming if flagged, polls the drive, then runs the current CD state handler from the table at 0x80087680
+EXE	0x800203A8	on-screen text printer (debug?): draws the text buffer at 0x800BEAD8 with a 10-frame blink; pad Up/Down moves a 0..30 selection
+EXE	0x80016FD4	NPC update loop: for each of the 16 NPC slots (0x8009F108, 0x3C0 bytes) that is active, calls handler[class][state] through the table pointer at scratchpad 0x1F800058
+EXE	0x800175D8	switches to the scratchpad stack (sp = 0x1F800400), saving the old sp at 0x80098B44
+EXE	0x800175FC	restores the sp saved by 0x800175D8
+ST00	0x8011216C	ST00 object main update: runs the state handler (table 0x8011C928), special cases for flag 0x606 (boss beaten) and flag 0x7B0
+ST02	0x80105464	smoke puff particle: random size/brightness (rand), rises and grows each frame, fades its semi-transparent colour, frees itself at 0
+ST02	0x80104184	fading particle step: timer +0xD counts down, colour = timer x 0x010101 (semi-transparent), moves by its velocity; next state when the timer or its parent ends
+ST02	0x801043E8	smoke emitter update: type 1 runs the state table, state 2 frees it, otherwise spawns
+ST03	0x8010FB74	smoke emitter: every 8 frames takes a free effect slot (0x80031618) and spawns a random smoke particle near itself (crashed Flutter smoke?)
+ST03	0x80108008	NPC idle timer: counts +0x350 down (class 0x49 waits 120 frames), then picks the next action (0x8010A3AC) and advances the phase
+ST03	0x80112F88	cell trigger: advances when the object and the player are in the same map cell (0x80048C60) and flag 0x7B1 is set
+ST0C	0x80100E34	per-frame area logic: calls the area handler from a table indexed by area (0x800C1B61), or a variant table by 0x800C1B62 when flag 0x1FF is set
+ST0C	0x80102EB4	NPC talk approach: when the player is in the box in front of the NPC (0x80105620), saves its pose and turns it to talk
+ST0C	0x80105620	NPC "player in front" test: player within +/-r of a point ahead of the NPC along its heading (+0x56)
+ST04	0x8010491C	talk end: when the talk target (0x800B5334) is this NPC, sets the player's action by its class (0x34 -> 6, 0x11 -> 7, 0x49 -> 8, else 4) and clears the talk flags
+ST04	0x80109B28	NPC with shadow/contact: runs the state table, then registers a contact cylinder (0x800341BC, radius 0x32, height offset -0x2D)
+ST09	0x80119074	ST09 object main update: frees on type 0xFF, else runs the state table (0x8011E5CC) with flag 0x7B0 handling
+ST09	0x801179AC	defeat-flag bookkeeping: for each enemy group entry matching this area, sets the per-enemy story flags (0x8001DA8C) when the group's members are gone
+ST09	0x80119390	cell trigger: when flag 0x7B1 is set and the player is in this object's cell, sets flag 0x7B2 and plays sound 0x105
+ST09	0x801037E4	enemy update: line-of-sight to the player (0x8003648C) sets the "sees player" bit, takes damage (0x80105394), runs the action table (0x8011DE48)
+ST09	0x80105394	enemy damage: subtracts the hit packet (+0x33C) from life (+0x6E); at 0 sets the defeated bits and the reward; plays sound 0xA3 for a non-damaging hit
+ST05	0x8012A16C	tank/vehicle pair collision: compares two vehicles' grid positions (>>9) and contact flags (+0xD8/+0xD9) to decide who blocks whom
+ST05	0x80128D44	Servbot tank hit reaction: on the talk target becomes "talking"; on a hit runs the escape check (0x801294C8) or the knock-back (0x8012916C) with sound 0x13D
+ST06	0x8011CEB4	ground probe: samples floor heights (0x8004920C) at two points half a step apart along the facing axis to tilt the actor (slope)
+ST06	0x8011ADD0	colour cycle: steps palette entries of a CLUT (0x8002DC84/0x8002DD1C) up by 1 and wraps by 0x1F (blinking lights?)
