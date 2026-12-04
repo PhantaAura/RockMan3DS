@@ -273,6 +273,7 @@ static l3::ChildRuntime g_children;
 // Stage loading (source_stage_load.h): the stage this boot pass loads and,
 // after a stage request, the carry and arrival the next pass applies.
 static uint8_t g_stage = 0;
+static int g_workshop_bank = -1;   // ST03: Roll's workshop message bank index (-1: none)
 static std::optional<l3::SourceStageCarry> g_stage_carry;
 static std::optional<l3::SourceStageArrival> g_stage_arrival;
 static l3::SourceGteRtpsState g_source_player_gte;
@@ -5114,6 +5115,13 @@ int main() {
             }
             hardware_test_trace("# stage_message_banks,stage=%u,areas=%lu,loaded=%lu",unsigned(g_stage),
                 (unsigned long)boot_map.areas.size(),(unsigned long)loaded);
+            // ST03: Roll's workshop bank (SUPPORT.BIN STFF_FD.MSG) after the area banks.
+            g_workshop_bank=-1;
+            if(g_stage==3)try{
+                messages.push_back(l3::load_l3message(read_binary(stage_path("messages/support.l3msg")),true));
+                g_workshop_bank=int(messages.size()-1);
+            }catch(const std::exception&){}
+            hardware_test_trace("# workshop_bank,index=%d",g_workshop_bank);
         }
         if (areas.empty() || areas.size()!=boot_map.areas.size())
             throw std::runtime_error("area binding count differs from loaded map");
@@ -5422,6 +5430,17 @@ int main() {
                       l3::bind_st03_event8_profile(package,profile)&&session.bind_st03_event8_profile(std::move(profile));
             } catch(const std::exception&) {}
             hardware_test_trace("# st03_event8_profile,bound=%u",unsigned(bound));
+            // S6: events 0x60 / 0x61 (stages/st03/event96.l3cs, event97.l3cs) and the workshop bank.
+            l3::St03S6Profile s6;unsigned b60=0,b61=0;
+            try{l3::SourceScenePackage package;
+                b60=l3::load_source_scene_package(read_binary(stage_path("event96.l3cs"),l3::kSourceScenePackageMaxBytes),package)&&l3::bind_st03_s6_event(package,s6);}
+            catch(const std::exception&){}
+            try{l3::SourceScenePackage package;
+                b61=l3::load_source_scene_package(read_binary(stage_path("event97.l3cs"),l3::kSourceScenePackageMaxBytes),package)&&l3::bind_st03_s6_event(package,s6);}
+            catch(const std::exception&){}
+            if(b60||b61)session.bind_st03_s6_profile(std::move(s6));
+            if(g_workshop_bank>=0)session.bind_workshop_bank(uint16_t(g_workshop_bank));
+            hardware_test_trace("# st03_s6_profile,event60=%u,event61=%u,workshop_bank=%d",b60,b61,g_workshop_bank);
         }
         if(g_stage==0&&actor_metadata.event_phase5) {
             session.bind_source_event_phase5_profile(*actor_metadata.event_phase5);
@@ -8018,6 +8037,19 @@ int main() {
                         session.st03_area1_object_set()?int(*session.st03_area1_object_set()):-1,
                         int(session.player_position().x),int(session.player_position().y),int(session.player_position().z));
                     last_state=e8.state;last_active=e8.active;
+                }
+                // S6: Roll at the car / Roll and the officer of event 0x61, and the workshop.
+                static uint32_t last_s6=0xFFFFFFFFu;
+                const auto& a6=session.st03_s6_actors();const auto& ws=session.st03_workshop();
+                uint32_t key=uint32_t(ws.active)|(uint32_t(ws.state)<<1)|(uint32_t(ws.sub)<<5)|(uint32_t(e8.record)<<8);
+                for(size_t i=0;i<2;++i)key^=(a6[i]?uint32_t(a6[i]->state_08+1):0u)<<(16+8*i);
+                if(key!=last_s6){
+                    hardware_test_trace("# st03_s6,frame=%lu,actor0=%d,actor1=%d,workshop=%u,ws_state=%u,ws_sub=%u,record=%lu,e9=%u,dialogue=%u,block=%u,pos=%d/%d/%d",
+                        (unsigned long)session.frame_counter(),a6[0]?int(a6[0]->state_08):-1,a6[1]?int(a6[1]->state_08):-1,
+                        unsigned(ws.active),unsigned(ws.state),unsigned(ws.sub),(unsigned long)e8.record,unsigned(e8.counters.e9),
+                        unsigned(session.dialogue().active),unsigned(session.dialogue().ref.block),
+                        int(session.player_position().x),int(session.player_position().y),int(session.player_position().z));
+                    last_s6=key;
                 }
             }
             if(use_uv_renderer()&&g_hardware_scene_draw==HardwareSceneDraw::All&&session.stage()==2){

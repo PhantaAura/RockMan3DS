@@ -735,3 +735,196 @@ reused for ST09 event 0x17 via St03Event8::event), object sets via
 stage.l3sd, tools/azahar_run.sh with STAGE= / FLAGS= for slice checks
 (stage9_s5_talk.md is the template), the function coverage list
 (FUNCTION_COVERAGE.md, ST03 and ST04 sections).
+
+## S6 research (2026-11-29, static disassembly of R3_ST03 / R3_ST04 / r3_sup; oracle check pending)
+
+Message dumps come from the area banks (ST03 areas 0..2: `st03_00.msg`; ST04
+area 1: `STFF_FF.MSG`; workshop: `STFF_FD.MSG` in SUPPORT.BIN). Message
+opcode 0x9A sets a flag and 0x9B clears one. The runtime already runs both,
+and item ownership is flag 0x500 | item (the same as the shop code).
+The handoff's "item 0x2F3" is wrong: 0x2F3 is the "told the man your name"
+flag, and the Mine Parts Kit is item 0x58 (flag 0x558).
+
+### Junk shop reward (ST04 area 1, set 6) — SOURCE_BACKED_PARTIAL
+Set 6 (0x8010B784) holds two records. The first is the wife (class 9 v0,
+msg 0xBA = 186, (-150,-1,327)). The second is the husband (class 0x13 v0,
++3 = 1, msg 0xC1 = 193, (76,-1,327)). Both are ST04 generic NPCs (0x8010215C),
+so the reward is driven entirely by messages:
+- 186: if 0x2F3 -> block 194; else set 0x22, set 0x24, "thank you", then
+  0x99 -> 187.
+- 187 (man) -> 188 "You got Mine Parts Kit" (sound 0x86, sets 0x558) -> 189
+  (support car) -> 190 (name choice): MegaMan -> 191 (sets 0x2F3);
+  Hippopotamus -> 192 (sets 0x2F3, 0x2F1).
+- 193 (man): if 0x2F3 -> 195; else "Oh, you came back!".
+Oracle m3_12 (after the reward) has flags 0x22, 0x24, 0x2F3 and 0x558 set.
+
+### ST03 area 2 (update 0x80100BF8; block at 0x800989F8, state byte 0x800989FC)
+- State 0 with flag 12: set 9. With 0x22 and not 0x45: release slot 0
+  (0x80103CC4(0)), then spawn record 0x80116754 (Roll class 5 v6 at
+  (5870,-1,19954), heading 0x4CC; +6 &= ~0x20). Then state 255.
+- State 3: flag 0x1A -> msg 103, release the set, set 10, state 255.
+- State 4: event 0x60 (0x8001DDE4(96), keeping 0x800C4C6C), then state 5.
+- State 5: flag 0x45 -> release *(0x800C4C6C) if live (0x80031824), event
+  0x61, flag 0x46, state 255.
+- ST03's area-enter (0x80100864) and 0x8010E29C zero 0x800989FC.
+
+### Roll at the car (class 5 v6, 0x8010AEEC; states +8 via 0x8010029C)
+- 0: init 0x8010B2CC (drawn, +0x64 = 128, scale 512, floor y, request 0).
+- 1: player +0x184 == self -> clear it, 0x800989FC = 4 (area 2 -> event
+  0x60), +0x0A = 5.
+- 2: count +0x0A down, then turn to the player (0x80031BEC step +0x64);
+  delta 0 -> next.
+- 3: msg 13, request 8 / 4: window closed -> 0x8001F158 / 5: msg 14 /
+  6: window -> next / 7: msg 15, request 8 / 8: window / 9: msg 16 /
+  10: window -> 0x8001F158 / 11: msg 17, request 8 / 12: window ->
+  0x8001F158.
+- 13: turn to (5687,-1,20026) (0x80100294), request 1, +9 = 0.
+- 14: unless 0x1A, walk 0x8002FEA4(80); sound 273 on +0xA6.
+- Every frame: flag 0x1A -> release (0x80031824); 0x80051B68(1).
+
+### Event 0x60 (0x80104B80; timeline 0x80116768, camera 0x801166C0)
+- 0: 0x80042238 -> 0x80104AD4 (camera, timeline, player 3/0) -> 1.
+- 1: timeline 0xFF -> 2; Start -> 10. Record callback 0x801048D8 (empty);
+  player script 0x80104A74; 0x8001EC0C; 0x8001F070. If still state 2 ->
+  11.
+- 10 (skip): 0x80053AA4(0), 0x8001D494(0,1,0), 0x8003697C, 0x800A395C = 1,
+  0x80039820, *(0x800C4C6C) +6 &= ~1 -> 11.
+- 11: 0x80042314, 0x800C1B91 = 1 (main phase 5 = Roll's workshop),
+  event off, flag 0x45.
+- Timeline records 0..2 hold (0xFFFF). Record 3 runs 50 ticks with byte1 = 3.
+- Player script 0x801048E0 (+0x0D):
+  - 0: target (5963,-1,19872), heading 1316.
+  - 1: +0x448 = 48, +0x184 = 0.
+  - 2: event +9 == 3.
+  - 3: turn toward (5687,-1,20026) step 64; delta 0 -> +0x448 = 12,
+    +0x0E = 10.
+  - 4: count down.
+  - 5: 0x8002FF34(player, 80, 0, 0).
+
+### Roll's workshop (main phase 5, 0x80016160; program r3_sup.bin at 0x801D8000)
+Phase 5 loads file 206 (SUPPORT.BIN; 207 = SUPPORT2 for stage/area 0x0603,
+0x0B13, 0x061B). It runs 0x801D8130 (init) and 0x801D816C (tick, state
+0x801DC208 via 0x801DC174). The tick returns 0x801DC210, and a nonzero
+value exits through phase-5 subs 4..6 back to phase 3 / sub 1.
+- State 0 (0x801D81B0): set-up, then state 1.
+- State 1 (0x801D82DC): flag 0x24 -> clear 0x24, state 5 (first visit).
+  Otherwise message 0 opens, and the choice goes through 0x801DC190.
+- State 5 (0x801DBD78):
+  - sub 0: block 30. It sets 0x1A and 0x4CB, clears 0x558 and 0x5D8,
+    says "It's ready!", then jumps to 31 (the land-mine explanation,
+    "explain again?" Yes -> 31). It calls 32 (the menu: Talk 33 / About
+    special weapons 34 / About item development 36 / About the car 37 /
+    Leave), and every answer jumps back to 32.
+  - sub 1: wait for the window.
+  - sub 3: 0x801DBC5C(8); player +0x170..+0x173 = 11, 1, 11, 1;
+    +0x44E/+0x44F = 1; 0x8001F5E4; 0x80037594; state 2.
+- State 2 (0x801D8390): block 28. Its 0xA6 (stage/area branch: 1B/01, else
+  block 3) closes at once here. Window closed -> 0x801DC210 = 1.
+- Message 0xA6 (0x80055A78), args st ar a b: if stage == st and area ==
+  ar -> a, else b; 0xFF continues past the 5 bytes.
+
+### Event 0x61 (0x80104FF4; timeline 0x80116810, camera 0x80116794)
+- 0: 0x80042238 -> 0x80104F1C. That spawns 0x801167E8 (Roll class 5 v7,
+  slot 0, at (5870,-1,19954)) and 0x801167FC (officer class 0x24 v5,
+  slot 1, at (6603,-1,20049)), sets player 3/0, then 0x8001EC0C -> 1.
+- 1/2/11 work as in event 0x60. 11: 0x80042314, 0x800A395C = 1,
+  0x8003A264, event off. The skip (10) releases the officer, sets flag
+  0x52A and Roll +8 = 8.
+- Timeline: records 0..7 hold; record 8 runs 1 tick with byte1 = 8.
+- Player script 0x80104D04:
+  - 0: target (5879,-1,20122), heading 3100.
+  - 1: turn to slot 1 (the officer).
+  - 2: +9 == 1 -> msg 179.
+  - 3: window -> 0x8001F158.
+  - 4: +9 == 5 -> turn to slot 0 (Roll).
+  - 5: +9 == 6 -> msg 184.
+  - 6: window -> 0x8001F158.
+- Officer v5 (0x8010CC94, states 0x80100338):
+  - 0: init (scale 538) and request 1, +0x0A = 70.
+  - 1: walk 80, sound 268 on keys 7/23; at 0 -> msg 177 (0x23, 0x52A
+    "citizen's card").
+  - 2: msg 178.
+  - 3: window -> next record.
+  - 4: +9 == 2 -> msg 180.
+  - 5: next.
+  - 6: +9 == 4 -> msg 182.
+  - 7: request 1, +0x0A = 60.
+  - 8: turn to 2100 (0x80031D5C) while walking.
+  - 9: walk; at 0 -> next record, state 10.
+  - 10: release.
+- Roll v7 (0x8010B370, states 0x801002D8):
+  - 0: init.
+  - 1: +9 == 3 -> msg 181.
+  - 2: next.
+  - 3: +9 == 5 -> turn to the player.
+  - 4: msg 183.
+  - 5: next.
+  - 6: +9 == 7 -> msg 185.
+  - 7: next.
+  - 8: event off -> becomes the generic NPC (+4 = 0) with msg 92.
+
+### Oracle check (2026-12-03, from m3_12; VERIFIED_1TO1 for flags and order)
+Route: leave the junk shop, go through the north gate (door 0x0203) into
+ST03 area 2, set the player in front of Roll (shortcut position write) and
+press Circle. In the workshop, Triangle cancels each menu to its last row
+(choice type 0x80).
+- Talk -> event 0x60 at once; area state 5 from frame 8. At its end
+  (frame 2659): 0x45, then 0x3E0 (0x8001D9F0: 0x380 + event).
+- Phase 0501..0505 (workshop): block 30 sets 0x1A and 0x4CB, clears 0x24
+  (0x801D8320), 0x558 and 0x5D8. The menu, then phases 0506 / 0507.
+- Back in phase 03, area 2 is **not** reloaded (state 5 kept). The update
+  sets 0x46 (0x80100EAC), then event 0x61 (0x8001DDE4 from 0x80100EA0).
+  The player stands at (6736,-1,17664) after the workshop, then at the
+  script target.
+- Messages, in order: 0xB1..0xB9 (177 officer, 178, 179 player, 180, 181
+  Roll, 182, 183, 184, 185). 0x23 and 0x52A come from block 177's 0x9A.
+  0x3E1 at the end.
+- Afterwards slot 0 is class 5 variant 0 (the generic NPC), +0x0C = 0x5C (92).
+Flag events (in this order): +0x45 +0x3E0 +0x1A -0x24 +0x4CB -0x558
+-0x5D8 +0x46 +0x23 +0x52A +0x3E1.
+Not ported: the workshop's car-interior scene and its exit position
+(6736,-1,17664) (CANDIDATE: the port keeps the field behind the window).
+
+## S7 starting point (2026-12-03, static R3_ST04; not ported yet)
+ST04 area 0 update 0x80100594, flag 0x46 path (S6 sets 0x46):
+- State 0: set 2. Without flag 32, 0x8001EB98 spawns the four records at
+  0x8010C9DC. They are the three kids, class 0x0F / 0x0D / 0x16 v2 at
+  (-3584,-1,3068), (-3712,-1,3280), (-3456,-1,3280), and class 9 v2 +3 = 1
+  at (-4380,-1,5422). Records 2 and 3 copy record 1's +0x14..+0x1B into
+  their +0xC4. Then state 10.
+- State 10: player z < 3584 -> state 11, block +5 = (player +9 != 1),
+  so 0 means slow walk (sneaking).
+- State 11: 0x80042238 -> player +8 = 3, +9 = 0, +0x448 = 48, +0x0C = 0.
+  Flag 0x60F when sneaking (+5 == 0), else 0x610. Then state 12.
+- State 12: neither 0x60F nor 0x610 -> state 10, +5 = 0. With flag 32:
+  0x8010207C(2), (3), set 28, state 255.
+- Kid callbacks (class rows at 0x8010A570):
+  - 0x0D v2 = 0x80105B18 (-> 0x80105C08)
+  - 0x0F v2 = 0x801060E8 (-> 0x801061D8)
+  - 0x16 v2 = 0x801078A0 (dispatch on +3 via 0x8010CAA8; the scene
+    controller 0x80107990 has 27 states)
+- Oracle saves: m3_14 / m3_15 (M3_ROADMAP S7).
+
+### S6 slice ready (2026-12-04)
+Azahar run2: build pass-20261129-222425 (b0ff723, RNG profile included),
+route stage3_s6.txt (diagnostic ST03 area 2 boot in front of Roll, m3_12
+flags preset).
+- Talk (frame 247) -> event 0x60, messages 13..17 -> 0x45 and 0x3E0 (1598).
+- Workshop: -0x24 +0x1A +0x4CB -0x558 -0x5D8, blocks 30 / 31 / 32 /
+  28 -> 3.
+- 0x46 (2573) -> event 0x61. The officer's 177 sets 0x23 and 0x52A; then
+  178..185. 0x3E1 at 4603. The player ends at the script target
+  (5879,-1,20122).
+- `tools/compare_recomp_3ds.py compare` against the oracle log (m3_12 run,
+  frames >= 200 of the 3DS trace): 11 / 11 flag events, none missing or
+  extra, order matches.
+Open (CANDIDATE / presentation):
+- The workshop shows the field behind the window: no car interior, no Roll
+  model, no fades, and no exit position (6736,-1,17664).
+- Only the first visit is ported; later visits open message 0 and then
+  leave.
+- Special weapon 11 is written to the player work but not usable (special
+  weapons are not ported).
+- Officer and Roll sounds play without position (0x8001A050).
+- The trace repeats st03_event8 lines while the workshop runs: the step is
+  not cleared then (log noise only).

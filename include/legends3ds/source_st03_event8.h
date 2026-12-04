@@ -159,9 +159,10 @@ bool st03_area_enter_8010089c(uint8_t area, uint8_t block_04, FlagFn flag, SetFn
 // 0). By the first set flag of 6 / 23 / (1 and 2) / 26 / 12 / 14 / 13 / 4:
 // set 16 (state 255); set 12 (state 2); event 8 scene 3 (state 2); set 10
 // (255); set 9 (255; with 34 and not 69 it also re-spawns slot 0 from
-// 0x80116754, reported); set 8 (255); set 7 + flag 0x60A (255); set 6 +
+// 0x80116754: Roll at the car, run by the runtime); set 8 (255); set 7 + flag 0x60A (255); set 6 +
 // 0x60A (255); none: set 6 + 0x60A (255). States 2..5 (scene 4 on 0x604,
-// message 103 + set 10 on flag 26, events 0x60 / 0x61) are reported, not run.
+// message 103 + set 10 on flag 26, events 0x60 / 0x61) are st03_area2_late_step
+// (source_st03_s6.h).
 struct St03Area2SetupStep {
     std::optional<uint8_t> object_set;
     std::optional<uint8_t> event8_scene;
