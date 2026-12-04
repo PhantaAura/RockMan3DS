@@ -928,3 +928,27 @@ Open (CANDIDATE / presentation):
 - Officer and Roll sounds play without position (0x8001A050).
 - The trace repeats st03_event8 lines while the workshop runs: the step is
   not cleared then (log noise only).
+
+### S7 oracle trace and port (2026-12-04)
+Oracle from m3_14: area 0 state 10, the player at (-3600,-1,3600) heading 0.
+Hold Circle + Up (the slow walk, player +9 = 1).
+- Frame 19: z 3575 -> state 11, +5 = 0.
+- Frame 33: 0x60F, state 12.
+- The talks go through 0x80063BC8(kid, 2, 0, n), talk kind 2:
+  - 72 (Jim, slot 5) -> 0x611
+  - 73 (Osh, slot 7) -> 0x612
+  - 74 (Bensley, slot 6) -> 0x613
+  - 75 (Osh) -> 0x614
+  - 76 (Bensley) -> 0x615
+  - 77 (Jim) -> 0x20 (0x80106420)
+- Then state 12 spawns set 28 (pool entries 9..13), the kids walk off and
+  release, and the area goes to state 255.
+- The kids live in pool entries 5..8 (0x8001EB98 takes free entries; a record's
+  slot byte indexes 0x800C4C6C only). The port widens its object pool to 16 and
+  puts these spawns in free entries from the top.
+- Lines 72..77 are in ST04_00.MSG (area 0's bank).
+Port: source_st04_s7.{h,cpp} (7d4d3f0). The camera of Jim's state 20, the
+caught path's 0x80039FAC / 0x80039E18 and 0x80039820 are reported
+(CANDIDATE: the follow camera stays). The class 9 v2 record (0x80104F7C, +3 = 1)
+spawns but has no behaviour (it stays idle in the oracle too).
+0x8010207C(2), (3) at the end is reported.
