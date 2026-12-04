@@ -863,8 +863,24 @@ value exits through phase-5 subs 4..6 back to phase 3 / sub 1.
   - 7: next.
   - 8: event off -> becomes the generic NPC (+4 = 0) with msg 92.
 
-Open (oracle needed):
-- Does area 2 reload after the workshop, and in which frame does event 0x61
-  start relative to phase 5?
-- Do flags 0x380 + 0x60 / 0x61 get set at the event ends (0x8001D9F0)?
-- The full flag diff from m3_12 to m3_13.
+### Oracle check (2026-12-03, from m3_12; VERIFIED_1TO1 for flags and order)
+Route: leave the junk shop, go through the north gate (door 0x0203) into
+ST03 area 2, set the player in front of Roll (shortcut position write) and
+press Circle. In the workshop, Triangle cancels each menu to its last row
+(choice type 0x80).
+- Talk -> event 0x60 at once; area state 5 from frame 8. At its end
+  (frame 2659): 0x45, then 0x3E0 (0x8001D9F0: 0x380 + event).
+- Phase 0501..0505 (workshop): block 30 sets 0x1A and 0x4CB, clears 0x24
+  (0x801D8320), 0x558 and 0x5D8. The menu, then phases 0506 / 0507.
+- Back in phase 03, area 2 is **not** reloaded (state 5 kept). The update
+  sets 0x46 (0x80100EAC), then event 0x61 (0x8001DDE4 from 0x80100EA0).
+  The player stands at (6736,-1,17664) after the workshop, then at the
+  script target.
+- Messages, in order: 0xB1..0xB9 (177 officer, 178, 179 player, 180, 181
+  Roll, 182, 183, 184, 185). 0x23 and 0x52A come from block 177's 0x9A.
+  0x3E1 at the end.
+- Afterwards slot 0 is class 5 variant 0 (the generic NPC), +0x0C = 0x5C (92).
+Flag events (in this order): +0x45 +0x3E0 +0x1A -0x24 +0x4CB -0x558
+-0x5D8 +0x46 +0x23 +0x52A +0x3E1.
+Not ported: the workshop's car-interior scene and its exit position
+(6736,-1,17664) (CANDIDATE: the port keeps the field behind the window).
