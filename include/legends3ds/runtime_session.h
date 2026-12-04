@@ -38,6 +38,7 @@
 #include "legends3ds/source_st04.h"
 #include "legends3ds/source_st09.h"
 #include "legends3ds/source_st03_s6.h"
+#include "legends3ds/source_st04_s7.h"
 #include "legends3ds/source_stage_load.h"
 #include "legends3ds/source_tutorial_triggers.h"
 #include "legends3ds/source_gate_e007.h"
@@ -361,6 +362,8 @@ public:
     void bind_workshop_bank(uint16_t bank) noexcept { workshop_bank_=bank; }
     const St03Workshop& st03_workshop() const noexcept { return workshop_; }
     const std::array<std::optional<St03S6Actor>,kSt03ObjectSlots>& st03_s6_actors() const noexcept { return st03_s6_actors_; }
+    const std::array<std::optional<St04Kid>,kSt03ObjectSlots>& st04_kids() const noexcept { return st04_kids_; }
+    uint8_t st04_area0_state() const noexcept { return st04_area0_state_; }
     void bind_stage_door_locks(StageDoorLocks locks) noexcept { stage_door_locks_=std::move(locks); stage_door_locks_applied_=false; }
     const St03Event8& st03_event8() const noexcept { return st03_event8_; }
     const St03Event8Step& st03_event8_step() const noexcept { return st03_event8_step_; }
@@ -898,7 +901,11 @@ private:
     St03Workshop workshop_{};                // main phase 5 (0x800C1B91 = 1)
     bool workshop_requested_=false;
     std::optional<uint16_t> workshop_bank_;
-    void spawn_st03_record(const St03ObjectRecord& r);
+    void spawn_st03_record(const St03ObjectRecord& r,int index=-1);   // index: the pool entry (default: the record slot)
+    std::array<std::optional<St04Kid>,kSt03ObjectSlots> st04_kids_{};   // S7 (0x8001EB98 spawns)
+    uint8_t st04_area0_byte05_=0;
+    uint16_t st03_pressed_psx_mask_=0;   // 0x80100594's byte +5 (1 = not sneaking)
+    void update_st04_kid(size_t i);
     void update_st03_s6_actor(size_t i);
     void update_st03_s6_event(const RuntimeInputFrame& in);
     void update_st03_workshop();
