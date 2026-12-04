@@ -87,10 +87,22 @@ EXTRA_STAGES={
               4:r'..\EMBIN\ST04_04.EBD',5:r'..\EMBIN\ST04_05.EBD'},'events':(),
        # Stage init 0x8010044C: 0x8001E4C4(0x8010AF44, 0x8010AF4C + 8 * 0x800C1B62); flag 2 -> row 13, flag 70 -> row 12.
        'door_locks':(0x8010AF44,14,((2,13),(70,12))),
-       # 0x80101E68's set table (35 sets) and its records, ST04's generic NPC tables.
-       'stage_data':['8010C010:280','8010AFC8:4168','8010C6C0:112','8010C77C:64','8010C7E8:112'],
+       # 0x80101E68's set table (58 sets) and its records, ST04's generic NPC tables.
+       'stage_data':['8010C010:464','8010AFC8:4168','8010C6C0:112','8010C77C:64','8010C7E8:112'],
        # Classes whose variant 0 (1F800058 table 0x8010A570) is the generic NPC 0x8010215C.
        'generic_npc':(0x8010A570,0x8010215C)},
+    # Stage 9 (the first ruin, S5): nine areas; the S5 scenes (oracle saves
+    # m3_09..m3_11) all run in area 0 on ST09_00.BIN (4 KiB at 0x8016C000).
+    # The other areas' containers are not identified yet (map data only).
+    9:{'container':'ST09.BIN','areas':('ST09_00.BIN',None,None,None,None,None,None,None,None),
+       # Event 0x17 (23): the rescue (handler 0x8010074C, timeline 0x8011DD7C, camera 0x8011DD8C).
+       'ebd':{0:r'..\EMBIN\ST09_00.EBD'},'events':(23,),
+       # Set 0 (0x80100B20(0)): the one record at 0x8011DD68, the trapped man.
+       # 0x8011DF64: the trapped man's enemy/call-out box {min x, min z, w, d} (512 tiles).
+       'stage_data':['8011DD68:20','8011DF64:4'],
+       # E0/00 conditional spawns (slot array 0x8011E430[9] -> 0x8011CC68, nine
+       # areas). Area 0: six class 20/03 and nine 20/19 Reaverbots, flags 0x611..0x621.
+       'spawn':(0x8011E430,9)},
     # Stage 0x0C (forest path, S2): one area; ST0C.BIN holds the overlay, the
     # map quartet, ST0C_00A.EBD and ST0C_00.MSG. No arrival event.
     0x0C:{'container':'ST0C.BIN','areas':('ST0C.BIN',),'ebd':r'..\EMBIN\ST0C_00A.EBD','events':(),
@@ -668,6 +680,9 @@ def _cook_extra_stage(dat:Path,tools:Path,td:Path,runtime:Path,out:Path,manifest
     run(tools,'l3cook_render',*quartet,sout/'render.l3render')
     run(tools,'l3cook_map_init',*quartet,sout/'map.l3map',sout/'render.l3render',sout/'init.l3init','--stage0-startup')
     run(tools,'l3cook_st00_flow',work/'overlay',sout/'flow.l3flow','--stage',str(number))
+    if 'spawn' in spec:
+        slots,areas=spec['spawn']
+        run(tools,'l3cook_st00_spawn',work/'overlay',sout/'spawn.l3spawn',hex(slots),str(number),str(areas))
     # Stage init door locks (0x8001E4C4's list and rows, copied from the overlay).
     if 'door_locks' in spec:
         list_addr,rows,*rest=spec['door_locks']; overrides=rest[0] if rest else ()

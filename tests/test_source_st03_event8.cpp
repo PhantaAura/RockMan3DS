@@ -2,6 +2,7 @@
 #include "legends3ds/source_st03_event8.h"
 #include "legends3ds/source_st0c.h"
 #include "legends3ds/source_st04.h"
+#include "legends3ds/source_st09.h"
 #include <cstdio>
 
 using namespace l3;
@@ -272,6 +273,12 @@ int main() {
         o = st04_area0_setup_step(st, get); CHECK(o.state_unported);
         st = 0; fl[1] = true; o = st04_area0_setup_step(st, get); CHECK(*o.object_set == 33);
         st = 0; fl[9] = true; o = st04_area0_setup_step(st, get); CHECK(*o.object_set == 4 && o.call_8010207c_unported);
+        // Area 1 (junk shop): set 5 (the owner's wife) at S4; 54 joins with flag 34.
+        fl = {}; st = 0; auto a1 = st04_area1_setup_step(st, get);
+        CHECK(a1.object_set_count == 1 && a1.object_sets[0] == 5 && st == 255 && st04_area1_setup_step(st, get).object_set_count == 0);
+        fl[12] = true; fl[34] = true; st = 0; a1 = st04_area1_setup_step(st, get);
+        CHECK(a1.object_set_count == 2 && a1.object_sets[0] == 6 && a1.object_sets[1] == 54);
+        fl[1] = true; st = 0; a1 = st04_area1_setup_step(st, get); CHECK(a1.object_sets[0] == 7 && a1.call_8010207c_unported);
         // Field profile from stage.l3sd blocks: set 0 with one townsperson, class 0x13 generic.
         const auto put32 = [](std::vector<uint8_t>& v, uint32_t x) { for (int i = 0; i < 4; ++i) v.push_back(uint8_t(x >> (8 * i))); };
         std::vector<StageDataBlock> blocks;
@@ -286,6 +293,88 @@ int main() {
         const auto npc = spawn_st03_object(pr.object_sets[0][0], &*pr.generic_classes);
         CHECK(npc.generic);
         CHECK(!spawn_st03_object(pr.object_sets[0][0]).generic);   // ST03's list has no class 0x13
+    }
+    // ST09 area 0 (0x80100670) and its set 0.
+    {
+        std::array<bool, 0x800> fl{};
+        const auto get = [&](uint16_t f) { return fl[f]; };
+        uint8_t st = 0; auto o = st09_area0_update_80100670(st, get); CHECK(*o.object_set == 0 && st == 1);
+        o = st09_area0_update_80100670(st, get); CHECK(!o.object_set && !o.event_unported && st == 1);
+        fl[0x60C] = true; o = st09_area0_update_80100670(st, get); CHECK(*o.event_unported == 0x17 && st == 255);
+        st = 0; fl[12] = true; o = st09_area0_update_80100670(st, get); CHECK(!o.object_set && st == 255);
+        // The trapped man, action 0 (0x801080B8): box tiles x 43..46, z 14..18.
+        St09TrappedMan man; man.message_0c = 1;
+        St09TrappedManInputs in; in.box = {{0x2B, 0x0E, 4, 5}};
+        in.player_x = 17085; in.player_z = 4342;                    // the arrival point, outside the box
+        in.enemies = {{{int16_t(23321), int16_t(7923)}}};             // a Reaverbot inside it
+        auto m = step_st09_trapped_man_801080b8(man, in);           // phase 0 -> 1, timer 60, then phase 1
+        CHECK(man.phase_0a == 1 && *m.request == 20 && m.enemies_in_box && !(man.flags_348 & 8u) && man.timer_34c == 59 && !m.message);
+        man.timer_34c = 1; m = step_st09_trapped_man_801080b8(man, in);   // timer reaches 0: the call-out
+        CHECK(*m.message == 1 && man.timer_34c == 450);
+        in.player_x = 22900; in.player_z = 8000;                    // walk into the box
+        m = step_st09_trapped_man_801080b8(man, in);
+        CHECK(*m.message == 1 && m.flag_clears[0] == 0x60A && m.flag_clears[1] == 0x60B && (man.flags_348 & 4u));
+        m = step_st09_trapped_man_801080b8(man, in); CHECK(!m.message);
+        in.player_targets_me = true; m = step_st09_trapped_man_801080b8(man, in);   // talk with enemies left
+        CHECK(m.clear_player_target && *m.message == 5 && !m.flag_set && man.timer_34c == 450);
+        in.enemies.clear(); m = step_st09_trapped_man_801080b8(man, in);           // box clear
+        CHECK(*m.flag_set == 0x60C && *man.heading_56 == 1492 && (man.flags_348 & 8u) && !m.message);
+        in.window_open = true; man.heading_56.reset(); m = step_st09_trapped_man_801080b8(man, in);
+        CHECK(!m.flag_set && !man.heading_56);
+        // Enemy tiles mask to a byte; one just past the box (z 9834 -> tile 19) does not count.
+        in.player_targets_me = false; in.window_open = false; in.enemies = {{{int16_t(22812), int16_t(9834)}}};
+        m = step_st09_trapped_man_801080b8(man, in); CHECK(!m.enemies_in_box);
+        man.action_09 = 1; m = step_st09_trapped_man_801080b8(man, in); CHECK(m.action_unported);
+        // State 1 (0x80107E54): action 1 waits for frame 15/35, talks (+6), then hands over to action 2.
+        {
+            St09TrappedMan mm; mm.message_0c = 1; mm.action_09 = 1;
+            St03Npc npc; npc.w.raw_14 = {{22794, -577, 7424}};
+            St09TrappedManWorldInputs wi; wi.action0.box = in.box;
+            auto s1 = step_st09_trapped_man_80107e54(mm, npc, wi); CHECK(!s1.talk && mm.phase_0a == 0);
+            wi.frame_a4 = 15; s1 = step_st09_trapped_man_80107e54(mm, npc, wi);
+            CHECK(*s1.talk == 7 && mm.request_ac == 21 && mm.phase_0a == 1);
+            wi.action0.window_open = true; s1 = step_st09_trapped_man_80107e54(mm, npc, wi); CHECK(mm.action_09 == 1);
+            wi.action0.window_open = false; s1 = step_st09_trapped_man_80107e54(mm, npc, wi);
+            CHECK(mm.action_09 == 2 && mm.phase_0a == 0 && !(mm.flags_348 & 1u));
+            s1 = step_st09_trapped_man_80107e54(mm, npc, wi);
+            CHECK(*s1.flag_set == 0x60D && mm.request_ac == 2 && mm.speed_44 == 384 && mm.timer_34c == 8);
+            s1 = step_st09_trapped_man_80107e54(mm, npc, wi); CHECK(s1.refs_missing && !s1.moved);   // no trig table
+            npc.w.raw_14 = {{22790, -577, 9880}};                     // at the exit (distance^2 101)
+            // Arrival sets bit 0 and the same tick's 0x80107F04 check releases him.
+            s1 = step_st09_trapped_man_80107e54(mm, npc, wi); CHECK(s1.released && *s1.flag_set == 12);
+        }
+        // Event 0x17 (0x80100788).
+        {
+            St03Event8Profile pr; pr.st09_rescue_loaded = true;
+            pr.st09_rescue.records = {{{0xFFFF0000u, kSt09RescueRecordCallback}}, {{0xFFu, 0u}}};
+            St03Event8 ev = start_st03_event8(0); ev.event = 0x17;
+            St09Event17Inputs e;
+            auto s = step_st09_event17_80100788(ev, pr, e); CHECK(ev.state == 0 && !s.player);
+            e.player_ready = true; s = step_st09_event17_80100788(ev, pr, e);
+            CHECK(ev.state == 1 && s.player && s.player->walk && *s.player->heading == 3540 && s.player->position[0] == 22626 && ev.countdown == 30);
+            e.player_ready = false;
+            for (int k = 0; k < 29; ++k) s = step_st09_event17_80100788(ev, pr, e);
+            CHECK(ev.state == 1 && !s.objects[0].state_09);
+            s = step_st09_event17_80100788(ev, pr, e); CHECK(ev.state == 2 && *s.objects[0].state_09 == 1 && ev.countdown == 36);
+            s = step_st09_event17_80100788(ev, pr, e); CHECK(ev.state == 2 && !s.player_anim_448);   // waits for 0x60D
+            e.flag_60d = true; e.turn_delta = 32;
+            s = step_st09_event17_80100788(ev, pr, e); CHECK(*s.player_anim_448 == 13 && *s.player_heading_add == 32 && ev.countdown == 35);
+            for (int k = 0; k < 34; ++k) s = step_st09_event17_80100788(ev, pr, e);
+            CHECK(ev.state == 2 && ev.countdown == 1);
+            s = step_st09_event17_80100788(ev, pr, e); CHECK(ev.state == 3 && *s.player_anim_448 == 48 && !s.player_heading_add);
+            e.flag_12 = true; s = step_st09_event17_80100788(ev, pr, e);
+            CHECK(s.player_release && s.ended && !ev.active);
+            // The skip in state 1: set 0 released, flag 12, state 3, the player facing 2401.
+            St03Event8 sk = start_st03_event8(0); sk.event = 0x17; St09Event17Inputs e2; e2.player_ready = true;
+            (void)step_st09_event17_80100788(sk, pr, e2); e2.player_ready = false; e2.start_pressed = true;
+            s = step_st09_event17_80100788(sk, pr, e2);
+            CHECK(s.skipped && s.release_set && *s.flag_set == 12 && sk.state == 3 && *s.player->heading == 2401 && !s.player->walk);
+        }
+        StageDataBlock rec{kSt09Set0Record, {0, 0x13, 1, 0x20, 0, 0, 0, 0, 1, 0, 0, 1, 0x0A, 0x59, 0xBF, 0xFD, 0x00, 0x1D, 0, 8}};
+        St03Event8Profile p9;
+        CHECK(bind_st09_profile({rec}, p9) && p9.object_sets[0].size() == 1 && p9.object_sets[0][0].object_class == 0x13 &&
+              p9.object_sets[0][0].subtype == 1 && p9.object_sets[0][0].position[0] == 22794 && p9.object_sets[0][0].position[1] == -577);
+        CHECK(!spawn_st03_object(p9.object_sets[0][0], &*p9.generic_classes).generic);   // variant 1: not the generic NPC
     }
     // Area 2 set-up 0x80100BF8, first pass.
     {

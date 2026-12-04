@@ -552,3 +552,186 @@ CANDIDATE: 0x800C1B62 and block 0x800989F8 +4 read 0.
 - Player hide: +0 bit 1 with +0xBD bit 0x40 gates the player draw.
 - NPC walk sounds 266 / 268 / 269 on +0xA6 == 1 (queued, not traced).
 - Scene 2 ran states 1..11 to the end (frame 20049), no game over. Not checked by eye.
+
+## S2 and S4 in Azahar (run48, run52; pass-20261118-142420, code f9888f6)
+
+- **S2 (stage 0x0C, run48):** stage-init door locks (0x7E1 cleared, 0x7E2 locked); 0x1FF; the ruin guard (class 0x24, generic NPC) spawns at (3072,-1,5016) and is drawn.
+- **The guard's talk** is not yet checked. The route stalls on a slope at (-7220,-974). The cause is an alternate contact list plus slope code 0x54; the tutorial-boss session is fixing it.
+- **S4 (run52, route stage2_s4_gate.txt):**
+  - scene 1 (flag 4), the Barrell check, then scene 2 (flag 0);
+  - entering ST03 area 2 clears 0x7E1 (the door locks reapply on every area load);
+  - the north gate (door type 4) gives LOAD_REQUESTED;
+  - stage 4 loads at (-3584,-1,8704), equal to the oracle;
+  - ST04 door locks (0x7E1 locked again: the stage-5 gate), then 0xD;
+  - object set 0 spawns all nine townspeople, all drawn. Three of them use generic behaviours 2/3 (not ported, reported).
+  - No game over.
+- **Routes:**
+  - the Barrell approach now stops near z 1186, since state-1 walking overshoots more than the earlier state-3 fallback did;
+  - the gate approach ends at z 24671, where the oracle's Circle works.
+
+## S5: the first ruin (ST09) — enemies, the trapped man, event 0x17 (2026-11-21)
+
+Static disassembly (`R3_ST09.BIN`, base 0x80100000) unless marked.
+
+### Enemy framework (reusable for S10 and later ruins)
+Enemies are not per-stage code. Each stage overlay links its own copy of
+the shared class-20 enemy callbacks and of the E0/00 conditional spawner;
+the copies are instruction-for-instruction identical to ST00's, with code
+and tables relocated by a constant per overlay. Checked by normalised word
+compare (opcode/register fields equal, jal/branch targets and lo16 data
+offsets shifted uniformly):
+
+| piece | ST00 | ST09 | shift |
+|---|---|---|---|
+| class 20/03 callback .. 0x80104474 | 0x8010226C | 0x80103450 | code +0x11E4, data +0x1FA0 |
+| class 20/19 Reaverbot .. 0x80106030 | 0x80104864 | 0x8010870C | code +0x3EA8, data +0x205C |
+| E0/00 spawner state 0 | 0x80111718 | 0x801178B4 | code +0x619C |
+
+So the port runs them with the existing `Class20_03*` / `Class20_19`
+code; the original addresses in those files are identity tokens (ST00's).
+Stats come from the EXE's global tables (stage independent).
+
+To add a stage: (1) confirm its callbacks match with the same normalised
+compare (the class table is `1F800058`'s row per class: ST09 rows at
+0x8011CCBC + 4 × class; 0x19 -> 0x8011CCA4 -> 0x8010870C); (2) find its
+E0/00 slot array (state 0 loads `slots[0x800C1B60]`, then `[0x800C1B61]`;
+ST00 0x8011C898, ST09 0x8011E430); (3) add `'spawn':(slots, areas)` to the
+stage in `tools/build_tutorial_pack.py`, which runs
+`l3cook_st00_spawn R3_STxx.BIN stages/stNN/spawn.l3spawn slots stage areas`;
+main binds it for the stage's areas. A different callback (a new enemy
+type) needs its own port before it can spawn.
+
+ST09's catalog: 9 areas, 33 regions, 257 records (regions repeat their
+shared lists). Area 0 region 0 (tiles x 32..35, z 7..9, the arrival point)
+spawns six class 20/03 and nine 20/19, flags 0x611..0x621 (set when one is
+defeated, so it never returns). Region 3 (qualifier 1) holds 11 more.
+
+### The trapped man (class 0x13 variant 1, 0x80107CDC)
+Set 0's only record (0x8011DD68). Action 0 (0x801080B8): the class-20
+pool scan for enemies inside box 0x8011DF64 (tiles x 43..46, z 14..18),
+call-outs in message window 4, and the talk that sets 0x60C once the box
+is clear. Actions 1/2 belong to event 0x17. Details in `source_st09.h`.
+
+### Event 0x17 (0x8010074C -> 0x80100788)
+Started by area 0's update on 0x60C. The player walks up, the man thanks
+him (message +6) and runs to (22789, 9890); flag 12 ends it (0x397).
+Cooked as `stages/st09/event23.l3cs`.
+
+### Open gaps (CANDIDATE)
+- Window 4 (non-blocking speech) is shown through the slot-0 dialogue.
+- The man's action 2 has no 0x8004B414 floor pass: no hops or landing
+  sound 279; the dust effect is reported only. Shots at him (his hit
+  proxy, message +5) are not delivered.
+- Talk kind 3 joins kind 1's candidate list.
+
+### S5 in Azahar: state on 2026-11-27 (runs 57-62)
+
+Verified (Azahar traces): junk shop -> ST04 -> ST03 area 2 -> ruin door ->
+stage 9; flag 0x16; E0/00 catalog bound, 15 enemies spawned; set 0's trapped
+man spawns (from the frame after the load) and calls out every 450 frames;
+his box starts clear (+0x348 bit 3, run61/62).
+
+With tutorial-boss e9e7cae merged (actor floor/wall: run62, local test branch
+s5-wallfix-test = this branch + e9e7cae, build pass-20261127-151519 with the
+RNG profile) the Class20_19s wander, detect, chase and lunge; they hit the
+player (443 hit packets) and the player dies on the upper level at
+(22049, -385, 9761) before reaching the man.
+
+Open (in order):
+1. Buster shots never lower a Reaverbot's HP (all stay 32): the ST09 shot ->
+   class20_19 hit path (0x80105DEC equivalent, proxy registered) delivers no
+   damage. Class 20/03 in ST09 has no combat record (actor_state1 hp_known=0,
+   status 4). Both block clearing the box and defeat flags 0x611..0x621.
+2. Talk -> 0x60C -> event 0x17 -> flag 12 is unverified in Azahar (host tests
+   only). Route stage2_s5_full/fight reaches the man's level via the ramp at
+   x 20736 and the detour at z ~10700; it needs the fight to survive.
+3. Window 4 lines use the slot-0 dialogue (CANDIDATE); the man's action-2
+   hops have no floor pass.
+Tooling: tools/azahar_run.sh (shared lock), owner-data/source_rng.l3rg (the
+RNG profile; builds without it freeze every enemy at its first draw), host
+tests only count in the default CMake config (Release strips asserts).
+
+### ST09 function citations (FUNCTION_COVERAGE.md checklist, 2026-11-27)
+
+The audit's "executed but not cited" ST09 functions are, except two, ST09's
+relocated copies of ST00 code the port already runs (checked by normalised
+compare of the first 16-24 words: opcodes and registers equal, jal/branch
+targets and lo16 data offsets shifted by one constant):
+
+| ST09 | ST00 (ported) | shift | what |
+|---|---|---|---|
+| 0x80103450 | 0x8010226C | +0x11E4 | class 20/03 callback |
+| 0x80103A68 | 0x80102884 | +0x11E4 | 20/03 state |
+| 0x80103B98 | 0x801029B4 | +0x11E4 | 20/03 state |
+| 0x80103CC4 | 0x80102AE0 | +0x11E4 | 20/03 state |
+| 0x801037E4 | 0x80102600 | +0x11E4 | 20/03 state 1 |
+| 0x80105394 | 0x801041B0 | +0x11E4 | 20/03 helper |
+| 0x8010870C | 0x80104864 | +0x3EA8 | class 20/19 callback |
+| 0x80108A8C | 0x80104BE4 | +0x3EA8 | 20/19 state 1 |
+| 0x80108D0C | 0x80104E64 | +0x3EA8 | 20/19 action 1 wander |
+| 0x80108F90 | 0x801050E8 | +0x3EA8 | 20/19 action 2 chase |
+| 0x80109260 | 0x801053B8 | +0x3EA8 | 20/19 action 3 |
+| 0x801095E8 | 0x80105740 | +0x3EA8 | 20/19 action 4 hop |
+| 0x8010981C | 0x80105974 | +0x3EA8 | 20/19 action 5 lunge |
+| 0x80109BB8 | 0x80105D10 | +0x3EA8 | 20/19 selector |
+| 0x80109C94 | 0x80105DEC | +0x3EA8 | 20/19 hit |
+| 0x80109ED4 | 0x801068A8 | +0x362C | class 20/35 callback |
+| 0x8010A13C | 0x80106B10 | +0x362C | 20/35 state table entry |
+| 0x80117878 | 0x801116DC | +0x619C | E0/00 spawner |
+| 0x801179AC | 0x80111810 | +0x619C | E0/00 state (region scan) |
+
+Cited elsewhere: 0x80107E54 / 0x801080B8 (the trapped man, source_st09.h),
+0x8010061C (ST09's per-frame dispatcher, source_st09.h).
+Genuinely missing (ST09-specific, no ST00 copy): 0x80119074 (GTE math,
+story-flag test, pointer-called; ~67k calls in the m3_09..11 saves) and
+0x80119390 (story-flag set/test, pointer-called). Next: identify their
+owner (likely the area-0 E0 objects E0/21 or E0/2F) and port them.
+
+### S5 slice ready (2026-11-28)
+- Fight (run64, full route, build with tutorial-boss e9e7cae and the RNG
+  profile): 8 of 9 Reaverbots and a class 20/03 defeated, flags 0x61A..0x621
+  and 0x613 set; the 20/03 HP fix (814f152) made them damageable.
+- Story chain (run71, stage9_s5_talk.md: diagnostic ST09 boot at the oracle
+  m3_10 talk spot (22624, -577, 7424), defeat flags 0x611..0x621 preset as a
+  CANDIDATE state): talk at frame 129 -> 0x60C; event 0x17 state 1 at 130;
+  the player walks to (22626, -577, 7563) (= oracle m3_11); the man's talk
+  (block 7) -> action 2 -> 0x60D (544); release at his exit -> flag 12
+  (2085) -> 0x397, event ended.
+- Open: the man is not drawn (slot live, drawn=0); window 4 uses the slot-0
+  dialogue; action 2's hops (no floor pass); the full route's approach to
+  the raised level; ST09 functions 0x80119074 / 0x80119390 (unported).
+
+## S6 starting point (handoff, 2026-11-28)
+
+Roadmap: docs/validation_01516/M3_ROADMAP.md "S6 — Reward, Roll's
+workshop, Citizen's Card". Oracle saves: start `m3_11_st09_husband_saved`,
+`m3_12_st04_mine_parts_kit` (after the reward), `m3_13_st03_citizen_card`
+(after events 0x60/0x61). Load them with `savestate op=load slot=10` after
+the oracle has booted (copy the .pst to slot 10 first; back up and restore
+slot 10; see the commands in this file's S5 notes / PSXRECOMP_ORACLE.md).
+
+State after S5 (what S6 starts from): flags 0xE (junk shop Yes), 0x16
+(ruin visited), 0xC, 0x397 (event 0x17), 0x60D, area-0 defeat flags
+0x611..0x621 as fought. Player leaves stage 9 by the entrance door back to
+ST03 area 2.
+
+S6 pieces and where they start:
+1. Junk shop reward (stage 4 area 1, ST04_01): `st04_area1_setup_step`
+   (source_st04.h) already picks object set 6 when flag 12 is set (the man
+   back home) — set 6's records and the man's talk are not ported. The
+   reward gives the Mine Parts Kit (item 0x2F3) and sets 0x22, 0x24: the
+   item/key-item inventory is not ported (shop/menu owners: shared-systems
+   session's Data/shop work).
+2. ST03 area 2: Roll and Data at the support car ((5870,19954) /
+   (6078,19844)); the crash-site objects are gone. Talking to Roll starts
+   **event 0x60** (EXE event table 0x80089024 -> ST03 handler 0x80104B80):
+   sets 0x1A, 0x45, then Roll's workshop (main phase 0505..07, the
+   development menu, Yes/No "explain again"). Cook it with
+   `cook_cutscene.py --event 96 --stage 3` like event 8 / 0x17.
+3. **Event 0x61** (ST03 handler 0x80104FF4): the officer brings the
+   Citizen's Card (0x23, 0x46).
+Tools that already exist: the ST03 event-8 step framework (source_st03_event8,
+reused for ST09 event 0x17 via St03Event8::event), object sets via
+stage.l3sd, tools/azahar_run.sh with STAGE= / FLAGS= for slice checks
+(stage9_s5_talk.md is the template), the function coverage list
+(FUNCTION_COVERAGE.md, ST03 and ST04 sections).

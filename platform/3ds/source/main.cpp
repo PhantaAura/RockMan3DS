@@ -5084,6 +5084,21 @@ int main() {
                 catch(const std::exception& error){boot_log(MML_BOOT_DATA,error.what());}
             }
         }
+        // Field stages: the overlay's own E0/00 table (stages/stNN/spawn.l3spawn).
+        if(g_stage!=0 && !spawn_catalog){
+            const auto path=stage_path("spawn.l3spawn");
+            if(FILE* present=std::fopen(path.c_str(),"rb")){
+                std::fclose(present);
+                try {spawn_catalog=l3::load_l3st00_spawn(read_binary(path),true);}
+                catch(const std::exception& error){boot_log(MML_BOOT_DATA,error.what());}
+                if(spawn_catalog&&spawn_catalog->areas.size()<=areas.size()){
+                    for(size_t i=0;i<spawn_catalog->areas.size();++i)areas[i].conditional_spawns=std::move(spawn_catalog->areas[i]);
+                    hardware_test_trace("# stage_spawn_catalog,stage=%d,areas=%lu,source=E0/00,behavior=SOURCE_BACKED_PARTIAL",
+                        int(g_stage),(unsigned long)spawn_catalog->areas.size());
+                }
+                spawn_catalog.reset();
+            }
+        }
         if(spawn_catalog && areas.size()==l3::kSt00SpawnAreaCount){
             for(size_t i=0;i<areas.size();++i)areas[i].conditional_spawns=std::move(spawn_catalog->areas[i]);
             spawn_catalog.reset();
@@ -5315,6 +5330,23 @@ int main() {
                 unsigned(applied),unsigned(session.hp()));
         }
         g_stage_carry.reset();g_stage_arrival.reset();
+        // DIAGNOSTIC only (slice checks from a diagnostic boot): story flags in
+        // diagnostic_flags_01516.txt (hex numbers) are set once, at the first
+        // stage load. Not a retail state; every use is traced as CANDIDATE.
+        {
+            static bool diagnostic_flags_done=false;
+            if(!diagnostic_flags_done){
+                diagnostic_flags_done=true;
+                if(FILE* f=std::fopen("sdmc:/3ds/Legends3DS/diagnostic_flags_01516.txt","r")){
+                    unsigned flag=0,count=0;
+                    while(std::fscanf(f,"%x",&flag)==1&&count<256){
+                        if(flag<l3::kL3StoryFlagBytes*8u){session.set_story_flag(uint16_t(flag),true);++count;}
+                    }
+                    std::fclose(f);
+                    hardware_test_trace("# diagnostic_flags,count=%u,stage=%u,evidence=CANDIDATE_DIAGNOSTIC_STATE",count,unsigned(g_stage));
+                }
+            }
+        }
         auto player_track=l3::pbd_main_body_track_begin(animation,
             session.compat_player().bytes[0xAC], session.compat_player().bytes[0xA4]);
 
@@ -5367,6 +5399,21 @@ int main() {
                 l3::St03Event8Profile profile;if(l3::bind_field_profile(*blocks,l3::kSt04FieldProfile,profile)){session.bind_field_objects_profile(std::move(profile));bound=true;}}}
             catch(const std::exception&){}
             hardware_test_trace("# st04_profile,bound=%u",unsigned(bound));
+        }
+        // ST09 field objects (stages/st09/stage.l3sd): set 0, the trapped man.
+        if(g_stage==9) {
+            bool bound=false;
+            try{if(const auto blocks=l3::load_stage_data(read_binary(stage_path("stage.l3sd"),65536))){
+                l3::St03Event8Profile profile;if(l3::bind_st09_profile(*blocks,profile)){
+                    // Event 0x17, the rescue (stages/st09/event23.l3cs).
+                    bool rescue=false;
+                    try{l3::SourceScenePackage package;
+                        rescue=l3::load_source_scene_package(read_binary(stage_path("event23.l3cs"),l3::kSourceScenePackageMaxBytes),package)&&
+                               l3::bind_st09_event17(package,profile);}catch(const std::exception&){}
+                    hardware_test_trace("# st09_event17_profile,bound=%u",unsigned(rescue));
+                    session.bind_field_objects_profile(std::move(profile));bound=true;}}}
+            catch(const std::exception&){}
+            hardware_test_trace("# st09_profile,bound=%u",unsigned(bound));
         }
         // ST0C field objects (stages/st0c/stage.l3sd): the ruin guard.
         if(g_stage==0x0C) {
@@ -5721,7 +5768,9 @@ int main() {
                     if(!session.dialogue().active)return 0;
                     const uint32_t phase=autoplay_tick%12u;
                     const auto& dlg=session.dialogue();
-                    if(dlg.waiting_for_choice&&size_t(dlg.choice)+1<dlg.choice_targets.size())
+                    // Talk steps move to the last choice; "ffffd 1" keeps the first (the junk shop's Yes).
+                    const bool keep_first=autoplay_step.keys==kAutoplayTalk&&autoplay_step.cx==1;
+                    if(!keep_first&&dlg.waiting_for_choice&&size_t(dlg.choice)+1<dlg.choice_targets.size())
                         return phase%6u==3u?u32(KEY_DRIGHT):0u;
                     return phase==0?u32(KEY_A):0u;
                 };
@@ -6035,8 +6084,6 @@ int main() {
                 const auto pp=session.player_position();
                 const auto ui_view=l3::make_mockup_map_view(session.active_map(),session.map_area_index(),pp.x,pp.z,session.player_yaw());
                 const auto command=[&](l3::MockupUiCommand c) {(void)l3::mockup_ui_command(ui_state,ui_view,c);select_ui_used=true;};
-                if(down&KEY_L) command(l3::MockupUiCommand::PreviousTab);
-                if(down&KEY_R) command(l3::MockupUiCommand::NextTab);
                 if(down&KEY_X) command(l3::MockupUiCommand::ZoomMap);
                 if(down&KEY_B) command(l3::MockupUiCommand::CenterPlayer);
                 if(down&KEY_A) command(l3::MockupUiCommand::ToggleVisible);
@@ -6615,7 +6662,40 @@ int main() {
                             unsigned(pl.bytes[8]),unsigned(pl.bytes[9]));
                     }
                 }
+                if(session.stage()==9){   // the trapped man's class-20 pool scan (0x801080B8)
+                    std::vector<std::array<int16_t,2>> enemies;
+                    for(const auto& a:actors.actors)if(a.source_class==0x20&&a.subtype!=0x13&&!a.source_released)
+                        enemies.push_back({{a.source_origin[0],a.source_origin[2]}});
+                    session.set_field_enemies(std::move(enemies));
+                }
                 if(!g_game_over_freeze)session.tick(in,g_actor_rng.admitted()&&!g_source_scene_rng_replay?&g_actor_rng:nullptr);
+                if(!g_game_over_freeze&&session.stage()==9){
+                    {   // The 0x800411DC gates (talk): +0x174 & 0xC0, +0x177, held & action, +0x74.
+                        const auto& pb=session.compat_player().bytes;
+                        const uint32_t gates=(uint32_t(pb[0x174])<<24)|(uint32_t(pb[0x177])<<16)|(uint32_t(pb[0x74])<<8)|
+                            (((uint32_t(pb[0x11C]|(pb[0x11D]<<8))&uint32_t(pb[0x136]|(pb[0x137]<<8)))!=0u)?1u:0u);
+                        const uint32_t extra=(uint32_t(pb[8])<<1)^(uint32_t(pb[9])<<4)^(uint32_t(pb[0xBD])<<9)^
+                            (uint32_t(session.camera().owner)<<20)^(session.dialogue().active?0x40000000u:0u)^(uint32_t(in.held_psx_mask)<<3);
+                        const uint32_t key=gates^extra;
+                        static uint32_t key_was=0xFFFFFFFFu;
+                        if(key!=key_was)hardware_test_trace("# st09_action_gates,frame=%lu,b174=%02x,b177=%02x,b74=%02x,held=%04x,action=%04x,npc=%d,state=%u/%u,bd=%02x,camera_owner=%u,dialogue=%u,pad_in=%04x",
+                            (unsigned long)session.frame_counter(),unsigned(pb[0x174]),unsigned(pb[0x177]),unsigned(pb[0x74]),
+                            unsigned(pb[0x11C]|(pb[0x11D]<<8)),unsigned(pb[0x136]|(pb[0x137]<<8)),
+                            session.player_check_npc()?int(*session.player_check_npc()):-1,unsigned(pb[8]),unsigned(pb[9]),unsigned(pb[0xBD]),
+                            unsigned(session.camera().owner),unsigned(session.dialogue().active),unsigned(in.held_psx_mask));
+                        key_was=key;
+                    }
+                    for(size_t i=0;i<session.st09_trapped().size();++i){
+                        if(!session.st09_trapped()[i])continue;
+                        const auto& t=session.st09_trapped_ticks()[i];const auto& m=*session.st09_trapped()[i];
+                        static uint8_t last_action=0xFF;
+                        if(t.message||t.flag_set||t.request||m.action_09!=last_action)
+                            hardware_test_trace("# st09_trapped_man,frame=%lu,slot=%lu,enemies_in_box=%u,flags_348=%04x,timer=%d,message=%d,flag=%d,action=%u,callback=801080B8,behavior=SOURCE_BACKED_PARTIAL",
+                                (unsigned long)session.frame_counter(),(unsigned long)i,unsigned(t.enemies_in_box),unsigned(m.flags_348),int(m.timer_34c),
+                                t.message?int(*t.message):-1,t.flag_set?int(*t.flag_set):-1,unsigned(m.action_09));
+                        last_action=m.action_09;
+                    }
+                }
                 if(!g_game_over_freeze&&session.stage()==3){
                     // The police car's dust (0x80110ACC): effect 1/0x83/1 with the point at +0x1C; the
                     // loop stops at the first full pool, like the original's null check.
@@ -8008,12 +8088,12 @@ int main() {
                     (unsigned long)session.frame_counter(),unsigned(g_source_scene_actor40_only),unsigned(draw_legacy_player));
             const u64 actors_start=svcGetSystemTick();g_frame_split.player+=actors_start-player_start;
             if (use_uv_renderer()&&g_hardware_scene_draw==HardwareSceneDraw::All) draw_imported_actors_uv(actors);
-            if(session.stage()==3){
+            if(session.stage()==3||session.stage()==9){
                 static uint8_t last_state=0xFF;static bool last_active=false;
                 const auto& e8=session.st03_event8();const auto& s8=session.st03_event8_step();
                 if(e8.state!=last_state||e8.active!=last_active||s8.message_count||s8.flag_set){
-                    hardware_test_trace("# st03_event8,frame=%lu,active=%u,scene=%u,state=%u,record=%lu,message=%u,flag=%d,skipped=%u,ended=%u,set=%d,pos=%d/%d/%d",
-                        (unsigned long)session.frame_counter(),unsigned(e8.active),unsigned(e8.scene),unsigned(e8.state),(unsigned long)e8.record,
+                    hardware_test_trace("# st03_event8,event=%u,frame=%lu,active=%u,scene=%u,state=%u,record=%lu,message=%u,flag=%d,skipped=%u,ended=%u,set=%d,pos=%d/%d/%d",
+                        unsigned(e8.event),(unsigned long)session.frame_counter(),unsigned(e8.active),unsigned(e8.scene),unsigned(e8.state),(unsigned long)e8.record,
                         unsigned(s8.message_count?s8.messages[0]:0),s8.flag_set?int(*s8.flag_set):-1,unsigned(s8.skipped),unsigned(s8.ended),
                         session.st03_area1_object_set()?int(*session.st03_area1_object_set()):-1,
                         int(session.player_position().x),int(session.player_position().y),int(session.player_position().z));
@@ -8048,7 +8128,7 @@ int main() {
                     door_was=dk;sample_was=sk;
                 }
             }
-            if(session.stage()==3||session.stage()==4||session.stage()==0x0C){
+            if(session.stage()==3||session.stage()==4||session.stage()==9||session.stage()==0x0C){
                 static bool talk_was=false;static std::optional<size_t> target_was;
                 const bool talk=session.st03_talk_active();const auto target=session.player_check_npc();
                 if(talk!=talk_was||target!=target_was)
@@ -8077,7 +8157,7 @@ int main() {
                     obj_was[i]=key;
                 }
             }
-            if(use_uv_renderer()&&g_hardware_scene_draw==HardwareSceneDraw::All&&(session.stage()==3||session.stage()==4||session.stage()==0x0C)){
+            if(use_uv_renderer()&&g_hardware_scene_draw==HardwareSceneDraw::All&&(session.stage()==3||session.stage()==4||session.stage()==9||session.stage()==0x0C)){
                 uint16_t slots=0;const size_t drawn=draw_st03_objects_uv(session,slots);
                 if(session.frame_counter()%60u==0u){
                     uint16_t live=0,generic=0,unported=0;
