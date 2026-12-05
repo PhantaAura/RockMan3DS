@@ -535,6 +535,86 @@ void RuntimeSession::update_player_hurt_8003e6b0(){
     }
 }
 
+// 0x80040764 (hurt decision, phase 2): pressing jump (+0x138 in +0x11E)
+// rolls to the held side, L1/Left -> +0x0B 0, R1/Right -> +0x0B 1; none or
+// both picks by rand 0x8007FE50 & 1 (1 -> 0). Clears +0x168/+0x169.
+bool RuntimeSession::player_side_roll_entry_80040764(){
+    if((rd16w(player_,0x11E)&rd16w(player_,0x138))==0)return false;
+    const uint16_t held=rd16w(player_,0x11C);
+    const bool right=(held&(rd16w(player_,0x12A)|rd16w(player_,0x12E)))!=0;
+    const bool left=(held&(rd16w(player_,0x128)|rd16w(player_,0x12C)))!=0;
+    uint8_t side;
+    if(right!=left)side=left?0:1;
+    else{
+        uint32_t sample=0;   // no admitted RNG profile: rand returns 0 (CANDIDATE)
+        if(tick_rng_&&tick_rng_->admitted()){
+            SourceRngUpdateTransaction t;
+            if(begin_source_rng_update(*tick_rng_,t,{frame_counter_,frame_counter_,SourceRngUpdatePhase::Class03Callbacks})==SourceRngStatus::Ready){
+                const auto staged=stage_source_rng_class03(t,{kSourcePlayerRollRngCallerRa,kSourcePlayerWork,kSourcePlayerRollRngSlot,
+                    player_.bytes[8],player_.bytes[9],player_.bytes[0x0A]});
+                if(staged.status==SourceRngStatus::Ready){sample=staged.sample32a;(void)commit_source_rng_update(*tick_rng_,t);}
+                else rollback_source_rng_update(t);
+            }
+        }
+        side=(sample&1u)?0:1;
+    }
+    player_.bytes[0x09]=9;player_.bytes[0x0A]=0;player_.bytes[0x0B]=side;
+    player_.bytes[0x168]=0;player_.bytes[0x169]=0;
+    return true;
+}
+
+// Action 9, 0x8003E224 (side roll; phases 0x80010BE4). +0x0B 0 rolls with
+// strafe +0x200 (anim 0x19, stance 1, +0x116 = 0x400), 1 with -0x200 (0x18,
+// stance 3, -0x400). It leaves through action 7 phase 5 (still airborne) or
+// action 8 phase 6 (landed, the stance picks the landing).
+void RuntimeSession::update_player_side_roll_8003e224(){
+    const bool b=player_.bytes[0x0B]!=0;
+    const bool done=static_cast<int8_t>(player_.bytes[0xA7])==-1;
+    switch(player_.bytes[0x0A]){
+        case 0:                                                  // 0x8003E260
+            player_.bytes[0x110]=0xFF;
+            if(!done)return;
+            player_.bytes[0x74]=1;wr16w(player_,0x44,0);wr16w(player_,0x46,0);++player_.bytes[0x0A];
+            wr16w(player_,0x48,uint16_t(b?-0x200:0x200));
+            l3_pl00_anim_request_80041ddc(&player_,b?0x18:0x19,0,1);
+            (void)enqueue_source_audio_8001a008(source_audio_queue_,0x92,0,0);
+            return;
+        case 1:                                                  // 0x8003E2E0
+            if(done){
+                wr16w(player_,0x44,0x200);wr16w(player_,0x46,uint16_t(int16_t(-0x80)));wr16w(player_,0x48,0);
+                ++player_.bytes[0x0A];
+                player_.bytes[0x112]=b?3:1;wr16w(player_,0x116,uint16_t(b?-0x400:0x400));
+                l3_pl00_anim_request_80041ddc(&player_,0x1A,0,1);
+            }
+            player_.bytes[0x74]=1;break;
+        case 2:                                                  // 0x8003E354
+            wr16w(player_,0x46,uint16_t(rds16w(player_,0x46)+0x30));
+            if(!done){player_.bytes[0x74]=1;break;}
+            player_.bytes[0x110]=0;
+            if(player_.bytes[0x74]!=0){l3_pl00_anim_request_80041ddc(&player_,0x1C,0,1);++player_.bytes[0x0A];}
+            else{wr16w(player_,0x46,0);l3_pl00_anim_request_80041ddc(&player_,0x1B,0,1);player_.bytes[0x0A]+=2;}
+            break;
+        case 3:                                                  // 0x8003E3C0
+            wr16w(player_,0x46,uint16_t(rds16w(player_,0x46)+0x30));
+            if(player_.bytes[0x74]==0){
+                wr16w(player_,0x46,0);l3_pl00_anim_request_80041ddc(&player_,0x1B,player_.bytes[0xA4],1);
+                ++player_.bytes[0x0A];
+            }else if(done){
+                l3_pl00_anim_request_80041ddc(&player_,0x12,0,1);player_.bytes[0x09]=7;player_.bytes[0x0A]=5;
+            }
+            break;
+        case 4:                                                  // 0x8003E434
+            if(static_cast<int8_t>(player_.bytes[0xA6])==1){
+                wr16w(player_,0x48,uint16_t(b?0xC0:-0xC0));
+                (void)enqueue_source_audio_8001a008(source_audio_queue_,0x93,0,0);
+                player_.bytes[0x09]=8;player_.bytes[0x0A]=6;return;
+            }
+            break;
+        default:break;
+    }
+    integrate_player_motion();                                   // 0x8003E480: 0x80041E90(+44, +46, +48)
+}
+
 // Action 12, 0x8003E860 (knockdown; phases 0x80010C1C). 0x8001B2F0(0x16),
 // 0x800395E8, 0x80039A38(&0x80097D9C) and 0x8005D528 are not ported.
 void RuntimeSession::update_player_knockdown_8003e860(){
@@ -872,9 +952,13 @@ void RuntimeSession::update_player_motion(){
 
     // 0x8003C96C: hit handling, then the decision/motion dispatch.
     update_player_hit_8003c96c();
-    // Decision 0x80040140 (action 11, phase 2) offers the side roll
-    // 0x80040764 -> action 9, which the port does not have yet: not ported.
-    if(player_.bytes[0x09]==11){update_player_hurt_8003e6b0();return;}
+    if(player_.bytes[0x09]==11){
+        // Decision 0x80040140: in phase 2 the side roll 0x80040764 may take over;
+        // the motion of the resulting action runs the same frame.
+        if(player_.bytes[0x0A]==2)(void)player_side_roll_entry_80040764();
+        if(player_.bytes[0x09]==11){update_player_hurt_8003e6b0();return;}
+    }
+    if(player_.bytes[0x09]==9){update_player_side_roll_8003e224();return;}   // decision 0x80040130 is empty
     if(player_.bytes[0x09]==12){update_player_knockdown_8003e860();return;}
     // Decision 0x800400B8 (actions 7/8) runs 0x80040818 first; the motion
     // handler of the action it leaves runs the same frame (0x8003CA68..CA8C).
@@ -974,18 +1058,30 @@ void RuntimeSession::update_player_motion(){
                 default:break;
             }
         }
-        // Original animation-gated direction-0 landing branches. The modifier
-        // branch invokes action3, which remains outside this proved subset.
+        // Landing 0x8003DE40 (phase 6), by stance +0x112: forward/side/back
+        // held runs on (action 2 phase 2, anim 0x17), otherwise the stance's
+        // landing pose (0x2A/0x2B/0x2D/0x2C) and phase 7. Holding the +0x134
+        // button lands too, except stance 0 with +0x44A >= 0x11, which starts
+        // action 3 (0x8003DEE0, anim 0x3B): action 3 is not ported, so that
+        // case holds here. The animation gate is the port's request mirror.
         if(player_animation_record_request_!=player_.bytes[0xAC])return;
-        if(player_.bytes[0x0A]==6 && player_.bytes[0x112]==0 &&
-           static_cast<int8_t>(player_.bytes[0xA7])==-1 && (held&rd16w(player_,0x134))==0){
-            l3_pl00_shot_enable_off(&player_);
-            if((held&forward_mask)!=0){
+        if(player_.bytes[0x0A]==6 && static_cast<int8_t>(player_.bytes[0xA7])==-1){
+            const uint8_t stance=player_.bytes[0x112];
+            const bool charge=(held&rd16w(player_,0x134))!=0;
+            if(stance==0&&charge&&player_.bytes[0x44A]>=0x11)return;
+            l3_pl00_shot_enable_off(&player_);                  // 0x800423A0
+            const auto run_on=[&]{
                 wr16w(player_,0x44,0x200);wr16w(player_,0x46,0);
                 player_.bytes[0x09]=2;player_.bytes[0x0A]=2;player_.bytes[0x0B]=0;
-                l3_pl00_anim_request_80041ddc(&player_,23,0,0);
-            }else{
-                l3_pl00_anim_request_80041ddc(&player_,42,0,0);player_.bytes[0x0A]=7;
+                l3_pl00_anim_request_80041ddc(&player_,0x17,0,0);
+            };
+            const auto land=[&](uint8_t pose){l3_pl00_anim_request_80041ddc(&player_,pose,0,0);++player_.bytes[0x0A];};
+            switch(stance){
+                case 0:if(!charge&&(held&forward_mask))run_on();else land(0x2A);break;
+                case 1:if(!charge&&(held&rd16w(player_,0x12C)))run_on();else land(0x2B);break;
+                case 2:if(!charge&&(held&rd16w(player_,0x126)))run_on();else land(0x2D);break;
+                case 3:if(!charge&&(held&rd16w(player_,0x12E)))run_on();else land(0x2C);break;
+                default:run_on();break;
             }
         }else if(player_.bytes[0x0A]==7 && static_cast<int8_t>(player_.bytes[0xA7])==-1){
             player_.bytes[0x09]=0;player_.bytes[0x0A]=0;

@@ -741,6 +741,8 @@ private:
     void update_ordinary_player_motion();
     void player_idle_motion_8003cb20();
     bool player_look_entry_80040aec();
+    bool player_side_roll_entry_80040764();
+    void update_player_side_roll_8003e224();
     void update_player_look_80040224_8003eec0();
     void update_running_player_motion();
     void update_player_contact();

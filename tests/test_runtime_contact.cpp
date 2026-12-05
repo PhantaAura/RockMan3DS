@@ -298,6 +298,29 @@ void ordinary_locomotion_source_and_retail_window(){
     look.tick({});                                            // release: action 0, camera out, pitch 0
     assert(look.compat_player().bytes[0x09]==0&&look.compat_player().bytes[0x0A]==1&&get(look.compat_player(),0x108)==0);
     assert(look.source_gameplay_camera().look_mode_800a3960==0);
+    // Side roll (action 9) from hurt phase 2: decision 0x80040140 -> 0x80040764.
+    for(const uint16_t side:{uint16_t(0x400),uint16_t(0x800)}){
+        auto roll=session(map_with_floor());roll.tick({});
+        auto& w=roll.source_fire_player_work();
+        w.bytes[0x09]=11;w.bytes[0x0A]=2;w.bytes[0x0B]=0;w.bytes[0x168]=1;w.bytes[0x169]=1;
+        l3::RuntimeInputFrame jump_side;jump_side.held_psx_mask=uint16_t(0x4000|side);jump_side.pressed_psx_mask=0x4000;
+        roll.tick(jump_side);
+        const auto& r=roll.compat_player();
+        assert(r.bytes[0x09]==9&&r.bytes[0x0A]==0&&r.bytes[0x0B]==(side==0x400?0:1)&&r.bytes[0x168]==0&&r.bytes[0x169]==0);
+        assert(r.bytes[0x110]==0xFF);                           // phase 0 waits for the hurt pose to end
+        w.bytes[0xA7]=0xFF;roll.tick({});                       // pose ended: roll starts
+        assert(r.bytes[0x0A]==1&&r.bytes[0x74]==1&&r.bytes[0xAC]==(side==0x400?0x19:0x18));
+        assert(get(r,0x48)==(side==0x400?0x200:-0x200)&&get(r,0x44)==0);
+        w.bytes[0xA7]=0xFF;roll.tick({});                       // phase 1 -> 2: sideways stance and hop
+        assert(r.bytes[0x0A]==2&&r.bytes[0x112]==(side==0x400?1:3)&&r.bytes[0xAC]==0x1A);
+        assert(get(r,0x116)==(side==0x400?0x400:-0x400)&&get(r,0x44)==0x200);
+    }
+    {   // No jump press: the hurt slide continues.
+        auto hurt=session(map_with_floor());hurt.tick({});
+        auto& w=hurt.source_fire_player_work();w.bytes[0x09]=11;w.bytes[0x0A]=2;
+        l3::RuntimeInputFrame side_only;side_only.held_psx_mask=0x400;hurt.tick(side_only);
+        assert(hurt.compat_player().bytes[0x09]==11);
+    }
     auto slow=session(map_with_floor());up.held_psx_mask=0x2010;slow.tick(up);
     assert(slow.player_position().z==-5&&slow.compat_player().bytes[0x09]==1&&slow.compat_player().bytes[0xAC]==12);
 }

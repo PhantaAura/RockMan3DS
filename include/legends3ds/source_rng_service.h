@@ -24,6 +24,9 @@ constexpr uint8_t kSourceClass40BossRngSlot = 16;
 constexpr uint32_t kSourcePlayerHitRngCallerRa = 0x800419b8;
 constexpr uint32_t kSourcePlayerWork = 0x800b51b0;
 constexpr uint8_t kSourcePlayerHitRngSlot = 17;
+// Side-roll entry 0x80040764: jal 0x8007FE50 at 0x800407CC (no side or both held).
+constexpr uint32_t kSourcePlayerRollRngCallerRa = 0x800407d4;
+constexpr uint8_t kSourcePlayerRollRngSlot = 18;
 
 enum class SourceRngCaptureScope : uint32_t { WholeBoundedCapture = 1, CompletedCapturePrefix = 2 };
 enum SourceRngWarning : uint32_t {
