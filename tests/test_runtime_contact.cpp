@@ -284,6 +284,20 @@ void ordinary_locomotion_source_and_retail_window(){
     l3::RuntimeInputFrame both;both.held_psx_mask=0xC00;turn.tick(both);
     assert(turn.player_yaw()==12&&get(turn.compat_player(),0xB4)==0&&turn.compat_player().bytes[0xAC]==0);
     turn.tick({});assert(turn.compat_player().bytes[0x09]==0);
+    // R2 look (action 14): entry 0x80040AEC, motion 0x8003EEC0, exit 0x80040224.
+    auto look=session(map_with_floor());l3::RuntimeInputFrame r2;r2.held_psx_mask=0x200;
+    look.tick({});                                            // camera init (area-load) frame
+    look.tick(r2);
+    assert(look.compat_player().bytes[0x09]==14&&look.compat_player().bytes[0x0A]==1&&look.compat_player().bytes[0xAC]==0);
+    assert(look.source_gameplay_camera().look_mode_800a3960==3&&look.player_yaw()==0);
+    r2.held_psx_mask=0xA00;look.tick(r2);                     // R2+R1: turn 4, pose 13
+    assert(look.player_yaw()==4&&look.compat_player().bytes[0xAC]==13&&look.compat_player().bytes[0x09]==14);
+    r2.held_psx_mask=0x210;look.tick(r2);                     // R2+Up: pitch +0x108 += 2
+    assert(get(look.compat_player(),0x108)==2&&get(look.compat_player(),0xB4)==0&&look.player_position().z==0);
+    look.tick(r2);assert(get(look.compat_player(),0x108)==6);
+    look.tick({});                                            // release: action 0, camera out, pitch 0
+    assert(look.compat_player().bytes[0x09]==0&&look.compat_player().bytes[0x0A]==1&&get(look.compat_player(),0x108)==0);
+    assert(look.source_gameplay_camera().look_mode_800a3960==0);
     auto slow=session(map_with_floor());up.held_psx_mask=0x2010;slow.tick(up);
     assert(slow.player_position().z==-5&&slow.compat_player().bytes[0x09]==1&&slow.compat_player().bytes[0xAC]==12);
 }

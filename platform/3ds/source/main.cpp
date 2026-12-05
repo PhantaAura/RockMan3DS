@@ -5701,9 +5701,10 @@ int main() {
         }
         // OPTION settings chosen on the title (0x800C1B64..69): Turn picks the
         // control profile (0x8003BF2C -> 0x800425FC), Sound the mono mix
-        // (0x8001A344). Free Look (0x80041F1C) and Lock-On (0x8003F224) feed the
-        // look mode 0x8003EF04, which the port does not run yet.
+        // (0x8001A344). Free Look (0x80041F1C) picks the R2 look pitch mask;
+        // Lock-On (0x8003F224) only matters with a lock target (not ported).
         session.set_turn_setting_800c1b64(g_option_settings.turn_800c1b64);
+        session.set_free_look_800c1b65(g_option_settings.free_look_800c1b65);
         sfx.set_mono(g_option_settings.sound_800c1b68!=0);
         hardware_test_trace("# option_settings,turn=%u,free_look=%u,sound=%u,map=%u,lock_on=%u",
             unsigned(g_option_settings.turn_800c1b64),unsigned(g_option_settings.free_look_800c1b65),
@@ -5955,6 +5956,7 @@ int main() {
                         // 0x80060BFC: the control profile follows the Turn byte.
                         g_option_settings=subscreen->windows().settings();
                         session.set_turn_setting_800c1b64(g_option_settings.turn_800c1b64);
+                        session.set_free_look_800c1b65(g_option_settings.free_look_800c1b65);
                         sfx.set_mono(g_option_settings.sound_800c1b68!=0);
                     }
                     if(frame.exited){

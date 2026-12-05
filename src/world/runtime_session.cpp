@@ -710,6 +710,71 @@ void RuntimeSession::update_running_player_motion(){
     }
 }
 
+void RuntimeSession::player_idle_motion_8003cb20(){
+    if(player_.bytes[0x0A]==0){
+        player_.bytes[0x0A]=1;wr16w(player_,0x44,0);wr16w(player_,0x48,0);
+        player_.bytes[0x174]&=0xFC;l3_pl00_shot_enable_on(&player_);
+    }else{player_.bytes[0x44D]=0;wr16w(player_,0xB4,0);}
+    l3_pl00_anim_request_80041ddc(&player_,0,0,0);
+}
+
+// 0x80040AEC, the first test of the idle decision 0x8003F5D8: event byte
+// 0x800C1B93 == 1 or the +0x140 look mask (R2) held enters action 14 and
+// ends the decision (0x8003F5D8 then only clears +0x44A).
+bool RuntimeSession::player_look_entry_80040aec(){
+    const bool forced=source_event_byte_800c1b93_&&*source_event_byte_800c1b93_==1;
+    if(!forced&&(rd16w(player_,0x11C)&rd16w(player_,0x140))==0)return false;
+    player_.bytes[0x09]=14;player_.bytes[0x0A]=0;player_.bytes[0x0B]=0;
+    player_.bytes[0x44A]=0;
+    return true;
+}
+
+// Action 14 (R2 look): decision 0x80040224, then motion 0x8003EEC0.
+void RuntimeSession::update_player_look_80040224_8003eec0(){
+    // 0x80040224: the fire input 0x80040B68(work, 0) is driven by the platform
+    // loop (context 0 for action 14). Releasing R2 (and no forced look) goes
+    // back to action 0, leaves the look camera and clears the pitch; the idle
+    // motion then runs the same frame (dispatch 0x8003CA70).
+    const bool forced=source_event_byte_800c1b93_&&*source_event_byte_800c1b93_==1;
+    if(!forced&&(rd16w(player_,0x11C)&rd16w(player_,0x140))==0){
+        player_.bytes[0x09]=0;player_.bytes[0x0A]=0;player_.bytes[0x0B]=0;
+        source_camera_look_exit_800394ac(source_gameplay_camera_,player_);
+        wr16w(player_,0x108,0);
+        player_idle_motion_8003cb20();
+        return;
+    }
+    // 0x8003EEC0 phase 0: stop and clear the look pitch state.
+    if(player_.bytes[0x0A]==0){
+        player_.bytes[0x0A]=1;
+        wr16w(player_,0x44,0);wr16w(player_,0x46,0);wr16w(player_,0x48,0);
+        wr16w(player_,0x108,0);wr16w(player_,0x10A,0);wr16w(player_,0x10E,0);
+    }
+    // 0x8003EF04: with a lock-on target (word 0x80087D08) and flag bit 2 of
+    // 0x80098B18 the look faces the target instead (0x8003EFB8..F160). No code
+    // in the EXE or the 1.0 stage overlays dumped from the oracle stores that
+    // word, so the port takes it as 0 (CANDIDATE) and runs the free look.
+    // 0x80041EF4(work, 2, 0x40): up/down pitch +0x108 (Free Look option picks the mask).
+    l3_pl00_axis_pair_80041ef4(&player_,2,0x40,free_look_800c1b65_);
+    source_camera_look_80039630(source_gameplay_camera_,player_,rds16w(player_,0x108));
+    // 0x8003EF58: turn with L1/Left vs R1/Right (0x80042094); unarmed it also
+    // requests the turn/stand poses (13/0). Armed (+0x174 & 0xC0), the
+    // original turns without poses unless the weapon-row byte 0x80041158
+    // tests (then only +0xB4 = 0). No ported code sets +0x174 bits 0xC0 yet,
+    // so that byte is not consulted: the armed turn is CANDIDATE.
+    const bool armed=(player_.bytes[0x174]&0xC0u)!=0;
+    const uint16_t held=rd16w(player_,0x11C);
+    const uint16_t right=rd16w(player_,0x12A)|rd16w(player_,0x12E);
+    const uint16_t left=rd16w(player_,0x128)|rd16w(player_,0x12C);
+    const bool request=!armed;
+    if(((held&right)==0)!=((held&left)==0)){
+        (void)l3_pl00_turn_step_80042154(&player_,right,4,0x48);
+        if(request)l3_pl00_anim_request_80041ddc(&player_,13,0,0);
+    }else{
+        if(request)l3_pl00_anim_request_80041ddc(&player_,0,0,0);
+        wr16w(player_,0xB4,0);
+    }
+}
+
 void RuntimeSession::update_ordinary_player_motion(){
     const uint16_t held=rd16w(player_,0x11C);
     const bool forward=(held&rd16w(player_,0x124))!=0,reverse=(held&rd16w(player_,0x126))!=0;
@@ -724,6 +789,7 @@ void RuntimeSession::update_ordinary_player_motion(){
     // These predicates cover ordinary held movement with the firing, scripted,
     // interaction and jump owners absent. Source selectors 0x80040380..40570
     // preserve their priority and simultaneous-input behavior.
+    if(player_.bytes[0x09]==0&&player_look_entry_80040aec()){update_player_look_80040224_8003eec0();return;}
     if(l3_pl00_state_busy_8004324c(&player_))return;
     const auto action=player_.bytes[0x09];
     if(action!=0&&action!=1&&action!=2&&action!=4)return;
@@ -773,12 +839,7 @@ void RuntimeSession::update_ordinary_player_motion(){
         else if(action!=0)idle();
     }
     switch(player_.bytes[0x09]){
-        case 0: // 0x8003CB20
-            if(player_.bytes[0x0A]==0){
-                player_.bytes[0x0A]=1;wr16w(player_,0x44,0);wr16w(player_,0x48,0);
-                player_.bytes[0x174]&=0xFC;l3_pl00_shot_enable_on(&player_);
-            }else{player_.bytes[0x44D]=0;wr16w(player_,0xB4,0);}
-            l3_pl00_anim_request_80041ddc(&player_,0,0,0);return;
+        case 0:player_idle_motion_8003cb20();return;
         case 1: // 0x8003CBF8: modifier-selected slow forward/reverse.
             if(player_.bytes[0x0A]==0){
                 player_.bytes[0x0A]=1;wr16w(player_,0x48,0);
@@ -935,6 +996,7 @@ void RuntimeSession::update_player_motion(){
         return;
     }
 
+    if(player_.bytes[0x09]==14){update_player_look_80040224_8003eec0();return;}
     update_ordinary_player_motion();
 }
 
@@ -960,12 +1022,18 @@ void RuntimeSession::update_player_contact(){
     // The no-floor query returns 32767, so leaving the floor (or the grid)
     // selects the fall branch. 0.0.15.0 removes the earlier native-only
     // "already grounded" precondition, which let Mega Man walk on air.
-    // Unported: work+9==0x0E calls 0x800394AC; work+9==3 stops cues 0x8E/0x8F.
+    // Unported: work+9==3 stops cues 0x8E/0x8F.
     const uint8_t work08=player_.bytes[0x08];
     if(work08>=1&&work08<=2&&player_.bytes[0x74]==0&&player_.bytes[0x76]==0){
         const int32_t floor=player_contact_.floor_y?int32_t(*player_contact_.floor_y):32767;
         if(player_position_.y<floor-32){
             if(player_.bytes[0x75]==0){
+                // 0x8003C650: walking off an edge in the R2 look leaves the
+                // look camera first and clears the pitch.
+                if(player_.bytes[0x09]==14){
+                    source_camera_look_exit_800394ac(source_gameplay_camera_,player_);
+                    wr16w(player_,0x108,0);
+                }
                 player_.bytes[0x09]=7;player_.bytes[0x0A]=4;player_.bytes[0x0B]=0;
                 wr16w(player_,0x46,0);player_.bytes[0x168]=0;player_.bytes[0x169]=0;
                 player_.bytes[0x110]=1;player_.bytes[0x111]=0;
