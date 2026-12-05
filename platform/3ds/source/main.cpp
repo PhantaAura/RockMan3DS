@@ -1569,7 +1569,7 @@ static bool g_autoplay_boss_slam=false;
 // DIAGNOSTIC (diagnostic_padlog.txt present): the PSX pad mask the session got on each
 // game update, with the player's pose, for replaying the same inputs on PSXRecomp
 // and finding the first divergence. One line per change, else every 30 updates.
-static int g_padlog=-1;static uint32_t g_padlog_last=0xFFFFFFFFu;
+static int g_padlog=-1;static uint64_t g_padlog_last=~uint64_t(0);
 static int g_autoplay_boss_x=0;
 // Autoplay combat (diagnostic only): face the target and fire, keeping it in
 // a distance band. approach > 0: walk in to `approach`, backpedal (still
@@ -4574,6 +4574,10 @@ uint16_t make_psx_held(u32 keys, const circlePosition& cp) {
     if (keys & KEY_DRIGHT) m |= right;
     if (keys & KEY_L) m |= 0x0400u;
     if (keys & KEY_R) m |= 0x0800u;
+    // ZL/ZR (New 3DS, Azahar) = L2/R2: R2 is the look mask +0x140 of profile 0
+    // (action 14, 0x80040AEC). An old 3DS has no ZL/ZR, so it has no look.
+    if (keys & KEY_ZL) m |= 0x0100u;
+    if (keys & KEY_ZR) m |= 0x0200u;
     if (keys & KEY_B) m |= 0x4000u;
     if (keys & KEY_A) m |= 0x2000u; // Circle: profile-0 +0x134/+0x136 (door/check action).
     if (cp.dy > 28) m |= 0x0010u;
@@ -6674,14 +6678,19 @@ int main() {
                 }
                 if(g_padlog<0){FILE* f=std::fopen("sdmc:/3ds/Legends3DS/diagnostic_padlog.txt","r");g_padlog=f?1:0;if(f)std::fclose(f);}
                 if(g_padlog==1&&!g_game_over_freeze){
-                    const uint32_t key=(uint32_t(in.held_psx_mask)<<16)|in.pressed_psx_mask;
+                    const auto& pl=session.compat_player();
+                    // Key: pad edges plus action/phase (+9/+0xA), so every
+                    // action change is logged too.
+                    const uint64_t key=(uint64_t(in.held_psx_mask)<<32)|(uint64_t(in.pressed_psx_mask)<<16)|
+                                       (uint64_t(pl.bytes[9])<<8)|pl.bytes[0x0A];
                     if(key!=g_padlog_last||session.frame_counter()%30u==0u){
-                        g_padlog_last=key;const auto& pl=session.compat_player();
-                        hardware_test_trace("# pad,frame=%lu,held=%04x,pressed=%04x,stage=%u,area=%u,pos=%d:%d:%d,heading=%u,hp=%u,state=%u/%u",
+                        g_padlog_last=key;const auto& cam=session.source_gameplay_camera();
+                        hardware_test_trace("# pad,frame=%lu,held=%04x,pressed=%04x,stage=%u,area=%u,pos=%d:%d:%d,heading=%u,hp=%u,state=%u/%u,phase=%u,look=%u,cam_yaw=%ld,cam_dist=%ld,pitch108=%d",
                             (unsigned long)session.frame_counter(),unsigned(in.held_psx_mask),unsigned(in.pressed_psx_mask),
                             unsigned(session.stage()),unsigned(g_current_area),int(session.player_position().x),int(session.player_position().y),
                             int(session.player_position().z),unsigned(uint16_t(pl.bytes[0x56]|(pl.bytes[0x57]<<8))),unsigned(session.hp()),
-                            unsigned(pl.bytes[8]),unsigned(pl.bytes[9]));
+                            unsigned(pl.bytes[8]),unsigned(pl.bytes[9]),unsigned(pl.bytes[0x0A]),unsigned(cam.look_mode_800a3960),
+                            long(cam.yaw_800a3968),long(cam.distance_800a3964),int(int16_t(pl.bytes[0x108]|(pl.bytes[0x109]<<8))));
                     }
                 }
                 if(session.stage()==9){   // the trapped man's class-20 pool scan (0x801080B8)
