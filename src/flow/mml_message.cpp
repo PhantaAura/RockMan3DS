@@ -47,7 +47,7 @@ int mml_message_fixed_arg_bytes(uint8_t op) {
         case 0xA2: return 0; // CHAR_SFX
         case 0xA4: return 2; // WAIT
         case 0xA5: return 10; // CAM
-        case 0xA6: return 2;
+        case 0xA6: return 4; // stage/area branch (0x80055A78): st, ar, block, else block
         case 0xA7: return 8;
         case 0xA9: return 0; // END
         case 0xAC: return 2; // EXE_JUMP

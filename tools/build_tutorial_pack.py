@@ -78,8 +78,14 @@ EXTRA_STAGES={
     # and m3_26 (area 2). Areas 3..8 use their own containers, not
     # identified yet (None: map data only).
     3:{'container':'ST03.BIN','areas':('ST03_00.BIN','ST03_00.BIN','ST03_00.BIN',None,None,None,None,None,None),
-       'ebd':{0:r'..\EMBIN\ST03_00A.EBD',1:r'..\EMBIN\ST03_00A.EBD',2:r'..\EMBIN\ST03_00A.EBD'},'events':(8,),
-       'event_extra':{8:['80116578:64','801154B0:280','801158E8:340','80116E68:64','80116DAC:112','80116ED4:112','80117274:88','801152E4:128']}},
+       'ebd':{0:r'..\EMBIN\ST03_00A.EBD',1:r'..\EMBIN\ST03_00A.EBD',2:r'..\EMBIN\ST03_00A.EBD'},'events':(8,96,97),
+       # Event 8's package also carries the object set table (23 sets, 0x80116578) and every set's records
+       # (0x80115384.., 0x801154B0.., 0x801158E8..), the generic NPC tables, police paths and doors.
+       'event_extra':{8:['80116578:184','80115384:100','801154B0:560','801158E8:1360','80116E68:64','80116DAC:112','80116ED4:112','80117274:88','801152E4:128'],
+                      # S6: event 0x60 (Roll at the car, record 0x80116754) and 0x61 (spawns 0x801167E8 / 0x801167FC).
+                      96:['80116754:20']},
+       # Roll's workshop (main phase 5): SUPPORT.BIN's message file, cooked as messages/support.l3msg.
+       'support_msg':'SUPPORT.BIN'},
     # Stage 4 (Apple Market, S4): area 0 the town (ST04_00.BIN; B..F are story
     # variants, CANDIDATE: 00 until checked on the oracle), areas 1..5 the shops.
     4:{'container':'ST04.BIN','areas':('ST04_00.BIN','ST04_01.BIN','ST04_02.BIN','ST04_03.BIN','ST04_04.BIN','ST04_05.BIN'),
@@ -88,7 +94,9 @@ EXTRA_STAGES={
        # Stage init 0x8010044C: 0x8001E4C4(0x8010AF44, 0x8010AF4C + 8 * 0x800C1B62); flag 2 -> row 13, flag 70 -> row 12.
        'door_locks':(0x8010AF44,14,((2,13),(70,12))),
        # 0x80101E68's set table (58 sets) and its records, ST04's generic NPC tables.
-       'stage_data':['8010C010:464','8010AFC8:4168','8010C6C0:112','8010C77C:64','8010C7E8:112'],
+       'stage_data':['8010C010:464','8010AFC8:4168','8010C6C0:112','8010C77C:64','8010C7E8:112',
+                     # S7: the four 0x8001EB98 records of area 0's flag-70 path (the kids).
+                     '8010C9DC:80'],
        # Classes whose variant 0 (1F800058 table 0x8010A570) is the generic NPC 0x8010215C.
        'generic_npc':(0x8010A570,0x8010215C)},
     # Stage 9 (the first ruin, S5): nine areas; the S5 scenes (oracle saves
@@ -581,13 +589,16 @@ def _cook_pack(dat:Path,tools:Path,out:Path,with_indexed:bool,with_material_cach
                 if len(e7)!=1 or e7[0].typ!=0: raise RuntimeError('ST07_00.BIN: expected one type-0 ST07_00.EBD')
                 eb7=td/'st07_00.ebd'; eb7.write_bytes((dat/'ST07_00.BIN').read_bytes()[e7[0].payload_start:e7[0].payload_start+e7[0].size])
                 run(tools,'l3cook_ebd',eb7,hex(e7[0].load),aout/'attract.l3ebd')
+                run(tools,'l3cook_word_materials',aout/'attract_bg.l3mc',bgw,'--ebd',aout/'attract.l3ebd',
+                    dat/'INIT_DAT.BIN',dat/'ST07.BIN',dat/'ST07_00.BIN')
                 # The shadow sprite 0x8002CBDC (CLUT 0x3EF4 | TPAGE 0x45): page from
                 # INIT_DAT; its grey-ramp palette matches the oracle's VRAM (832, 251)
                 # during the scene word for word, and of the DAT containers only
-                # ST02_00 holds those words (CANDIDATE source; listed last, so it
-                # resolves nothing the scene's own containers already do).
-                with open(bgw,'a') as f: f.write('3ef40045\n')
-                run(tools,'l3cook_word_materials',aout/'attract_bg.l3mc',bgw,'--ebd',aout/'attract.l3ebd',
+                # ST02_00 holds those words (CANDIDATE source). Its own cache: in the
+                # scene cache ST02_00, composed last, overwrote every mesh and
+                # background page (the scrambled Servbots and the green quad).
+                shw=td/'attract_shadow_words.txt'; shw.write_text('3ef40045\n')
+                run(tools,'l3cook_word_materials',aout/'attract_shadow.l3mc',shw,
                     dat/'INIT_DAT.BIN',dat/'ST07.BIN',dat/'ST07_00.BIN',dat/'ST02_00.BIN')
                 # The class-0x80 type-8 sprites: chimney smoke (CLUT 0x3D48 | TPAGE
                 # 0x0E) and steam (0x3D4E | 0x2E), DEMO_DAT's pages and palettes; both
@@ -731,6 +742,14 @@ def _cook_extra_stage(dat:Path,tools:Path,td:Path,runtime:Path,out:Path,manifest
             mp.write_bytes(cp.read_bytes()[m.payload_start:m.payload_start+m.size])
             (sout/'messages').mkdir(exist_ok=True)
             run(tools,'l3cook_msg',mp,sout/'messages'/f'area_{area_index:02d}.l3msg')
+    if 'support_msg' in spec:
+        sp=dat/spec['support_msg']
+        msgs=[m for m in iter_resources(sp) if m.internal.lower().startswith('..\\mess\\') and m.internal.lower().endswith('.msg')]
+        if len(msgs)!=1: raise RuntimeError(f"{spec['support_msg']}: expected one message file")
+        m=msgs[0]; mp=work/'msg_support.msg'
+        mp.write_bytes(sp.read_bytes()[m.payload_start:m.payload_start+m.size])
+        (sout/'messages').mkdir(exist_ok=True)
+        run(tools,'l3cook_msg',mp,sout/'messages'/'support.l3msg')
     if with_material_cache:
         mout=sout/'materials'; mout.mkdir()
         # Same VRAM order as ST00: boot/player containers, the stage container,

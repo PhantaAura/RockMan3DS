@@ -29,6 +29,7 @@ struct St03Event8Profile {
     std::array<std::vector<St03ObjectRecord>,64> object_sets;   // 0x80116578 (cooked extras; ST04 has 58 sets)
     std::optional<St03GenericClasses> generic_classes;           // other stages: classes whose variant 0 is the generic NPC
     std::optional<std::array<uint8_t,4>> st09_trapped_man_box;   // ST09 0x8011DF64
+    std::vector<St03ObjectRecord> st04_kid_spawns;               // ST04 0x8010C9DC (0x8001EB98 x4, S7)
     bool st09_rescue_loaded = false;               // ST09 event 0x17
     SourceSceneTimeline st09_rescue;               // 0x8011DD7C
     SourceSceneCameraProgram st09_rescue_camera;   // 0x8011DD8C
@@ -159,9 +160,10 @@ bool st03_area_enter_8010089c(uint8_t area, uint8_t block_04, FlagFn flag, SetFn
 // 0). By the first set flag of 6 / 23 / (1 and 2) / 26 / 12 / 14 / 13 / 4:
 // set 16 (state 255); set 12 (state 2); event 8 scene 3 (state 2); set 10
 // (255); set 9 (255; with 34 and not 69 it also re-spawns slot 0 from
-// 0x80116754, reported); set 8 (255); set 7 + flag 0x60A (255); set 6 +
+// 0x80116754: Roll at the car, run by the runtime); set 8 (255); set 7 + flag 0x60A (255); set 6 +
 // 0x60A (255); none: set 6 + 0x60A (255). States 2..5 (scene 4 on 0x604,
-// message 103 + set 10 on flag 26, events 0x60 / 0x61) are reported, not run.
+// message 103 + set 10 on flag 26, events 0x60 / 0x61) are st03_area2_late_step
+// (source_st03_s6.h).
 struct St03Area2SetupStep {
     std::optional<uint8_t> object_set;
     std::optional<uint8_t> event8_scene;

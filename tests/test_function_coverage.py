@@ -15,7 +15,7 @@ class FunctionCoverageTest(unittest.TestCase):
         a = [(0x80010000, 0x800100FF, 'FUN_80010000'), (0x80010200, 0x8001020F, 'FUN_80010200')]
         b = [(0x80010000, 0x800101FF, 'InitGeom'), (0x80010080, 0x800100BF, 'FUN_80010080')]
         m = fc.merge_funcs(a, b)
-        self.assertEqual(m[0], (0x80010000, 0x8001007F, 'InitGeom'))
+        self.assertEqual(m[0], (0x80010000, 0x8001007F, 'InitGeom'))   # longer body, clipped at the next start
         self.assertEqual(m[1], (0x80010080, 0x800100BF, 'FUN_80010080'))
         self.assertEqual(m[2], (0x80010200, 0x8001020F, 'FUN_80010200'))
 
@@ -51,6 +51,35 @@ class FunctionCoverageTest(unittest.TestCase):
         ovl = {'ST02': b'\x01' * 64 + b'x', 'ST03': b'\x02' * 64}
         self.assertEqual(fc.identify_overlay(b'\x02' * 64, ovl), 'ST03')
         self.assertIsNone(fc.identify_overlay(b'\x03' * 64, ovl))
+
+    def test_port_snippet_prefers_address_led_comments_and_identifiers(self):
+        self.assertEqual(fc.port_snippet('// 0x800519E4: 1 blocks the door. More text', '0x800519E4'), '1 blocks the door')
+        self.assertEqual(fc.port_snippet('void source_gameplay_camera_80037fb4(int x);', '0x80037fb4'), 'gameplay camera')
+        self.assertIsNone(fc.port_snippet('int16_t pose; // the 0x800325D4 selector used by the arm', '0x800325D4'))
+
+    def test_load_notes(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / 'notes.tsv'
+            p.write_text('# image\taddress\tnote\nEXE\t0x80023E1C\tsorts a primitive into the OT\n')
+            self.assertEqual(fc.load_notes(p), {('EXE', 0x80023E1C): 'sorts a primitive into the OT'})
+
+    def test_categorise_votes(self):
+        sc = fc.categorise([('SsUtKeyOn', 3), ('Sound_call2', 3), ('RotMatrix', 1)])
+        self.assertEqual(sc.most_common(1)[0][0], 'sound')
+
+    def test_code_signature_masks_overlay_addresses_only(self):
+        base = [0x27BDFFE8, 0xAFBF0010] + [0x00000000] * 12 + [0x03E00008, 0x27BD0018]
+        def img(words, at=0x80100000):
+            return fc.Image('X', at, struct.pack(f'<{len(words)}I', *words), [(at, at + 4 * len(words) - 1, 'f')])
+        a = list(base); a[3] = 0x3C028011; a[4] = 0x8C421234; a[5] = 0x0C040100   # lui v0,0x8011; lw v0,0x1234(v0); jal 0x80100400
+        b = list(base); b[3] = 0x3C028012; b[4] = 0x8C425678; b[5] = 0x0C040200
+        ia, ib = img(a), img(b)
+        self.assertEqual(fc.code_signature(ia, ia.funcs[0]), fc.code_signature(ib, ib.funcs[0]))
+        c = list(base); c[5] = 0x0C004000                                           # jal 0x80010000 (EXE): kept
+        d = list(base); d[5] = 0x0C004100
+        ic, id_ = img(c), img(d)
+        self.assertNotEqual(fc.code_signature(ic, ic.funcs[0]), fc.code_signature(id_, id_.funcs[0]))
+        self.assertIsNone(fc.code_signature(img(base[:8]), img(base[:8]).funcs[0]))
 
 
 if __name__ == '__main__':

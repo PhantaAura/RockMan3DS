@@ -37,6 +37,8 @@
 #include "legends3ds/source_st0c.h"
 #include "legends3ds/source_st04.h"
 #include "legends3ds/source_st09.h"
+#include "legends3ds/source_st03_s6.h"
+#include "legends3ds/source_st04_s7.h"
 #include "legends3ds/source_stage_load.h"
 #include "legends3ds/source_tutorial_triggers.h"
 #include "legends3ds/source_gate_e007.h"
@@ -354,6 +356,14 @@ public:
     // The stage init door locks 0x8001E4C4 (stages other than ST03, which runs its own 0x801007B4).
     // Field objects outside ST03 (the ST0C guard): the generic NPC tables and spawn set 0.
     void bind_field_objects_profile(St03Event8Profile profile) noexcept { st03_event8_profile_=std::move(profile); }
+    // S6 (source_st03_s6.h): events 0x60 / 0x61 and Roll at the car; the
+    // workshop's message bank (SUPPORT.BIN STFF_FD.MSG) is bank `workshop_bank`.
+    void bind_st03_s6_profile(St03S6Profile profile) noexcept { st03_s6_profile_=std::move(profile); }
+    void bind_workshop_bank(uint16_t bank) noexcept { workshop_bank_=bank; }
+    const St03Workshop& st03_workshop() const noexcept { return workshop_; }
+    const std::array<std::optional<St03S6Actor>,kSt03ObjectSlots>& st03_s6_actors() const noexcept { return st03_s6_actors_; }
+    const std::array<std::optional<St04Kid>,kSt03ObjectSlots>& st04_kids() const noexcept { return st04_kids_; }
+    uint8_t st04_area0_state() const noexcept { return st04_area0_state_; }
     void bind_stage_door_locks(StageDoorLocks locks) noexcept { stage_door_locks_=std::move(locks); stage_door_locks_applied_=false; }
     const St03Event8& st03_event8() const noexcept { return st03_event8_; }
     const St03Event8Step& st03_event8_step() const noexcept { return st03_event8_step_; }
@@ -905,6 +915,19 @@ private:
     std::array<St03NpcTick,kSt03ObjectSlots> st03_object_ticks_{};
     std::array<std::optional<St09TrappedMan>,kSt03ObjectSlots> st09_trapped_{};   // ST09 class 0x13 variant 1
     std::array<St09TrappedManTick,kSt03ObjectSlots> st09_trapped_ticks_{};
+    std::optional<St03S6Profile> st03_s6_profile_;
+    std::array<std::optional<St03S6Actor>,kSt03ObjectSlots> st03_s6_actors_{};   // Roll v6 / v7, officer v5
+    St03Workshop workshop_{};                // main phase 5 (0x800C1B91 = 1)
+    bool workshop_requested_=false;
+    std::optional<uint16_t> workshop_bank_;
+    void spawn_st03_record(const St03ObjectRecord& r,int index=-1);   // index: the pool entry (default: the record slot)
+    std::array<std::optional<St04Kid>,kSt03ObjectSlots> st04_kids_{};   // S7 (0x8001EB98 spawns)
+    uint8_t st04_area0_byte05_=0;
+    uint16_t st03_pressed_psx_mask_=0;   // 0x80100594's byte +5 (1 = not sneaking)
+    void update_st04_kid(size_t i);
+    void update_st03_s6_actor(size_t i);
+    void update_st03_s6_event(const RuntimeInputFrame& in);
+    void update_st03_workshop();
     std::vector<std::array<int16_t,2>> field_enemies_;   // live class-20 actors (x, z), from the actor runtime
     std::array<St02ActorModel,kSt03ObjectSlots> st03_object_models_{};
     std::array<uint8_t,kSt03ObjectSlots> st03_model_class_{};

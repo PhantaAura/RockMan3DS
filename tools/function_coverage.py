@@ -164,8 +164,12 @@ def merge_funcs(*lists) -> list[tuple[int, int, str]]:
         for lo, hi, nm in lst:
             if lo not in by:
                 by[lo] = [hi, nm]
-            elif by[lo][1].startswith('FUN_') and not nm.startswith('FUN_'):
-                by[lo][1] = nm
+            else:
+                # Same start in two projects: keep the longer body (one project can
+                # stop a function early, e.g. 0x800346AC); the next start still clips it.
+                by[lo][0] = max(by[lo][0], hi)
+                if by[lo][1].startswith('FUN_') and not nm.startswith('FUN_'):
+                    by[lo][1] = nm
     starts = sorted(by)
     out = []
     for i, lo in enumerate(starts):
@@ -205,6 +209,31 @@ public class DumpFuncs extends GhidraScript {
     try (PrintWriter w = new PrintWriter(new FileWriter(getScriptArgs()[0]))) {
       for (Function f : currentProgram.getFunctionManager().getFunctions(true))
         w.printf("%s,%s,%s%n", f.getEntryPoint(), f.getBody().getMaxAddress(), f.getName());
+    }
+  }
+}
+'''
+DECOMP_JAVA = r'''
+import ghidra.app.script.GhidraScript;
+import ghidra.app.decompiler.*;
+import ghidra.app.cmd.function.CreateFunctionCmd;
+import ghidra.program.model.listing.*;
+import java.io.*;
+public class DecompFuncs extends GhidraScript {
+  public void run() throws Exception {
+    String[] a = getScriptArgs();
+    File out = new File(a[0]);
+    DecompInterface d = new DecompInterface();
+    d.openProgram(currentProgram);
+    for (String h : a[1].split(",")) {
+      if (h.isEmpty()) continue;
+      Function f = getFunctionAt(toAddr(Long.parseLong(h, 16)));
+      if (f == null) { new CreateFunctionCmd(toAddr(Long.parseLong(h, 16))).applyTo(currentProgram, monitor); f = getFunctionAt(toAddr(Long.parseLong(h, 16))); }
+      if (f == null) continue;
+      DecompileResults r = d.decompileFunction(f, 60, monitor);
+      try (PrintWriter w = new PrintWriter(new FileWriter(new File(out, h.toUpperCase() + ".c")))) {
+        w.println(r.decompileCompleted() ? r.getDecompiledFunction().getC() : "/* decompile failed: " + r.getErrorMessage() + " */");
+      }
     }
   }
 }
@@ -306,6 +335,44 @@ def stage_tokens(text: str) -> list[str]:
     return out
 
 
+COMMENT_RE = re.compile(r'(?://|#|/\*|^\s*\*|^\s*-)\s*(.*)')
+
+
+TYPE_WORDS = re.compile(r'\b(?:u?int(?:8|16|32|64)_?t?|const|static|struct|unsigned|signed|void|bool|auto|return|std|size_t|true|false|nullptr)\b')
+
+
+def port_snippet(line: str, token: str) -> str | None:
+    """The port's own description of the original code at an address.
+
+    Best first: an identifier that embeds the address (`run_camera_80037fb4`),
+    then a comment of the form "0xADDR: text" / "text (0xADDR)", then any
+    comment of at least three real words on the line."""
+    hexpart = token[2:].lower()
+    for ident in re.findall(r'\b([A-Za-z_][A-Za-z0-9_]*)\b', line):
+        if hexpart in ident.lower() and len(ident) > len(hexpart) + 3 and '0x' not in ident.lower():
+            words = [w for w in re.split(r'_|(?<=[a-z])(?=[A-Z])', ident.lower().replace(hexpart, ''))
+                     if w and not re.fullmatch(r'[0-9a-f]{1,8}', w)]
+            words = [w for w in words if w not in ('source', 'func', 'fun', 'sub', 'orig', 'original', 'run', 'test')]
+            if len(words) >= 1:
+                return ' '.join(words)[:60]
+    m = COMMENT_RE.search(line)
+    if not m:
+        return None
+    text = m.group(1).replace('*/', '')
+    # Only a comment that starts with the address names it ("0xADDR: does X",
+    # "0xADDR (does X)"); mid-sentence mentions are too often fragments.
+    mm = re.match(r'\s*(?:\[\s*)?' + re.escape(token) + r'\b\s*(?:\]\s*)?[:=(\u2014\-–>]+\s*(.*)', text, re.I)
+    if not mm:
+        return None
+    cands = [re.split(r'[.;]|0x[0-9A-Fa-f]{6,}', mm.group(1))[0]]
+    for c in cands:
+        c = TYPE_WORDS.sub('', ADDR_RE.sub('', c))
+        c = re.sub(r'[`*()\[\]{}<>]|\s+', ' ', c).strip(' .:;,-=/')
+        if len(re.findall(r'[A-Za-z]{3,}', c)) >= 3 and not re.match(r'^[a-z]{1,3}\b', c):
+            return c[:60]
+    return None
+
+
 def _cite_files(ref):
     if ref is None:
         out = subprocess.run(['git', '-C', str(REPO), 'ls-files', *CITE_DIRS],
@@ -319,7 +386,7 @@ def _cite_files(ref):
             for rel in files]
 
 
-def collect_citations(ref=None) -> tuple[set[int], dict[str, set[int]]]:
+def collect_citations(ref=None, desc=None) -> tuple[set[int], dict[str, set[int]]]:
     """EXE-range citations, and overlay-range citations per stage, in the
     working tree (ref None) or in a git ref.
 
@@ -345,6 +412,10 @@ def collect_citations(ref=None) -> tuple[set[int], dict[str, set[int]]]:
         for i, ln in enumerate(lines):
             for m in ADDR_RE.finditer(ln):
                 v = int(m.group(1), 16)
+                if desc is not None:
+                    d = port_snippet(ln, m.group(0))
+                    if d:
+                        desc[v].append((rel, d))
                 if EXE_LO <= v < EXE_HI:
                     exe.add(v)
                 elif OVL_BASE <= v < OVL_BASE + 0x80000:
@@ -427,7 +498,7 @@ def cmd_collect(a):
         o.wait_frames(2)
         o.call('clear_input')
         o.call('fn_hist_reset')
-        segments = []          # (stage overlay seen, frames)
+        seg_frames = [0]       # frames run in the current segment
         idle, walk = a.frames * 2 // 3, a.frames - a.frames * 2 // 3
 
         def seg_dump(tag, st=None):
@@ -438,7 +509,9 @@ def cmd_collect(a):
             stage = o.ram(0x800C1B60, 2)
             path = hits / f'{sv.stem}{tag}.txt'
             r = o.call('fn_hist_dump', path=str(path))
-            meta = {'save': sv.stem, 'overlay': st, 'stage': stage[0], 'area': stage[1], 'resp': r}
+            meta = {'save': sv.stem, 'overlay': st, 'stage': stage[0], 'area': stage[1], 'resp': r,
+                    'frames': seg_frames[0]}
+            seg_frames[0] = 0
             path.with_suffix('.json').write_text(json.dumps(meta))
             o.call('fn_hist_reset')
             return st
@@ -447,7 +520,7 @@ def cmd_collect(a):
         st0 = identify_overlay(o.ram(OVL_BASE, 64), ovl)
         done, seg = 0, 0
         while done < idle:
-            step = min(60, idle - done); o.wait_frames(step); done += step
+            step = min(60, idle - done); o.wait_frames(step); done += step; seg_frames[0] += step
             st = identify_overlay(o.ram(OVL_BASE, 64), ovl)
             if st != st0:
                 seg_dump(f'.seg{seg}', st0); seg += 1; st0 = st
@@ -456,7 +529,7 @@ def cmd_collect(a):
         while done < walk:
             keys = ['up'] + (['circle'] if (done // 20) % 2 else []) + (['right'] if (done // 400) % 3 == 2 else [])
             o.call('set_input', buttons=pad(*keys))
-            o.wait_frames(20); done += 20
+            o.wait_frames(20); done += 20; seg_frames[0] += 20
             st = identify_overlay(o.ram(OVL_BASE, 64), ovl)
             if st != st0:
                 o.call('clear_input'); seg_dump(f'.seg{seg}', st0); seg += 1; st0 = st
@@ -467,7 +540,7 @@ def cmd_collect(a):
 
 
 def read_hits(work: Path):
-    """[(overlay stage or None, save, {addr: (entry_hits, call_hits)})]."""
+    """[(overlay stage or None, save, {addr: (entry_hits, call_hits)}, frames)]."""
     runs = []
     for meta_p in sorted((work / 'hits').glob('*.json')):
         meta = json.loads(meta_p.read_text())
@@ -479,7 +552,7 @@ def read_hits(work: Path):
             p = ln.split()
             if len(p) == 3:
                 h[int(p[1], 16)][int(p[0])] += int(p[2])
-        runs.append((meta.get('overlay'), meta['save'], h))
+        runs.append((meta.get('overlay'), meta['save'], h, meta.get('frames', 3000)))
     return runs
 
 
@@ -555,6 +628,115 @@ def analyse(img: Image, f, all_images) -> tuple[str, str | None]:
     return '; '.join(notes), lib
 
 
+# Category vocabulary for the guesses: keywords in names (PsyQ signatures,
+# MML1x10 symbols) and in the port's own comments about callees/callers.
+CATEGORIES = [
+    ('sound', r'\bss[a-z_]|^_?ss|spu|snd|sound|sfx|\bse\b|audio|music|\bxa\b|voice|bgm|vab|seq|midi|note2pitch'),
+    ('CD / file loading', r'\bcd|cd_|^cd|file|load(?!er)|read_comb|sector|stream|stg|ebd|progbin|\bhed\b|\bidx\b|\bmdt\b'),
+    ('3D math', r'matrix|rsin|rcos|ratan|catan|csincos|sqrt|vector|gte|rottrans|outerproduct|normal(?!colo)|transpose|quaternion|angle'),
+    ('rendering', r'draw|\bot\b|otag|prim|poly|sprt|tile|gpu|image|vram|clut|tpage|model|mesh|render|shadow|texture|disp|vsync|semitrans|fog|light|color|palette|billboard|visib'),
+    ('text / menus / HUD', r'moji|message|\bmsg|text|font|window|menu|sub_?screen|map_?screen|gauge|hud|cursor|dialog|string|printf'),
+    ('input', r'\bpad|button|input|controller'),
+    ('save / memory card', r'card|save|memcard'),
+    ('story flags / events', r'sce_flag|story|flag|event|script|scene|cutscene|trigger|poll'),
+    ('player', r'pl00|player|mega ?man|buster|lock-?on|shot|weapon'),
+    ('actors / NPCs / enemies', r'obj_|actor|npc|enemy|reaverbot|class 0x|talk|servbot|boss|tank|e0 pool|large-actor'),
+    ('camera', r'camera|view'),
+    ('collision / terrain', r'collision|contact|terrain|floor|wall|slope|ground|cell|hit'),
+    ('effects', r'effect|particle|\bfx\b|explosion|smoke|spark|debris'),
+    ('stage / area loading', r'stage|area|door|exit|transition|arrival|spawn'),
+    ('RNG', r'\brand\b|random|rng'),
+    ('memory utilities', r'memcpy|memset|memclr|bzero|strcpy|malloc|free|heap'),
+]
+CAT_RE = [(c, re.compile(r, re.I)) for c, r in CATEGORIES]
+DATA_CAT = {'story flags': 'story flags / events', 'player work': 'player', 'NPC table': 'actors / NPCs / enemies',
+            'large-actor table': 'actors / NPCs / enemies', 'event state': 'story flags / events',
+            'stage/area': 'stage / area loading', 'stage-transition lanes': 'stage / area loading',
+            'main phase': 'stage / area loading'}
+KNOWN_STRIDES = {0x3C0: 'NPC slots (0x3C0)', 0x50: 'E0 pool slots (0x50)', 0x18: '24-byte records (door list?)'}
+ACTOR_FIELDS = {0x14: 'x', 0x16: 'y', 0x18: 'z', 0x56: 'heading', 0x6E: 'life', 0x09: 'action', 0x0A: 'phase'}
+
+
+def categorise(texts_weighted):
+    score = collections.Counter()
+    for text, w in texts_weighted:
+        for c, rx in CAT_RE:
+            if rx.search(text):
+                score[c] += w
+    return score
+
+
+def features(img: Image, f) -> dict:
+    """Facts read from the function's own instructions."""
+    lo, hi, _ = f
+    ws = img.words(lo, hi)
+    out = {'callees': [], 'data': set(), 'hw': set(), 'gte': 0, 'jr_indirect': False,
+           'a0_off': collections.Counter(), 'strides': set(), 'size': hi - lo + 1, 'loops': 0}
+    lui = {}
+    alias = {4}            # registers holding the first argument (a0)
+    for addr, x in ws:
+        op = x >> 26
+        rs, rt, rd = (x >> 21) & 31, (x >> 16) & 31, (x >> 11) & 31
+        imm = x & 0xFFFF
+        if op == 0x0F:
+            lui[rt] = imm << 16
+        elif op == 0 and (x & 0x3F) in (0x21, 0x25) and rt == 0 and rs in alias:   # move rd, a0
+            alias.add(rd)
+        elif op == 0 and (x & 0x3F) == 0x08 and rs != 31:
+            out['jr_indirect'] = True
+        elif op == 0 and (x & 0x3F) == 0x09:
+            out['jalr'] = out.get('jalr', 0) + 1
+        elif op == 0x03:
+            out['callees'].append(((addr + 4) & 0xF0000000) | ((x & 0x3FFFFFF) << 2))
+            alias = {r for r in alias if 16 <= r <= 23}   # a0..a3/t* are clobbered by the call
+        if op in (0x20, 0x21, 0x23, 0x24, 0x25, 0x28, 0x29, 0x2B):
+            if rs in alias and imm < 0x400:
+                out['a0_off'][imm] += 1
+                if op in (0x24, 0x20) and 'sel' not in out:
+                    out['sel'] = imm          # first byte read from a0: the state selector
+        if op in (0x20, 0x21, 0x23, 0x24, 0x25, 0x28, 0x29, 0x2B, 0x09, 0x0D, 0x32, 0x3A) and rs in lui:
+            v = (lui[rs] + (s16(imm) if op != 0x0D else imm)) & 0xFFFFFFFF
+            out['data'].add(v)
+            if 0x1F801000 <= v < 0x1F802000:
+                for a0, a1, nm in HW_RANGES:
+                    if 0x1F800000 + a0 <= v < 0x1F800000 + a1:
+                        out['hw'].add(nm)
+        if op == 0x09 and rs == rt and s16(imm) in KNOWN_STRIDES:      # addiu r,r,stride
+            out['strides'].add(KNOWN_STRIDES[s16(imm)])
+        if op in (0x04, 0x05) and s16(imm) < 0:                       # backward branch
+            out['loops'] += 1
+        if op in (0x12, 0x32, 0x3A):
+            out['gte'] += 1
+        if rt in alias and op in (0x20, 0x21, 0x23, 0x24, 0x25, 0x0F, 0x09, 0x0D):
+            alias.discard(rt)
+    return out
+
+
+
+def code_signature(img: Image, f) -> tuple | None:
+    """The function's words with overlay addresses masked (jal/j targets, and
+    lui 0x8010..0x8017 plus the instructions that use that register), so the
+    same routine copied into several stage overlays compares equal."""
+    ws = img.words(f[0], f[1])
+    if len(ws) < 16:                  # tiny stubs/dispatchers would match each other
+        return None
+    out, ovl_regs = [], set()
+    for _, x in ws:
+        op, rs, rt = x >> 26, (x >> 21) & 31, (x >> 16) & 31
+        if op in (0x02, 0x03) and ((x & 0x3FFFFFF) << 2) >= (OVL_BASE & 0x0FFFFFFF):
+            x &= 0xFC000000           # only overlay call targets differ between copies
+        elif op == 0x0F and 0x8010 <= (x & 0xFFFF) <= 0x8017:
+            x &= 0xFFFF0000; ovl_regs.add(rt)
+        elif rs in ovl_regs and op in (0x09, 0x0D, 0x20, 0x21, 0x23, 0x24, 0x25, 0x28, 0x29, 0x2B):
+            x &= 0xFFFF0000
+            if op in (0x09, 0x0D, 0x20, 0x21, 0x23, 0x24, 0x25) and rt != rs:
+                ovl_regs.discard(rt)
+        elif op in (0x09, 0x0D, 0x20, 0x21, 0x23, 0x24, 0x25, 0x0F):
+            ovl_regs.discard(rt)
+        out.append(x)
+    return tuple(out)
+
+
 def attach_stub_names(img: Image):
     img.stub_names = {}
     for f in img.funcs:
@@ -578,7 +760,9 @@ def cmd_report(a):
     imgs = {st: Image(st, OVL_BASE, ovl[st], load_funcs(funcs_dir / f'{st}.csv')) for st in STAGES}
     for im in [exe, *imgs.values()]:
         attach_stub_names(im)
-    cited_exe, cited_ovl = collect_citations()
+    notes = load_notes(Path(a.notes))
+    desc = collections.defaultdict(list)
+    cited_exe, cited_ovl = collect_citations(desc=desc)
 
     def covered(img, cites):
         cov = set()
@@ -608,6 +792,32 @@ def cmd_report(a):
             for f0 in covered(imgs[st], bo.get(st, ())) - cov_ovl[st]:
                 on_branch[(st, f0)].add(br)
 
+    # Same routine in several overlays: a copy of cited code counts as covered
+    # (the port implements it once), and a note on one copy applies to all.
+    sig_members = collections.defaultdict(list)
+    for key, img in [('EXE', exe)] + [(st, imgs[st]) for st in STAGES]:
+        for f in img.funcs:
+            sg = code_signature(img, f)
+            if sg:
+                sig_members[sg].append((key, f[0]))
+    twin = {}
+    for members in sig_members.values():
+        if len(members) > 1:
+            for m in members:
+                twin[m] = [x for x in members if x != m]
+
+    def cited_twin(key, start):
+        for k, c in twin.get((key, start), ()):
+            if c in (cov_exe if k == 'EXE' else cov_ovl[k]):
+                return k, c
+        return None
+
+    def twin_note(key, start):
+        for k, c in twin.get((key, start), ()):
+            if (k, c) in notes:
+                return k, c, notes[(k, c)]
+        return None
+
     # Static call graph (jal targets) for caller context in the guesses.
     callers = collections.defaultdict(set)   # (key, target func start) -> {(key, caller start)}
     for key, img in [('EXE', exe)] + [(st, imgs[st]) for st in STAGES]:
@@ -624,35 +834,15 @@ def cmd_report(a):
                     if tf:
                         callers[(tk, tf[0])].add((key, f[0]))
 
-    def label(key, start):
-        img = exe if key == 'EXE' else imgs[key]
-        f = img.find(start)
-        if key == 'EXE' and start in syms:
-            return f'`{syms[start]}`'
-        if f and not f[2].startswith('FUN_'):
-            return f'`{f[2]}`'
-        if start in (cov_exe if key == 'EXE' else cov_ovl[key]):
-            return 'ported'
-        return None
-
-    def caller_note(key, start):
-        cs = callers.get((key, start), set())
-        if not cs:
-            return 'no static caller (pointer-called)'
-        named = [(k, c, label(k, c)) for k, c in sorted(cs)]
-        named.sort(key=lambda t: (t[2] is None, t[1]))
-        parts = [f'0x{c:08X}' + (f' {lb}' if lb else '') + ('' if k in ('EXE', key) else f' [{k}]')
-                 for k, c, lb in named[:2]]
-        more = f' +{len(cs) - 2}' if len(cs) > 2 else ''
-        return 'called by ' + ', '.join(parts) + more
-
     runs = read_hits(work)
     # per image: func start -> [count, entered_at_start, saves]
     ex = {k: collections.defaultdict(lambda: [0, False, set()]) for k in ['EXE', *STAGES]}
     outside = {k: collections.Counter() for k in ['EXE', *STAGES]}
     other = collections.Counter()
     saves_by_stage = collections.defaultdict(set)
-    for st, save, h in runs:
+    run_frames = {}
+    for st, save, h, frames in runs:
+        run_frames[save] = run_frames.get(save, 0) + frames
         if st:
             saves_by_stage[st].add(save)
         for addr, (ent, cal) in h.items():
@@ -676,6 +866,231 @@ def cmd_report(a):
                 e[0] = max(e[0], n)
             e[2].add(save)
 
+    # ---- evidence for the guesses
+    exe_starts = {f[0] for f in exe.funcs}
+    data_syms = sorted((v, n) for v, n in syms.items() if v not in exe_starts)
+    data_starts = [v for v, _ in data_syms]
+
+    def data_label(v):
+        for lo, hi, nm in KNOWN_DATA:
+            if lo <= v < hi:
+                return nm
+        i = bisect.bisect_right(data_starts, v) - 1
+        if i >= 0 and v - data_starts[i] < 0x400:
+            return data_syms[i][1]
+        return None
+
+    def img_of(key):
+        return exe if key == 'EXE' else imgs[key]
+
+    def resolve(key, t):
+        if exe.contains(t):
+            return 'EXE', exe.find(t)
+        if key != 'EXE' and imgs[key].contains(t):
+            return key, imgs[key].find(t)
+        return None, None
+
+    port_desc = collections.defaultdict(list)       # (key, func start) -> port comments
+    for v, lst in desc.items():
+        if exe.contains(v):
+            f = exe.find(v)
+            if f:
+                port_desc[('EXE', f[0])] += [d for _, d in lst]
+        else:
+            for st in STAGES:
+                if v in cited_ovl.get(st, ()):
+                    f = imgs[st].find(v)
+                    if f:
+                        port_desc[(st, f[0])] += [d for _, d in lst]
+
+    def names(key, start):
+        """Every name we have for a function: MML1x10, Ghidra/PsyQ, port comments."""
+        out = []
+        f = img_of(key).find(start)
+        if key == 'EXE' and start in syms:
+            out.append(syms[start])
+        if f and not f[2].startswith('FUN_') and f[2] not in ('default',):
+            out.append(f[2])
+        for im in [exe, *imgs.values()]:
+            if getattr(im, 'stub_names', None) and start in im.stub_names and im.contains(start):
+                out.append(im.stub_names[start])
+        cnt = collections.Counter(port_desc.get((key, start), ()))
+        ds = sorted(cnt, key=lambda d: (-cnt[d], abs(len(d) - 30)))
+        out += ds[:2]
+        return out
+
+    def short(key, start):
+        nm = names(key, start)
+        tag = '' if key == 'EXE' else f'[{key}]'
+        return f'0x{start:08X}{tag}' + (f' “{nm[0][:40]}”' if nm else '')
+
+    feat_cache = {}
+
+    def feat(key, start):
+        if (key, start) not in feat_cache:
+            feat_cache[(key, start)] = features(img_of(key), img_of(key).find(start))
+        return feat_cache[(key, start)]
+
+    # pointer references (handler tables) for functions without a static caller
+    ptr_refs = collections.defaultdict(list)
+    for key, img in [('EXE', exe)] + [(st, imgs[st]) for st in STAGES]:
+        starts = {f[0] for f in img.funcs}
+        for i in range(0, len(img.data) - 3, 4):
+            v = struct.unpack_from('<I', img.data, i)[0]
+            if v in starts:
+                ptr_refs[(key, v)].append(img.base + i)
+
+    base_memo = {}
+
+    def base_top(key, start):
+        """Top category from a function's own names, named callees and data."""
+        if (key, start) in base_memo:
+            return base_memo[(key, start)]
+        base_memo[(key, start)] = None
+        ft = feat(key, start)
+        votes = [(x, 6) for x in names(key, start)]
+        for c in ft['callees']:
+            ck, cf = resolve(key, c)
+            if cf:
+                votes += [(x, 3) for x in names(ck, cf[0])[:1]]
+        for v in ft['data']:
+            l = data_label(v)
+            if l and l != 'scratchpad':
+                votes.append((DATA_CAT.get(l, l), 2))
+        sc = categorise(votes)
+        if ft['gte'] >= 3:
+            sc['3D math'] += 3
+        t = sc.most_common(1)
+        base_memo[(key, start)] = t[0][0] if t and t[0][1] >= 3 else None
+        return base_memo[(key, start)]
+
+    def table_sibling(key, p0):
+        img = img_of(key)
+        for d in (4, -4, 8, -8, 12, -12, 16, -16):
+            q = p0 + d - img.base
+            if 0 <= q < len(img.data) - 3:
+                v = struct.unpack_from('<I', img.data, q)[0]
+                f = img.find(v) if img.contains(v) else (exe.find(v) if exe.contains(v) else None)
+                if f and f[0] == v:
+                    k2 = key if img.contains(v) else 'EXE'
+                    if names(k2, v):
+                        return short(k2, v)
+        return None
+
+    def compose(key, start, n, saves):
+        f = img_of(key).find(start)
+        ft = feat(key, start)
+        votes = []
+        evid = []
+        own = [x for x in names(key, start)]
+        for x in own:
+            votes.append((x, 6))
+        callee_names = []
+        seen = set()
+        for c in ft['callees']:
+            ck, cf = resolve(key, c)
+            if not cf or (ck, cf[0]) in seen:
+                continue
+            seen.add((ck, cf[0]))
+            nm = names(ck, cf[0])
+            for x in nm:
+                votes.append((x, 3))
+            if nm:
+                callee_names.append(f'`{nm[0][:32]}`')
+            for c2 in feat(ck, cf[0])['callees']:          # depth 2
+                k2, f2 = resolve(ck, c2)
+                if f2:
+                    for x in names(k2, f2[0])[:1]:
+                        votes.append((x, 1))
+        caller_set = callers.get((key, start), set())
+        for ck, cs in caller_set:
+            for x in names(ck, cs)[:1]:
+                votes.append((x, 1))
+        labels = sorted({l for l in (data_label(v) for v in ft['data']) if l and l != 'scratchpad'})
+        for l in labels:
+            votes.append((DATA_CAT.get(l, l), 2))
+        score = categorise(votes)
+        # inherit from callers and callees (their own evidence, half weight)
+        inherited = collections.Counter()
+        for ck, cs in list(caller_set)[:12]:
+            bt = base_top(ck, cs)
+            if bt:
+                inherited[bt] += 1
+        for ck_cf in list(seen)[:12]:
+            bt = base_top(*ck_cf)
+            if bt:
+                inherited[bt] += 1
+        for c, v in inherited.items():
+            score[c] += v
+        for hw in ft['hw']:
+            score[{'GPU': 'rendering', 'SPU': 'sound', 'CD-ROM': 'CD / file loading',
+                   'pad/memory-card SIO': 'input', 'MDEC': 'rendering'}.get(hw, 'hardware')] += 4
+        if ft['gte'] >= 3:
+            score['3D math'] += 3
+        if ft['strides']:
+            score['actors / NPCs / enemies'] += 2
+        fields = [o for o, _ in ft['a0_off'].most_common()]
+        if {0x14, 0x16, 0x18} & set(fields) and (0x56 in fields or len({0x14, 0x16, 0x18} & set(fields)) >= 2):
+            score['actors / NPCs / enemies'] += 1
+        if ft['size'] <= 64 and ft.get('jalr') and len(set(ft['callees'])) == 0:
+            tbl = sorted(v for v in ft['data'] if img_of(key).contains(v) or exe.contains(v))
+            sel = f'byte +0x{ft["sel"]:X}' if 'sel' in ft else 'a state byte'
+            return (f'**state dispatcher** — calls handler[{sel}] from the table at 0x{tbl[0]:08X}' if tbl else
+                    f'**state dispatcher** — calls handler[{sel}] through a table') + \
+                   f'; {n / (sum(run_frames.get(sv, 0) for sv in saves) or 1):.1f}/frame; {len(saves)} runs'
+        top = score.most_common(2)
+        if top and top[0][1] >= 6 and (len(top) == 1 or top[0][1] >= 2 * top[1][1]):
+            head = f'**{top[0][0]}**'
+        elif top and top[0][1] >= 3:
+            head = f'{top[0][0]}?' + (f' / {top[1][0]}?' if len(top) > 1 and top[1][1] * 3 >= top[0][1] * 2 else '')
+        else:
+            head = 'unclear'
+        # evidence
+        if callee_names:
+            evid.append('calls ' + ', '.join(callee_names[:3]) + (f' +{len(callee_names) - 3}' if len(callee_names) > 3 else ''))
+        elif not ft['callees']:
+            evid.append('leaf')
+        if labels:
+            evid.append('touches ' + ', '.join(labels[:3]))
+        if ft['hw']:
+            evid.append('hardware ' + ', '.join(sorted(ft['hw'])))
+        if ft['gte'] >= 3:
+            evid.append(f'{ft["gte"]} GTE ops')
+        if fields and max(fields) > 0x10:
+            fl = [f'+0x{o:X}' + (f'({ACTOR_FIELDS[o]})' if o in ACTOR_FIELDS and {0x14, 0x16, 0x18} & set(fields) else '')
+                  for o in sorted(fields[:5])]
+            evid.append('a0 fields ' + ' '.join(fl))
+        if ft['jr_indirect']:
+            evid.append('jump table / state switch')
+        if ft['strides']:
+            evid.append('walks ' + ', '.join(sorted(ft['strides'])))
+        if ft['loops']:
+            evid.append(f'{ft["loops"]} loop(s)')
+        frames = sum(run_frames.get(sv, 0) for sv in saves) or 1
+        evid.append(f'{n / frames:.1f}/frame')
+        pool = len(runs) if key == 'EXE' else len(saves_by_stage.get(key, ()))
+        if len(saves) <= 3 and pool > 3:
+            evid.append('only in ' + ', '.join(sorted(sv.replace('state_8001262C_', '') for sv in saves)))
+        else:
+            evid.append(f'{len(saves)}/{pool} runs')
+        if caller_set:
+            ranked = sorted(caller_set, key=lambda t: (not names(*t), t[1]))
+            evid.append('called by ' + ', '.join(short(k, c) for k, c in ranked[:2]) +
+                        (f' +{len(caller_set) - 2}' if len(caller_set) > 2 else ''))
+        elif ptr_refs.get((key, start)):
+            p0 = ptr_refs[(key, start)][0]
+            dl = data_label(p0) if key == 'EXE' else None
+            sib = table_sibling(key, p0)
+            evid.append(f'pointer at 0x{p0:08X}' + (f' ({dl})' if dl else '') +
+                        (f' +{len(ptr_refs[(key, start)]) - 1}' if len(ptr_refs[(key, start)]) > 1 else '') +
+                        (f', next to {sib}' if sib else ''))
+        else:
+            evid.append('no static caller or pointer (computed call?)')
+        evid.append(f'{ft["size"]} B')
+        return head + ' — ' + '; '.join(evid)
+
+    dup_cited = collections.defaultdict(list)
+
     def rows(key, img, cov):
         out = []
         for start, (n, at_start, saves) in ex[key].items():
@@ -687,10 +1102,22 @@ def cmd_report(a):
                 lib = 'PsyQ library' + (f' `{f[2]}`' if not f[2].startswith('FUN_') else ' (unnamed)')
             elif key == 'EXE' and not f[2].startswith('FUN_') and f[2] not in ('main', 'default'):
                 lib = lib or f'PsyQ `{f[2]}`'
+            ct = cited_twin(key, start)
+            if ct:
+                dup_cited[key].append((start, ct))
+                continue
             if not lib:
-                guess = guess + '; ' + caller_note(key, start)
-            if key == 'EXE' and start in syms:
-                guess = f'MML1x10 name `{syms[start]}`; ' + guess
+                guess = compose(key, start, n, saves)
+                note = notes.get((key, start))
+                tn = None if note else twin_note(key, start)
+                if note:
+                    guess = f'**Read:** {note} <br>heuristic: ' + guess
+                elif tn:
+                    guess = f'**Read (same code as {tn[0]} 0x{tn[1]:08X}):** {tn[2]} <br>heuristic: ' + guess
+                if twin.get((key, start)):
+                    guess += '; same code in ' + ', '.join(f'{k} 0x{c:08X}' for k, c in twin[(key, start)][:4])
+                if key == 'EXE' and start in syms:
+                    guess = f'MML1x10 `{syms[start]}`: ' + guess
             out.append((n, start, f, at_start, saves, guess, lib, sorted(on_branch.get((key, start), ()))))
         out.sort(key=lambda r: (-r[0], r[1]))
         return out
@@ -720,14 +1147,25 @@ def cmd_report(a):
       'by its first 64 bytes; a run that changed stage was split. Counts are calls during those '
       'runs; overlay counts may include a few duplicates (an interpreted call into a compiled '
       'overlay function counts twice).')
-    W('- **Extra states:** the oracle\'s savestate slots 1–10 (other sessions\' scratch states, '
-      'mostly the M1 tutorial and the tutorial boss) were also replayed, read-only via a copy in '
-      'slot 11; they give the ST00 rows. "Runs" counts savestate runs (segments) with that image loaded.')
+    extra = sorted({sv.split('slot')[-1].split('.')[0] for _, sv, _, _ in runs if 'slot' in sv})
+    W('- **Extra states:** ' + (('the oracle\'s savestate slots ' + ', '.join(extra) + ' (other sessions\' scratch '
+      'states, M1 tutorial) were also replayed, read-only via a copy in slot 11; they give the ST00 rows. ')
+      if extra else 'none; ST00 has no oracle coverage in this run. ') +
+      '"Runs" counts savestate runs (segments) with that image loaded.')
     W('- **Names:** PsyQ library names come from the older `ROCK_NEO_psx` Ghidra project (ghidra_psx_ldr '
       'signatures); everything from `__main` (0x80067FF8) up is PsyQ SDK code. Game-function names '
       'marked "MML1x10" come from the public WIP decompilation '
       '[MML1x10](https://github.com/JoshuaDav10/MML1x10) (`config/syms.us.rock_neo.txt`, 337 symbols, '
       'not yet matching/shiftable), so a public decompilation exists but covers few functions.')
+    W('- **Copies:** the stage overlays repeat many routines (NPC talk/turn, the player-in-front box test, '
+      'cell triggers, effect state steps). Functions are compared with overlay addresses masked; a copy of a '
+      'function the port cites elsewhere counts as covered ("copies of cited code"), and a note written for '
+      'one copy is shown on all of them.')
+    W('- **Guesses:** "Read:" lines come from reading the Ghidra decompilation of that function '
+      '(`docs/validation_01516/function_notes.tsv`, written by hand). The rest are heuristics: a category voted '
+      'from named callees two levels deep (PsyQ, MML1x10, the port\'s own comments that start with the address), '
+      'callers and callees, touched globals, first-argument struct fields, jump tables and loops, with calls '
+      'per frame and the runs it appeared in as evidence. Bold category = strong vote, `?` = weak. All CANDIDATE.')
     W('- **Not covered by the oracle runs:** the title/menu/new-game path, ST00 areas no slot state '
       'sits in, rooms the M3 saves only pass through (teleport shortcuts, see M3_ROADMAP.md), and the '
       'Tron fight beyond its start. A function that runs only there cannot show as executed here, '
@@ -735,15 +1173,15 @@ def cmd_report(a):
     W('')
     W('## Summary')
     W('')
-    W('| Image | Ghidra functions | cited on main | executed in oracle runs | executed, not cited on main | of those, cited on an unmerged branch | runs |')
-    W('|---|---:|---:|---:|---:|---:|---|')
+    W('| Image | Ghidra functions | cited on main | executed in oracle runs | copies of cited code | executed, not cited on main | of those, cited on an unmerged branch | runs |')
+    W('|---|---:|---:|---:|---:|---:|---:|---|')
     tables = {}
     for key, img, cov in [('EXE', exe, cov_exe)] + [(st, imgs[st], cov_ovl[st]) for st in STAGES]:
         r = rows(key, img, cov)
         tables[key] = r
         nsv = len(saves_by_stage.get(key, ())) if key != 'EXE' else len(runs)
         W(f'| {key}{" — " + STAGE_NOTE[key] if key in STAGE_NOTE else " (ROCK_NEO.EXE)"} | {len(img.funcs)} | {len(cov)} '
-          f'| {len(ex[key])} | {len(r)} | {sum(1 for x in r if x[7])} | {nsv} |')
+          f'| {len(ex[key])} | {len(dup_cited.get(key, ()))} | {len(r)} | {sum(1 for x in r if x[7])} | {nsv} |')
     W('')
     if other:
         W('Calls outside ROCK_NEO.EXE and the identified overlay: ' +
@@ -756,6 +1194,12 @@ def cmd_report(a):
         game_rows = [x for x in r if not x[6]]
         W(f'Executed but not cited: {len(r)} ({len(game_rows)} game code, {len(lib_rows)} library/BIOS CANDIDATE).')
         W('')
+        if dup_cited.get(key):
+            d = sorted(dup_cited[key])
+            W(f'Counted as covered: {len(d)} executed functions that are the same code (addresses masked) as a '
+              'function the port cites in another image: ' +
+              ', '.join(f'`0x{a0:08X}` = {k} `0x{c:08X}`' for a0, (k, c) in d[:12]) + (' …' if len(d) > 12 else '') + '.')
+            W('')
         W('| # | Function | Calls | Runs | Guess (CANDIDATE) | Cited on unmerged branch |')
         W('|---:|---|---:|---:|---|---|')
         for i, (n, start, f, at_start, saves, guess, lib, brs) in enumerate(game_rows[:cap], 1):
@@ -810,6 +1254,55 @@ def cmd_report(a):
         print(key, 'executed-not-cited', len(r))
 
 
+def cmd_decompile(a):
+    """Ghidra C for the hottest executed-but-not-cited game functions, written to
+    <work>/decomp/<image>/<ADDR>.c (retail-derived: stays out of the repo).
+    Read them and record one-line notes in docs/validation_01516/function_notes.tsv."""
+    work = Path(a.work)
+    rows = list(csv.DictReader((work / 'function_coverage_full.csv').open()))
+    pick = collections.defaultdict(list)
+    for r in rows:
+        if r['library']:
+            continue
+        lim = a.top_exe if r['image'] == 'EXE' else a.top
+        if len(pick[r['image']]) < lim:
+            pick[r['image']].append(r['start'][2:].lower())
+    scripts = work / 'ghidra_scripts'; scripts.mkdir(parents=True, exist_ok=True)
+    (scripts / 'DecompFuncs.java').write_text(DECOMP_JAVA)
+    (scripts / 'SeedOverlay.java').write_text(SEED_JAVA)
+    head = str(Path(a.ghidra) / 'support' / 'analyzeHeadless')
+    env = ghidra_env(a)
+    proj = work / 'ghidra'
+    ovl = overlay_payloads(Path(a.dat))
+    for img, addrs in pick.items():
+        out = work / 'decomp' / img; out.mkdir(parents=True, exist_ok=True)
+        if img == 'EXE':
+            cmd = [head, str(proj), a.exe_name, '-process', '-noanalysis', '-readOnly']
+        else:
+            p = work / 'ovl' / f'R3_{img}.BIN'; p.parent.mkdir(exist_ok=True); p.write_bytes(ovl[img])
+            cmd = [head, str(proj), f'DC_{img}', '-import', str(p), '-loader', 'BinaryLoader',
+                   '-loader-baseAddr', hex(OVL_BASE), '-processor', 'MIPS:LE:32:default',
+                   '-preScript', 'SeedOverlay.java', '-deleteProject']
+        r = subprocess.run(cmd + ['-scriptPath', str(scripts), '-postScript', 'DecompFuncs.java', str(out), ','.join(addrs)],
+                           env=env, capture_output=True, text=True)
+        if img != 'EXE':
+            p.unlink(missing_ok=True)
+        print(img, r.returncode, len(list(out.glob('*.c'))))
+
+
+def load_notes(path: Path) -> dict[tuple[str, int], str]:
+    """function_notes.tsv: image<TAB>0xADDR<TAB>note (hand-written after reading the code)."""
+    out = {}
+    if path.exists():
+        for ln in path.read_text().splitlines():
+            if ln.startswith('#') or not ln.strip():
+                continue
+            p = ln.split('\t')
+            if len(p) >= 3:
+                out[(p[0], int(p[1], 16))] = p[2].strip()
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='step', required=True)
@@ -830,12 +1323,19 @@ def main():
     r.add_argument('--exe', required=True)
     r.add_argument('--out', default=str(REPO / 'docs/validation_01516/FUNCTION_COVERAGE.md'))
     r.add_argument('--cap', type=int, default=60)
+    r.add_argument('--notes', default=str(REPO / 'docs/validation_01516/function_notes.tsv'))
     r.add_argument('--syms', default='', help='MML1x10 syms.us.rock_neo.txt (optional, local copy)')
     r.add_argument('--branch', action='append', default=None,
                    help='branch whose citations count as "unmerged" (default: every local branch but main)')
     r.add_argument('--frames-note', default='3000')
+    d = sub.add_parser('decompile')
+    d.add_argument('--work', required=True); d.add_argument('--dat', required=True)
+    d.add_argument('--exe-name', default='ROCK_NEO_mcp')
+    d.add_argument('--top', type=int, default=8); d.add_argument('--top-exe', type=int, default=30)
+    d.add_argument('--ghidra', default=str(Path.home() / 'Downloads/ghidra_12.1.4_PUBLIC'))
+    d.add_argument('--java-home', default='/Library/Java/JavaVirtualMachines/ibm-semeru-open-21.jdk/Contents/Home')
     a = ap.parse_args()
-    {'ghidra': cmd_ghidra, 'collect': cmd_collect, 'report': cmd_report}[a.step](a)
+    {'ghidra': cmd_ghidra, 'collect': cmd_collect, 'report': cmd_report, 'decompile': cmd_decompile}[a.step](a)
 
 
 if __name__ == '__main__':

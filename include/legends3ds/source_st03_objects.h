@@ -27,7 +27,7 @@ constexpr uint32_t kSt03NpcIdleTimers = 0x80116E68u;    // 4 rows x 16 bytes
 constexpr uint32_t kSt03NpcWalkSpeeds = 0x80116DACu;    // byte per class
 constexpr uint32_t kSt03NpcWalkTables = 0x80116ED4u;    // 4 choice rows + 3 timer rows
 constexpr uint32_t kSt03CarPaths = 0x80117274u;         // police car waypoints {x, z, w, h}
-constexpr size_t kSt03ObjectSlots = 10;
+constexpr size_t kSt03ObjectSlots = 16;   // the object pool (0x8009F108, 16 x 0x3C0); record slots index 0x800C4C6C
 
 struct ReferenceTables;
 
