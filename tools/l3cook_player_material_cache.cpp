@@ -26,7 +26,7 @@ void collect_model_words(const l3::PbdModel& model, std::set<uint32_t>& words) {
 int main(int argc, char** argv) {
     try {
         if (argc < 9) {
-            std::cerr << "usage: l3cook_player_material_cache BODY.l3model HEAD.l3model RIGHT.l3model LEFT.l3model FEET.l3model OUT.l3mc CONTAINER.BIN...\n";
+            std::cerr << "usage: l3cook_player_material_cache BODY.l3model HEAD.l3model RIGHT.l3model LEFT.l3model FEET.l3model OUT.l3mc [EXTRA.l3model...] CONTAINER.BIN...\n";
             return 2;
         }
         std::set<uint32_t> words;
@@ -35,7 +35,14 @@ int main(int argc, char** argv) {
         if (words.empty()) throw std::runtime_error("player models contain no material words");
 
         std::vector<l3::IndexedResource> resources;
+        // Extra *.l3model arguments after OUT (the other arm set's banks, e.g.
+        // the plain left arm PL00L00P of 0x8002786C set 0) add their words.
         for (int i = 7; i < argc; ++i) {
+            const std::string arg = argv[i];
+            if (arg.size() > 8 && arg.compare(arg.size() - 8, 8, ".l3model") == 0) {
+                collect_model_words(l3::load_l3model(l3::read_file(argv[i]), true), words);
+                continue;
+            }
             auto found = l3::scan_mml_indexed_resources(l3::read_file(argv[i]));
             resources.insert(resources.end(), std::make_move_iterator(found.begin()), std::make_move_iterator(found.end()));
         }

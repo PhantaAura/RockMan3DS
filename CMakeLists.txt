@@ -86,6 +86,7 @@ add_library(legends3ds_core STATIC
     src/world/xa_stream.cpp
     src/world/xa_transport.cpp
     src/world/source_effects.cpp
+    src/world/source_arm_set.cpp
     src/world/source_effect2.cpp
     src/world/source_effect34.cpp
     src/world/source_effect_dispatch.cpp
@@ -794,7 +795,7 @@ target_link_libraries(test_source_hit_proxy PRIVATE legends3ds_core)
 target_compile_options(test_source_hit_proxy PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
 add_test(NAME source_hit_proxy COMMAND test_source_hit_proxy ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/source_hit_proxy_01422.tsv)
 
-foreach(t class60_06_contact source_actor_consumers runtime_source_events)
+foreach(t class60_06_contact source_actor_consumers runtime_source_events source_arm_set)
     add_executable(test_${t} tests/test_${t}.cpp)
     target_link_libraries(test_${t} PRIVATE legends3ds_core)
     target_compile_options(test_${t} PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
@@ -803,6 +804,7 @@ add_test(NAME class60_06 COMMAND test_class60_06
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/class60_06_callback_01422.tsv
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/class60_06_motion_01422.tsv
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/class60_06_primitive_01422.tsv)
+add_test(NAME source_arm_set COMMAND test_source_arm_set)
 add_test(NAME class60_06_contact COMMAND test_class60_06_contact ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/class60_06_contact_01422.tsv)
 add_test(NAME source_actor_consumers COMMAND test_source_actor_consumers
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/source_collision_registry_01422.tsv
