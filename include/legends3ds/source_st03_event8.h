@@ -29,6 +29,7 @@ struct St03Event8Profile {
     std::array<std::vector<St03ObjectRecord>,64> object_sets;   // 0x80116578 (cooked extras; ST04 has 58 sets)
     std::optional<St03GenericClasses> generic_classes;           // other stages: classes whose variant 0 is the generic NPC
     std::optional<std::array<uint8_t,4>> st09_trapped_man_box;   // ST09 0x8011DF64
+    std::vector<St03ObjectRecord> st04_kid_spawns;               // ST04 0x8010C9DC (0x8001EB98 x4, S7)
     bool st09_rescue_loaded = false;               // ST09 event 0x17
     SourceSceneTimeline st09_rescue;               // 0x8011DD7C
     SourceSceneCameraProgram st09_rescue_camera;   // 0x8011DD8C

@@ -928,3 +928,45 @@ Open (CANDIDATE / presentation):
 - Officer and Roll sounds play without position (0x8001A050).
 - The trace repeats st03_event8 lines while the workshop runs: the step is
   not cleared then (log noise only).
+
+### S7 oracle trace and port (2026-12-04)
+Oracle from m3_14: area 0 state 10, the player at (-3600,-1,3600) heading 0.
+Hold Circle + Up (the slow walk, player +9 = 1).
+- Frame 19: z 3575 -> state 11, +5 = 0.
+- Frame 33: 0x60F, state 12.
+- The talks go through 0x80063BC8(kid, 2, 0, n), talk kind 2:
+  - 72 (Jim, slot 5) -> 0x611
+  - 73 (Osh, slot 7) -> 0x612
+  - 74 (Bensley, slot 6) -> 0x613
+  - 75 (Osh) -> 0x614
+  - 76 (Bensley) -> 0x615
+  - 77 (Jim) -> 0x20 (0x80106420)
+- Then state 12 spawns set 28 (pool entries 9..13), the kids walk off and
+  release, and the area goes to state 255.
+- The kids live in pool entries 5..8 (0x8001EB98 takes free entries; a record's
+  slot byte indexes 0x800C4C6C only). The port widens its object pool to 16 and
+  puts these spawns in free entries from the top.
+- Lines 72..77 are in ST04_00.MSG (area 0's bank).
+Port: source_st04_s7.{h,cpp} (7d4d3f0). The camera of Jim's state 20, the
+caught path's 0x80039FAC / 0x80039E18 and 0x80039820 are reported
+(CANDIDATE: the follow camera stays). The class 9 v2 record (0x80104F7C, +3 = 1)
+spawns but has no behaviour (it stays idle in the oracle too).
+0x8010207C(2), (3) at the end is reported.
+
+### S7 slice ready (2026-12-04)
+Azahar run7b: build pass-20261204-232056 (6772d91 = 42d0cd9 + main fcab329,
+RNG profile included), route stage4_s7.txt (diagnostic ST04 area 0 boot at
+m3_14's spot with its flags; Up+A slow walk from standing).
+- 0x60F at frame 251. Talks 72..77 set 0x611 (434), 0x612, 0x613, 0x614,
+  0x615 (802) and 0x20 (878).
+- Set 28 then spawns (pool entries 6..10). The three kids walk off and release;
+  the class 9 v2 record stays idle, as in the oracle.
+- `tools/compare_recomp_3ds.py compare` against the m3_14 oracle log: 7 / 7
+  flag events, none missing or extra, order matches.
+Run7a (before 42d0cd9) showed the "caught" path working (0x610, message 78,
+reset) but looping: player state 3 did not run outside events (fixed).
+Open (CANDIDATE):
+- The scene camera (Jim's state 20 block writes, 0x80039FAC / 0x80039E18 /
+  0x80039820) is not applied; the follow camera stays.
+- 0x8010207C(2), (3) is reported, not run.
+- Kid sounds play without position.

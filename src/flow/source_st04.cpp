@@ -40,6 +40,17 @@ bool bind_field_profile(const std::vector<StageDataBlock>& blocks, const FieldPr
             out.object_sets[n].push_back(o);
         }
     }
+    // S7: the kids' 0x8001EB98 records (0x8010C9DC, four of them), when cooked.
+    if (const auto* k = bytes_in(blocks, 0x8010C9DCu, 80)) {
+        for (int i = 0; i < 4; ++i, k += 20) {
+            St03ObjectRecord o;
+            o.slot = k[0]; o.object_class = k[1]; o.subtype = k[2]; o.family = k[3]; o.byte_04 = k[4];
+            o.word_08 = {k[8], k[9], k[10], k[11]};
+            o.position = {int16_t(k[12] | (k[13] << 8)), int16_t(k[14] | (k[15] << 8)), int16_t(k[16] | (k[17] << 8))};
+            o.heading = uint16_t(k[18] | (k[19] << 8));
+            out.st04_kid_spawns.push_back(o);
+        }
+    }
     return true;
 }
 
