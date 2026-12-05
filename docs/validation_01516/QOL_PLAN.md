@@ -46,3 +46,12 @@ original 1:1 behaviour stays the baseline. User-approved list.
 Port the save system with the M3 work that first needs Data (see
 `M3_ROADMAP.md`), then add "Data anywhere" on top. Modern controls and
 touch shortcuts can go in any time after the M1/M3 merges settle.
+
+## Free (8-direction / analog) movement — source: Mega Man Legends 2 (user decision 2026-12-05)
+- Do not invent the movement model: port Legends 2's player movement 1:1 (its analog/8-way
+  walk, run and turn rules, camera-relative input) from the user's own Legends 2 disc, traced
+  in Ghidra and checked against a Legends 2 psxrecomp oracle, the same way Legends 1 code is ported.
+- Off by default; an OPTION toggle switches between the original Legends 1 tank controls and
+  the Legends 2 model. Nothing from either disc is committed (AGENTS.md).
+- Prerequisites: the user's Legends 2 disc image, a Legends 2 Ghidra project and oracle.
+  Mark the Legends 1 integration points (camera, collision, action table) CANDIDATE until checked.
