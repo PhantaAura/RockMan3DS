@@ -31,6 +31,7 @@
 #include "legends3ds/visual_bridge.h"
 #include "legends3ds/reference_tables.h"
 #include "legends3ds/source_profile_class60_06.h"
+#include "legends3ds/source_arm_set.h"
 #include "legends3ds/source_event_pipeline.h"
 #include "legends3ds/source_event_package.h"
 #include "legends3ds/source_event_command_package.h"
@@ -5167,6 +5168,25 @@ int main() {
         // retain this owner across frames and reset it with the child pools.
         std::optional<uint32_t> source_buster_proxy_mask=0xffu;
         auto local_visuals=l3::build_player_visuals(models,composition,nullptr);
+        // 0x8002786C set 0 (plain arms): the cooked *_set0 arm banks replace
+        // set 2's (BUSTER_ARM_MESH_SET.md). Swapped on area entry below.
+        std::vector<l3::PlayerVisualPrimitive> other_visuals;
+        bool set0_cooked=false;
+        {
+            auto models0=models;
+            for(const auto& [slot,name]:{std::pair<l3::PlayerComponentSlot,const char*>{l3::PlayerComponentSlot::RightArm,"right_set0.l3model"},
+                                         {l3::PlayerComponentSlot::LeftArm,"left_set0.l3model"}}){
+                const auto path=data_path((std::string("player/")+name).c_str());
+                if(FILE* f=std::fopen(path.c_str(),"rb")){std::fclose(f);
+                    try{models0[size_t(slot)]=l3::load_l3model(read_binary(path),true);set0_cooked=true;}
+                    catch(const std::exception& e){boot_log(MML_BOOT_DATA,e.what());}}
+            }
+            if(set0_cooked)other_visuals=l3::build_player_visuals(models0,composition,nullptr);
+            boot_log(MML_BOOT_PLAYER,set0_cooked?"ARM_SETS=2 (0x8002786C sets 2 and 0)":"ARM_SETS=1 (set 2 only; *_set0 arms absent)");
+        }
+        uint8_t active_arm_set=2;
+        l3::SourcePlayerLoadout arm_loadout;   // tutorial: +0x44E = 1 (MEASURED), +0x173 = 1
+        int arm_area_key=-1;
         // Retain only the source head-part UV templates. Actual native draw
         // primitives are reset when the original phase-7 caller requests it.
         // NEW GAME -> opening. The original menu starts stage 0 with flag 1540,
@@ -5206,8 +5226,11 @@ int main() {
             std::optional<l3::SourceEventHeadUvBaseline>{};
         if(g_source_event_boot)hardware_test_trace("# source_head_uv_owner,admitted=%u,records=%lu,full_face_animation=false",
             unsigned(head_uv_baseline.has_value()),(unsigned long)(head_uv_baseline?head_uv_baseline->record_count():0));
-        const auto player_material_words=l3::collect_player_visual_material_words(local_visuals);
-        std::vector<l3::PosedPlayerVisualPrimitive> player_pose_storage(local_visuals.size());
+        auto player_material_words=l3::collect_player_visual_material_words(local_visuals);
+        for(const auto w:l3::collect_player_visual_material_words(other_visuals))
+            if(std::find(player_material_words.begin(),player_material_words.end(),w)==player_material_words.end())
+                player_material_words.push_back(w);
+        std::vector<l3::PosedPlayerVisualPrimitive> player_pose_storage(std::max(local_visuals.size(),other_visuals.size()));
         const auto& fallback_action=choose_probe_action(animation);
         boot_log(MML_BOOT_PLAYER, "player model/composition/animation/skeleton");
 
@@ -7991,6 +8014,29 @@ int main() {
             const bool scene_hides_player=(session.compat_player().bytes[0xBD]&0x40u)&&!(session.compat_player().bytes[0]&2u);
             const bool draw_legacy_player=!isolate_scene_actor&&!opening_hides_player&&!scene_hides_player&&
                 g_hardware_scene_draw!=HardwareSceneDraw::TerrainOnly;
+            {   // Area entry (0x8001F3C8): the stage's 0x800B55FE store, then 0x8001F4DC; 0x8002786C picks the set.
+                const int key=int(session.stage())*256+int(session.map_area_index());
+                if(key!=arm_area_key){
+                    arm_area_key=key;
+                    const uint8_t set=l3::source_area_entry_arm_set(session.stage(),uint8_t(session.map_area_index()),0,   // 0x800C1B62 = 0 (CANDIDATE)
+                        [&](uint16_t f){return session.story_flag(f);},arm_loadout);
+                    const bool swap=set0_cooked&&set!=active_arm_set&&(set==0||set==2);
+                    if(swap){
+                        // Keep the live head primitives (face UV state) across the swap.
+                        size_t a=0,b=0;
+                        const auto head=uint8_t(l3::PlayerComponentSlot::Head);
+                        while(a<local_visuals.size()&&b<other_visuals.size()){
+                            if(local_visuals[a].component_slot!=head){++a;continue;}
+                            if(other_visuals[b].component_slot!=head){++b;continue;}
+                            other_visuals[b++]=local_visuals[a++];
+                        }
+                        std::swap(local_visuals,other_visuals);active_arm_set=set;
+                    }
+                    hardware_test_trace("# arm_set,frame=%lu,stage=%u,area=%u,mode_44e=%d,sel170=%u,sel171=%u,set=%u,drawn_set=%u,source=8001F4DC+8002786C",
+                        (unsigned long)session.frame_counter(),unsigned(session.stage()),unsigned(session.map_area_index()),int(arm_loadout.arm_mode_44e),
+                        unsigned(arm_loadout.selection_170),unsigned(arm_loadout.selection_171),unsigned(set),unsigned(active_arm_set));
+                }
+            }
             const u64 player_start=svcGetSystemTick();
             if(draw_legacy_player) {
                 if (use_uv_renderer())
