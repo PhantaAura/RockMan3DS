@@ -74,5 +74,20 @@ int main() {
     require(C[0].x == 129, "slide 1 px per 3 ticks");
     while (!ev.byte_06 && ev.timeline_ticks < kSourceIntroTimelineTicks) step_source_intro_event71_8010049c(ev, 0, &C);
     require(C[0].x == -11 && ev.byte_06 == 1 && ev.timeline_ticks == 2201 + 3 * 141, "slide ends at -11");
+    // Camera scroll (record +1 == 0, 0x8002330C): x from yaw + x28 (+ side motion / w^2,
+    // + vx * count >> 8) over 0x8000 = one width; y from pitch / 13 and the target y.
+    {
+        SourceBgLayers K{}; K[0].present = true; K[0].flags = 1; K[0].mode = 0; K[0].width = 4; K[0].height = 2;
+        K[0].x28 = 0x100; K[0].y30 = 10; K[0].vx = 0;
+        SourceBgCamera cam; cam.yaw_800a3a12 = 0x200; cam.pitch_800a3a10 = 0x30; cam.target_y_800a39a4 = -150;
+        cam.rsin = [](const void*, int32_t) { return int32_t(0); };
+        SourceBgCameraState state;
+        require(update_source_bg_layers_80023144(K).camera_held == 1, "no camera: held");
+        const auto u = update_source_bg_layers_80023144(K, &cam, &state);
+        // a = (0x300 * 8) & 0x7fff = 0x1800 -> x16 = 0x1800 * 64 * 4 = 0x180000 -> x = 24.
+        // y16 = 10 << 16 + (0x30 * 240 / 13 + 150) * -0x800 = 655360 - 1210 * 2048, wrapped by 64 px.
+        int32_t y = 655360 - (0x30 * 240 / 13 + 150) * 0x800; while (y < 0) y += 64 << 16;
+        require(u.updated == 1 && K[0].x == 24 && K[0].y16 == y && state.counter_80098970 == 1, "camera scroll from yaw/pitch");
+    }
     std::puts("source_bg_layers: init, velocity wrap, tile walk, draw order, margin, ST01 callback OK");
 }

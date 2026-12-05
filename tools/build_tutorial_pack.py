@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from mml_pipeline import known_negative_material_overlay, NEGATIVE_OVERLAY_SHA256
 from cook_actor_combat import OwnerExe, build_metadata
+import cook_intro_bg
 from cook_source_fade import cook as cook_source_fade
 from cook_source_event_phase5 import cook as cook_source_event_phase5
 from cook_source_event_phase6 import cook as cook_source_event_phase6
@@ -777,6 +778,15 @@ def _cook_extra_stage(dat:Path,tools:Path,td:Path,runtime:Path,out:Path,manifest
                 mout/f'player_area_{area_index:02d}.l3mc',*sorted(pout.glob('*_set0.l3model')),*upload_prefix,area_container)
             run(tools,'l3cook_actor_material_cache',sout/'ebd'/f'area_{area_index:02d}.l3ebd',
                 mout/f'actor_area_{area_index:02d}.l3mc',dat/'EXIT_SUP.BIN',*upload_prefix,area_container)
+            # Background layers (sky): the area setup's 0x80022FD4 table (L3BG v4)
+            # and the pages its tile words use, same upload order (CANDIDATE).
+            if f'st{number:02x}' in cook_intro_bg.STAGES:
+                bg_pkg,bg_words=cook_intro_bg.cook((work/'overlay').read_bytes(),f'st{number:02x}',area_index)
+                if bg_words:
+                    (sout/'bg').mkdir(exist_ok=True)
+                    (sout/'bg'/f'area_{area_index:02d}.l3bg').write_bytes(bg_pkg)
+                    bgw=work/f'bg_words_{area_index:02d}.txt'; bgw.write_text(''.join(f'{w:08x}\n' for w in bg_words))
+                    run(tools,'l3cook_word_materials',mout/f'bg_area_{area_index:02d}.l3mc',bgw,*upload_prefix,area_container)
     manifest.setdefault('stages',{})[f'st{number:02x}']={'format':1,'status':'SOURCE_BACKED_PARTIAL',
         'areas':len(spec['areas']),'path':str(sout.relative_to(out)),
         'flow':'l3cook_st00_flow --stage (overlay area setup tables)',

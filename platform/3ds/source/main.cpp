@@ -231,6 +231,13 @@ static uint8_t g_area_primitive_lods = 7;
 static std::vector<std::pair<uint32_t,uint8_t>>* g_area_lod_shared = nullptr;
 static std::vector<GpuMaterial> g_player_materials;
 static std::vector<GpuMaterial> g_actor_materials;
+// Gameplay background layers (sky): the area setup's 0x80022FD4 table, its
+// pages, and 0x80023144's camera-scroll state. Empty when the area has none.
+static std::vector<GpuMaterial> g_stage_bg_materials;
+static l3::SourceBgLayers g_stage_bg_layers{};
+static bool g_stage_bg_active=false;
+static l3::SourceBgCameraState g_stage_bg_camera_state;
+static std::optional<std::array<int32_t,2>> g_stage_bg_prev_eye;
 static std::vector<GpuMaterial> g_scene_materials;
 static std::vector<GpuMaterial> g_frontend_materials;   // title logo / PRESS START / menu
 // OPTION settings at their original bytes 0x800C1B64..69 (boot: all 0,
@@ -788,6 +795,9 @@ void release_actor_materials() {
     require_gpu_idle_for_release();
     for(auto& m:g_actor_materials)release_gpu_texture(m.texture,m.texture_ready);
     std::vector<GpuMaterial>().swap(g_actor_materials);
+    for(auto& m:g_stage_bg_materials)release_gpu_texture(m.texture,m.texture_ready);
+    std::vector<GpuMaterial>().swap(g_stage_bg_materials);
+    g_stage_bg_layers={};g_stage_bg_active=false;g_stage_bg_prev_eye.reset();
 }
 
 void release_scene_materials() {
@@ -2516,6 +2526,8 @@ const PsxResolved& psx_resolve(uint16_t clut, uint16_t tpage) {
     if (it != g_psx_resolved.end()) return it->second;
     PsxResolved r;
     for (const auto& m : g_frontend_materials)
+        if (m.material_word == word) { r.found = true; r.texture = m.texture_ready ? &m.texture : nullptr; r.base_word = word; break; }
+    if (!r.found) for (const auto& m : g_stage_bg_materials)
         if (m.material_word == word) { r.found = true; r.texture = m.texture_ready ? &m.texture : nullptr; r.base_word = word; break; }
     // Pass 0 needs a fitted scale for k > 0; pass 1 accepts the page's own
     // palette (scale 1) when the ramp palette was never fitted (counted).
@@ -4722,6 +4734,35 @@ void rebuild_actor_materials(size_t area,uint64_t remaining) {
     }
 }
 
+// The area's background layers (0x80022FD4 at area setup): bg/area_NN.l3bg
+// and its pages materials/bg_area_NN.l3mc. Absent files: no layers.
+void rebuild_stage_bg(size_t area) {
+    if(!g_sidecars_bound)return;
+    char bg_rel[64],mc_rel[64];
+    std::snprintf(bg_rel,sizeof(bg_rel),"bg/area_%02lu.l3bg",(unsigned long)area);
+    std::snprintf(mc_rel,sizeof(mc_rel),"materials/bg_area_%02lu.l3mc",(unsigned long)area);
+    const auto bg_path=stage_path(bg_rel);
+    FILE* f=std::fopen(bg_path.c_str(),"rb");if(!f)return;std::fclose(f);
+    try{
+        l3::SourceBgProfile profile;
+        if(!l3::load_source_bg_profile(read_binary(bg_path,512u*1024u),profile))throw std::runtime_error("stage bg L3BG rejected");
+        l3::init_source_bg_layers_80022fd4(profile,g_stage_bg_layers);
+        g_stage_bg_camera_state={};g_stage_bg_prev_eye.reset();
+        const auto cache=l3::load_l3material_cache(read_binary(stage_path(mc_rel)),false);
+        for(const auto& e:cache.entries){
+            if(!e.resolved)continue;
+            GpuMaterial m;m.material_word=e.material_word;g_stage_bg_materials.push_back(m);
+            auto& owned=g_stage_bg_materials.back();owned.texture_ready=upload_material_texture(&e,owned.texture);
+        }
+        g_stage_bg_active=true;
+        char label[128];std::snprintf(label,sizeof(label),"stage_bg area=%lu pages=%lu source=80022FD4+80023144",
+            (unsigned long)area,(unsigned long)g_stage_bg_materials.size());
+        boot_log(MML_BOOT_DATA,label);
+    }catch(const std::exception& error){
+        g_stage_bg_layers={};g_stage_bg_active=false;boot_log(MML_BOOT_DATA,error.what());
+    }
+}
+
 void preflight_current_terrain(const l3::RuntimeMap& map,
                                const l3::St00RenderSource& render, size_t area) {
     validate_area_vertex_budget(map,render,area);
@@ -4758,6 +4799,7 @@ void rebuild_current_terrain(const l3::RuntimeMap& map,
     if (!use_material_batches()) {
         rebuild_terrain_uv_flat(map, render, area);
         rebuild_actor_materials(area,kAreaMaterialDecodedLimit);
+        rebuild_stage_bg(area);
         return;
     }
 
@@ -4775,6 +4817,7 @@ void rebuild_current_terrain(const l3::RuntimeMap& map,
         rebuild_player_materials(player_cache);
     }
     rebuild_actor_materials(area,kAreaMaterialDecodedLimit-terrain_resident-player_resident);
+    rebuild_stage_bg(area);
 }
 
 } // namespace
@@ -8076,6 +8119,42 @@ int main() {
                 // One OT per frame: terrain and the player write packets,
                 // drawn after the player (opaque) and after the actors (semi).
                 psx_begin_frame();
+                // 0x80023144 (called before the scene draw): scroll and draw the
+                // area's background layers behind everything (OT entries 28+).
+                // CANDIDATE: every layer drawn behind the scene (front entries
+                // <= 32 too); the 400-px view adds 40 px of columns each side.
+                if(g_stage_bg_active&&source_follow_view&&!source_camera_bound){
+                    l3::SourceBgCamera cam;
+                    cam.eye_x_800a39f0=source_follow.eye_800a39f0[0];cam.eye_z_800a39f8=source_follow.eye_800a39f0[2];
+                    const auto prev=g_stage_bg_prev_eye.value_or(std::array<int32_t,2>{{cam.eye_x_800a39f0,cam.eye_z_800a39f8}});
+                    cam.prev_x_800a3a00=prev[0];cam.prev_z_800a3a08=prev[1];
+                    cam.pitch_800a3a10=int16_t(source_follow.rotation_800a3a10[0]);cam.yaw_800a3a12=int16_t(source_follow.rotation_800a3a10[1]);
+                    cam.target_y_800a39a4=source_follow.target_800a39a0[1];
+                    cam.rsin_user=&refs;cam.rsin=[](const void* u,int32_t a){return l3::reference_rsin_8007a060(*static_cast<const l3::ReferenceTables*>(u),a);};
+                    const auto upd=l3::update_source_bg_layers_80023144(g_stage_bg_layers,&cam,&g_stage_bg_camera_state);
+                    g_stage_bg_prev_eye=std::array<int32_t,2>{{cam.eye_x_800a39f0,cam.eye_z_800a39f8}};
+                    const auto bg_packets=l3::draw_source_bg_layers_80023144(g_stage_bg_layers,40);
+                    const bool xy=g_psx_xy_from_gte;g_psx_xy_from_gte=true;
+                    for(auto it=bg_packets.rbegin();it!=bg_packets.rend();++it){   // AddPrim prepends
+                        const auto& fp=*it;
+                        const uint32_t packet=g_psx_prims.allocate(fp.length,12);
+                        for(unsigned k=0;k<fp.length;++k)g_psx_prims.payload(packet)[k]=fp.words[k];
+                        float* extra=reinterpret_cast<float*>(g_psx_prims.payload(packet)+fp.length);
+                        for(unsigned k=0;k<12;++k)extra[k]=0.f;
+                        g_psx_ot.add_prim(g_psx_prims,fp.bucket,packet);
+                    }
+                    C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
+                    psx_draw_ot(false,true);
+                    C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_ALL);
+                    g_psx_xy_from_gte=xy;
+                    const auto bg_unresolved=g_psx_stats.unresolved,bg_packets_drawn=g_psx_stats.packets;
+                    {const auto keep=g_psx_last_stats;psx_begin_frame();g_psx_last_stats=keep;}
+                    if(session.frame_counter()%120u==0u)
+                        hardware_test_trace("# stage_bg,frame=%lu,packets=%lu,drawn=%lu,unresolved=%lu,updated=%u,camera_held=%u,x=%d,y=%d,acc=%ld,source=80022FD4+80023144",
+                            (unsigned long)session.frame_counter(),(unsigned long)bg_packets.size(),(unsigned long)bg_packets_drawn,(unsigned long)bg_unresolved,
+                            unsigned(upd.updated),unsigned(upd.camera_held),int(g_stage_bg_layers[0].x),int(g_stage_bg_layers[0].y),
+                            (long)g_stage_bg_camera_state.accumulator_80098a78);
+                }
                 g_psx_camera = faces;
                 g_psx_far_1f800006 = session.source_event_phase6_context().half_1f800006;
                 g_psx_tr_1f800030.reset();
