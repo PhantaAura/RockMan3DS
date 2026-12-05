@@ -970,3 +970,41 @@ Open (CANDIDATE):
   0x80039820) is not applied; the follow camera stays.
 - 0x8010207C(2), (3) is reported, not run.
 - Kid sounds play without position.
+
+## S8 starting point (2026-12-05, static; not ported yet)
+Plan, in story order:
+- S8a: stage 5 arrival and event 0x0C (0x5, 0x38C).
+- S8b: stage 6 plaza, the guard's talk (0x605) and event 0x0D in City Hall
+  (0x2, 0x38B, 0x38D; clears 0x7E1).
+- S8c: leaving City Hall (ST0F area 2) -> event 0x62, Paprika the dog
+  (0x47, 0x3E2), then the gate locks.
+- S8d: the Tron/dog trigger in stage 5 (0x80106CCC, 0x801016F0; 0x640 /
+  0x641 / 0x642) -> event 5 (0x1, 0x47F).
+Area-setup tables (same pattern as ST03's 0x80100524; for st00_flow.cpp):
+| stage | objects | aux (door list) | blob (40 B/area) | selector | seed | resource | areas |
+|---|---|---|---|---|---|---|---|
+| 05 | 0x8012DFB8 | 0x8012E1F4 | 0x8012E208 | 0x8012E438 | 0x8012E2D0 | 0x8012DCFC | 5 |
+| 06 | 0x801220A0 | 0x80122208 | 0x80122220 | 0x801224F0 | 0x80122310 | 0x80121EE4 | 6 |
+| 0F | 0x80104B24 | 0x80104C54 | 0x80104C64 | 0x80104D14 | 0x80104D04 | UNKNOWN (no 0x80022FD4 call) | 4 |
+Area counts come from the table spans (aux words; blob 40 bytes each, ending
+at the seed table).
+Containers:
+- ST05: area 0 = ST05_00..00J (ten story variants: EBD 00A, B, C, D, E (E/F),
+  G, H, I, J; msg st05_00 / fe / ff / fd); area 1 = ST05_01 (+01C); area 2 =
+  ST05_02; area 4 = ST05_04; area 3 has no container.
+- ST06: 00..00D, 01 (+01B), 02 (+02C, 02D), 03, 04.
+- ST0F: 00, 02 (+B..D), 03.
+Event 0x0C: handler 0x80105220, timelines 0x80130184 / 0x80130224, cameras
+0x80130194 / 0x801302AC (cook_cutscene --event 12 --stage 5).
+Open: which area-0 variant loads at m3_16. Read 0x8016C100 (the EBD at
+0x8016C000) in the oracle and match the 16 bytes:
+- 00A e0180100943a1880
+- 00B e0190200344c1880
+- 00C e0190100982d1780
+- 00D 2010000074331880
+- 00E e0180200f07c1880
+- 00G 6004060064511880
+- 00H / 00I 6004020084801880
+- 00J e0180500a0c91880
+The first oracle try (2026-12-05) died on the starvation watchdog: load
+average 33-49.
