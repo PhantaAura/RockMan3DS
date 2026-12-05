@@ -4227,6 +4227,11 @@ void run_attract_event10(bool scripted, const std::function<void()>& restore) {
                 int(b.logic.raw[0]), int(b.logic.raw[1]), int(b.logic.raw[2]), unsigned(b.logic.heading),
                 floor.floor_y ? int(*floor.floor_y) : 99999, unsigned(floor.status));
         }
+        {   // DIAGNOSTIC: diagnostic_shots.txt saves the previous attract frame every 120 ticks (at most 30).
+            static int shots = -1;
+            if (shots < 0) { shots = 0; if (FILE* f = std::fopen("sdmc:/3ds/Legends3DS/diagnostic_shots.txt", "r")) { std::fclose(f); shots = 30; } }
+            if (shots > 0 && tick % 120u == 60u) { --shots; dump_top_framebuffer("attract", tick); }
+        }
         (void)acquire_gpu_frame("attract");
         C3D_RenderTargetClear(g_top_target, C3D_CLEAR_ALL, kClearColor, 0);
         if (!C3D_FrameDrawOn(g_top_target)) throw std::runtime_error("attract: C3D_FrameDrawOn rejected");
