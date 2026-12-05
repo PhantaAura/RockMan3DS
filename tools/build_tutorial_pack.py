@@ -99,6 +99,15 @@ EXTRA_STAGES={
                      '8010C9DC:80'],
        # Classes whose variant 0 (1F800058 table 0x8010A570) is the generic NPC 0x8010215C.
        'generic_npc':(0x8010A570,0x8010215C)},
+    # Stage 5 (Uptown, S8). Area 0 has ten story variants (ST05_00..00J); ST05_00
+    # (EBD 00A) stands in until the oracle names the S8 one (CANDIDATE). Area 3
+    # has no container.
+    5:{'container':'ST05.BIN','areas':('ST05_00.BIN','ST05_01.BIN','ST05_02.BIN',None,'ST05_04.BIN'),
+       'ebd':{0:r'..\EMBIN\ST05_00A.EBD',1:r'..\EMBIN\ST05_01a.EBD',2:r'..\EMBIN\ST05_02.EBD',4:r'..\EMBIN\ST05_04.EBD'},
+       # Event 0x0C (12): Tron briefs the Servbots (handler 0x80105220).
+       'events':(12,),
+       # Stage init 0x80106B28: 0x8001E4C4(0x801309B4, 0x801309BC + 8 * 0x800C1B62); flag 1 -> row 13, flag 2 -> row 12.
+       'door_locks':(0x801309B4,14,((1,13),(2,12)))},
     # Stage 9 (the first ruin, S5): nine areas; the S5 scenes (oracle saves
     # m3_09..m3_11) all run in area 0 on ST09_00.BIN (4 KiB at 0x8016C000).
     # The other areas' containers are not identified yet (map data only).
