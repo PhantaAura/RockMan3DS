@@ -1256,6 +1256,18 @@ void rebuild_terrain_batches(const l3::RuntimeMap& map,
             }
         }
     }
+    // Batches without a texture draw in plain vertex colour (white): list them.
+    size_t untextured = 0;
+    for (const auto& b : g_terrain_batches) {
+        if (b.texture_ready) continue;
+        ++untextured;
+        const auto* e = cache && !(b.key >> 32) ? l3::find_material_cache_entry(*cache, b.material_word) : nullptr;
+        hardware_test_trace("# terrain_untextured,stage=%u,area=%lu,word=%08lx,binding_known=%u,cache_entry=%u,resolved=%u,vertices=%lu",
+            unsigned(g_stage), (unsigned long)area_index, (unsigned long)b.material_word, unsigned(!(b.key >> 32)),
+            unsigned(e != nullptr), unsigned(e && e->resolved), (unsigned long)b.vertex_count);
+    }
+    hardware_test_trace("# terrain_batches,stage=%u,area=%lu,total=%lu,untextured=%lu",
+        unsigned(g_stage), (unsigned long)area_index, (unsigned long)g_terrain_batches.size(), (unsigned long)untextured);
 }
 
 template <typename Vertex>
@@ -8104,6 +8116,12 @@ int main() {
                 // One OT per frame: terrain and the player write packets,
                 // drawn after the player (opaque) and after the actors (semi).
                 psx_begin_frame();
+                // DIAGNOSTIC: diagnostic_shots.txt saves the previous top frame every
+                // 240 updates (at most 40) so an unattended run can be looked at.
+                {   static int shots=-1;
+                    if(shots<0){shots=0;if(FILE* f=std::fopen("sdmc:/3ds/Legends3DS/diagnostic_shots.txt","r")){std::fclose(f);shots=40;}}
+                    if(shots>0&&session.frame_counter()%240u==120u){--shots;dump_top_framebuffer("play",session.frame_counter());}
+                }
                 // 0x80023144 (called before the scene draw): scroll and draw the
                 // area's background layers behind everything (OT entries 28+).
                 // CANDIDATE: every layer drawn behind the scene (front entries
