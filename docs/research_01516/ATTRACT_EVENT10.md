@@ -208,3 +208,8 @@ match 65536/65536 texels (VERIFIED_1TO1 for the page contents; 3-12% before).
 Palettes match except STP bits that change per area (0x3CC8 entry 0 in area
 4, 0x3D40 entries 7/8 in area 3): a runtime STP writer, UNKNOWN, not ported.
 `vram_peek` returns big-endian halfwords.
+The BG page 0x09 (layers 2-7, OT entry 2: drawn in front of the scene,
+semi-transparent, enabled by the event handler) was overwritten too: CLUTs
+0x7FC0/0x7FC1, 60108/65536 texels and both palettes changed by ST02_00. This
+is the likely source of the flat green quad over the lower screen; Azahar
+areas 2-4 and an oracle check of page 0x09 are pending (CANDIDATE).
