@@ -158,5 +158,34 @@ int main(){
         n=0; while(l3::source_camera_busy_8003a13c(fc)&&n<40){l3::source_gameplay_camera_blend_80038894(fc,refs,pw,true);++n;}
         assert(n==17&&fc.blend_mode_800a3959==0&&fc.distance_800a3964==0x200&&fc.target_800a39a0[1]==-0x96);
     }
-    std::cout<<"PASS: source gameplay camera init/follow/yaw rate/lag clamp/distance, 0x800A395F shake, 0x80049C54 eye test, 0x8004920C floor\n";
+    {   // 0x80039630 R2 look camera: blend in (step -8), mode 3 follow, 0x800394AC blend out.
+        l3::SourceGameplayCamera lc;
+        l3::source_gameplay_camera_init_80038648(lc,refs,0,0);
+        L3PlayerCompatWork pw{};
+        put(pw,0x14,100);put(pw,0x16,-1);put(pw,0x18,200);put(pw,0x56,0x100);
+        l3::source_camera_look_80039630(lc,pw,0);
+        assert(lc.look_mode_800a3960==3&&lc.blend_counter_800a3962==0x40&&lc.blend_step_800a3961==-8);
+        assert(lc.end_distance_800a3994==0x190&&lc.end_pitch_800a399c==0&&lc.height_800a39b4==0xD2);
+        assert(lc.end_point_800a39e0[1]==-1-0xD2&&lc.start_distance_800a397c==0x200&&lc.start_pitch_800a3984==0x30);
+        int n=0;
+        while(l3::source_camera_busy_8003a13c(lc)&&n<40){
+            l3::source_gameplay_camera_blend_80038894(lc,refs,pw,true);++n;
+            assert(lc.yaw_800a3968==0x900);                 // heading + 0x800 throughout (0x80038A88)
+        }
+        assert(n==9&&lc.distance_800a3964==0x190&&lc.pitch_800a396c==0);
+        l3::source_camera_look_80039630(lc,pw,0x40);         // mode 3, blend done: pitch + follow target
+        assert(lc.pitch_800a396c==0x40&&lc.end_pitch_800a399c==0x40);
+        assert(lc.target_800a39a0[0]==100&&lc.target_800a39a0[1]==-1-0xD2&&lc.target_800a39a0[2]==200);
+        put(pw,0x56,0x300);
+        l3::source_gameplay_camera_update_80038894(lc,refs,pw,map,0);   // 0x80038BB0: yaw only
+        assert(lc.yaw_800a3968==0xB00&&lc.distance_800a3964==0x190&&lc.pitch_800a396c==0x40);
+        l3::source_camera_look_exit_800394ac(lc,pw);
+        assert(lc.look_mode_800a3960==0&&lc.blend_counter_800a3962==0x41&&lc.end_distance_800a3994==0x200);
+        assert(lc.end_pitch_800a399c==0x30&&lc.height_800a39b4==0x96&&lc.end_point_800a39e0[1]==-1-0x96);
+        n=0; while(l3::source_camera_busy_8003a13c(lc)&&n<40){l3::source_gameplay_camera_blend_80038894(lc,refs,pw,true);++n;}
+        assert(n==10&&lc.distance_800a3964==0x200&&lc.pitch_800a396c==0x30&&lc.target_800a39a0[1]==-1-0x96);
+        l3::source_camera_look_exit_800394ac(lc,pw);         // mode 0: restore and counter 0
+        assert(lc.blend_counter_800a3962==0&&lc.distance_800a3964==0x200&&lc.pitch_800a396c==0x30);
+    }
+    std::cout<<"PASS: source gameplay camera R2 look 0x80039630/0x800394AC, init/follow/yaw rate/lag clamp/distance, 0x800A395F shake, 0x80049C54 eye test, 0x8004920C floor\n";
 }

@@ -58,6 +58,11 @@ struct SourceGameplayCamera {
     int32_t start_distance_800a397c = 0, start_yaw_800a3980 = 0, start_pitch_800a3984 = 0;
     int32_t end_distance_800a3994 = 0, end_yaw_800a3998 = 0, end_pitch_800a399c = 0;
     std::array<int32_t,3> start_point_800a39c0{}, end_point_800a39e0{};
+    // 0x800A3960: look mode. 3 while the player's R2 look (action 14) owns the
+    // camera (0x80039630); 0 otherwise. In mode 3 the blend and the settled
+    // follow both take yaw = player +0x56 + 0x800 (0x80038A88 / 0x80038B4C /
+    // 0x80038BB0) and the target comes from 0x80039630 itself.
+    uint8_t look_mode_800a3960 = 0;
 };
 
 struct SourceGameplayCameraFrame {
@@ -91,6 +96,18 @@ void source_camera_focus_80039ffc(SourceGameplayCamera& camera, const std::array
 // 0x80039E50: blend back to the follow view behind the player (distance 0x200, pitch 0x30,
 // height 0x96, yaw = player +0x56 + 0x800). The caller clears player +0x44D (0x800B55FD).
 void source_camera_return_80039e50(SourceGameplayCamera& camera, const L3PlayerCompatWork& player) noexcept;
+// 0x80039630(pitch, 0x15E): the R2 look camera, called every frame by the
+// action-14 motion 0x8003EEC0. Mode 0 starts a 64-step blend (step -8) to
+// distance 0x190, the given pitch and a target 0xD2 above the player's feet,
+// then sets mode 3; mode 3 takes the pitch and, once the blend has finished,
+// follows the player. Byte 0x800A395E (another camera owner) is not ported
+// and is taken as 0. The second argument is unused by the original.
+void source_camera_look_80039630(SourceGameplayCamera& camera, const L3PlayerCompatWork& player,
+    int32_t pitch) noexcept;
+// 0x800394AC: leave the look camera. Mode 3 blends back (counter 0x40 - counter)
+// to distance 0x200, pitch 0x30, height 0x96; mode 0 just restores distance
+// 0x200 / pitch 0x30 and sets the counter to 0, as the original does.
+void source_camera_look_exit_800394ac(SourceGameplayCamera& camera, const L3PlayerCompatWork& player) noexcept;
 // 0x8003A13C: 1 while a blend runs.
 inline bool source_camera_busy_8003a13c(const SourceGameplayCamera& c) noexcept { return c.blend_counter_800a3962 >= 0; }
 // 0x80038894 with a blend running (0x800389C8..0x80038B9C): event_active is 0x800C4C48 != 0

@@ -468,6 +468,10 @@ public:
     // profile copy 0x800425FC (0x8003BF2C). 0 = L1/R1 turn, 1 = directional turn.
     void set_turn_setting_800c1b64(uint8_t value);
     uint8_t turn_setting_800c1b64() const { return turn_setting_800c1b64_; }
+    // OPTION Free Look byte 0x800C1B65 (0 Reverse, 1 Normal): which of the
+    // up/down masks raises the R2 look pitch (0x80041EF4).
+    void set_free_look_800c1b65(uint8_t value) { free_look_800c1b65_ = uint8_t(value ? 1 : 0); }
+    uint8_t free_look_800c1b65() const { return free_look_800c1b65_; }
     // Candidate diagnostic grid-boundary recovery, not retail physics. Updates
     // position mirrors and the collision snapshot without reloading the area or
     // resetting action, velocity, animation, encounter or queued scene state.
@@ -723,6 +727,7 @@ public:
 
 private:
     uint8_t turn_setting_800c1b64_ = 0;
+    uint8_t free_look_800c1b65_ = 0;
     struct SharedLocationRegistration {
         std::shared_ptr<const RuntimeMap> map;
         size_t map_area_index = 0;
@@ -734,6 +739,9 @@ private:
     void update_player_motion();
     void integrate_player_motion(bool vertical_motion = true);
     void update_ordinary_player_motion();
+    void player_idle_motion_8003cb20();
+    bool player_look_entry_80040aec();
+    void update_player_look_80040224_8003eec0();
     void update_running_player_motion();
     void update_player_contact();
     void update_source_door_event();

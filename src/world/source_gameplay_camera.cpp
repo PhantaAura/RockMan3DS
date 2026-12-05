@@ -122,6 +122,16 @@ void source_gameplay_camera_update_80038894(SourceGameplayCamera& c,
     const RuntimeMap& map,size_t area_index) noexcept {
     if(!c.initialized)return;
     ++c.follow_frames_80098668;
+    // 0x80038BB0: with look mode 3 (and no focus/return blend) the settled
+    // follow only takes yaw = heading + 0x800; 0x80039630 owns target,
+    // distance and pitch. Then the 0x80038FE4 tail.
+    if(c.look_mode_800a3960==3 && c.blend_mode_800a3959==0){
+        c.yaw_800a3968=rd16(player,0x56)+0x800;
+        c.target_800a39a0[1]-=c.shake_800a395f;
+        produce_80037fb4(c,refs);
+        c.shake_800a395f=c.shake_800a395f<10?0:uint8_t(c.shake_800a395f-10);
+        return;
+    }
     const int32_t heading=rd16(player,0x56);
     c.target_800a39a0[0]=rd16(player,0x14);
     c.target_800a39a0[2]=rd16(player,0x18);
@@ -194,6 +204,52 @@ void source_camera_return_80039e50(SourceGameplayCamera& c, const L3PlayerCompat
     c.end_yaw_800a3998 = (rd16(p, 0x56) + 0x800) & 0xFFF;
     wrap_pair(c.start_yaw_800a3980, c.end_yaw_800a3998);
 }
+void source_camera_look_80039630(SourceGameplayCamera& c, const L3PlayerCompatWork& p,
+    int32_t pitch) noexcept {
+    if (c.blend_mode_800a3959 != 0) return;                // 0x80039654
+    if (c.look_mode_800a3960 == 0) {                       // 0x8003967C: start the blend in
+        c.blend_counter_800a3962 = 0x40;
+        c.distance_goal_80097d2c = 0x200;                  // gp+0x4C8
+        c.start_distance_800a397c = c.distance_800a3964;
+        c.start_pitch_800a3984 = c.pitch_800a396c;
+        c.start_point_800a39c0 = c.target_800a39a0;
+        c.end_distance_800a3994 = 0x190;
+        c.end_pitch_800a399c = pitch;
+        c.end_point_800a39e0 = c.target_800a39a0;
+        c.height_800a39b4 = 0xD2;
+        c.end_point_800a39e0[1] = rd16(p, 0x16) - 0xD2;
+        c.look_mode_800a3960 = 3;
+        c.blend_step_800a3961 = -8;
+        c.end_yaw_800a3998 = c.yaw_800a3968;
+        c.start_yaw_800a3980 = c.yaw_800a3968;
+        return;
+    }
+    if (c.look_mode_800a3960 != 3) return;                 // 0x8003977C
+    c.pitch_800a396c = pitch; c.end_pitch_800a399c = pitch;
+    if (c.blend_counter_800a3962 > 0) return;              // 0x8003979C
+    c.target_800a39a0 = {rd16(p, 0x14), rd16(p, 0x16) - c.height_800a39b4, rd16(p, 0x18)};
+}
+
+void source_camera_look_exit_800394ac(SourceGameplayCamera& c, const L3PlayerCompatWork& p) noexcept {
+    if (c.look_mode_800a3960 == 0) {                       // 0x800395C0
+        c.pitch_800a396c = 0x30; c.distance_800a3964 = 0x200; c.blend_counter_800a3962 = 0;
+        return;
+    }
+    c.blend_counter_800a3962 = int8_t(uint8_t(0x40 - uint8_t(c.blend_counter_800a3962)));
+    c.start_distance_800a397c = c.distance_800a3964;
+    c.start_pitch_800a3984 = c.pitch_800a396c;
+    c.start_point_800a39c0 = c.target_800a39a0;
+    c.end_distance_800a3994 = 0x200;
+    c.end_pitch_800a399c = 0x30;
+    c.end_point_800a39e0 = c.target_800a39a0;
+    c.height_800a39b4 = 0x96;
+    c.look_mode_800a3960 = 0;
+    c.end_point_800a39e0[1] = rd16(p, 0x16) - 0x96;
+    c.blend_step_800a3961 = -8;
+    c.end_yaw_800a3998 = c.yaw_800a3968;
+    c.start_yaw_800a3980 = c.yaw_800a3968;
+}
+
 bool source_gameplay_camera_blend_80038894(SourceGameplayCamera& c, const ReferenceTables& refs,
     const L3PlayerCompatWork& p, bool event_active) noexcept {
     if (!c.initialized || c.blend_counter_800a3962 < 0) return false;
@@ -202,7 +258,9 @@ bool source_gameplay_camera_blend_80038894(SourceGameplayCamera& c, const Refere
     if (c.blend_counter_800a3962 == 0) {                   // 0x80038B30: settle on the end
         c.blend_counter_800a3962 = -1;
         c.distance_800a3964 = c.end_distance_800a3994; c.pitch_800a396c = c.end_pitch_800a399c;
-        c.target_800a39a0 = c.end_point_800a39e0; c.yaw_800a3968 = c.end_yaw_800a3998;
+        // 0x80038B48: look mode 3 settles on the player's heading instead.
+        c.target_800a39a0 = c.end_point_800a39e0;
+        c.yaw_800a3968 = c.look_mode_800a3960 == 3 ? rd16(p, 0x56) + 0x800 : c.end_yaw_800a3998;
         if (c.blend_mode_800a3959 == 2) c.blend_mode_800a3959 = 0;
     } else {
         int t = c.blend_counter_800a3962 + c.blend_step_800a3961;
@@ -212,7 +270,9 @@ bool source_gameplay_camera_blend_80038894(SourceGameplayCamera& c, const Refere
         auto mix = [&](int32_t a, int32_t b) { return int32_t((int64_t(a) * t + int64_t(b) * u) >> 6); };
         c.distance_800a3964 = mix(c.start_distance_800a397c, c.end_distance_800a3994);
         c.pitch_800a396c = mix(c.start_pitch_800a3984, c.end_pitch_800a399c);
-        c.yaw_800a3968 = mix(c.start_yaw_800a3980, c.end_yaw_800a3998);   // (0x800A3960 == 3 path not ported)
+        // 0x80038A88: in look mode 3 the yaw is the player's heading + 0x800.
+        c.yaw_800a3968 = c.look_mode_800a3960 == 3 ? rd16(p, 0x56) + 0x800
+                                                  : mix(c.start_yaw_800a3980, c.end_yaw_800a3998);
         for (int i = 0; i < 3; ++i) c.target_800a39a0[size_t(i)] = mix(c.start_point_800a39c0[size_t(i)], c.end_point_800a39e0[size_t(i)]);
     }
     // 0x80038FE4 tail: shake lift, produce, shake decay.
