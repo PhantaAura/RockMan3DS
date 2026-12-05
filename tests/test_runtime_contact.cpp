@@ -1,3 +1,4 @@
+#include "legends3ds/pad_shoulder_look.h"
 #include "legends3ds/runtime_session.h"
 #include <cassert>
 #include <cstdlib>
@@ -298,6 +299,14 @@ void ordinary_locomotion_source_and_retail_window(){
     look.tick({});                                            // release: action 0, camera out, pitch 0
     assert(look.compat_player().bytes[0x09]==0&&look.compat_player().bytes[0x0A]==1&&get(look.compat_player(),0x108)==0);
     assert(look.source_gameplay_camera().look_mode_800a3960==0);
+    {   // Old 3DS: L+R held together arrive as R2 (pad_shoulder_look.h); dropping R ends the look.
+        auto lr=session(map_with_floor());lr.tick({});
+        l3::RuntimeInputFrame f;f.held_psx_mask=l3::fold_shoulder_look_held(0x0C00);lr.tick(f);
+        assert(lr.compat_player().bytes[0x09]==14&&lr.player_yaw()==0);
+        f.held_psx_mask=l3::fold_shoulder_look_held(0x0400);lr.tick(f);   // R released: L1 alone
+        assert(lr.compat_player().bytes[0x09]==0&&lr.source_gameplay_camera().look_mode_800a3960==0);
+        lr.tick(f);assert(lr.compat_player().bytes[0x09]==4);             // next frame L1 turns again
+    }
     // Side roll (action 9) from hurt phase 2: decision 0x80040140 -> 0x80040764.
     for(const uint16_t side:{uint16_t(0x400),uint16_t(0x800)}){
         auto roll=session(map_with_floor());roll.tick({});

@@ -45,6 +45,7 @@
 #include "legends3ds/source_player_pose.h"
 #include "legends3ds/source_buster_profile.h"
 #include "legends3ds/runtime_session.h"
+#include "legends3ds/pad_shoulder_look.h"
 #include "legends3ds/source_save_screen.h"
 #include "legends3ds/source_stage_load.h"
 #include "legends3ds/source_game_over.h"
@@ -6305,8 +6306,10 @@ int main() {
             circlePosition cp{}; hidCircleRead(&cp);
             if(g_autoplay.active)cp=autoplay_circle;
             l3::RuntimeInputFrame in{};
-            in.held_psx_mask=make_psx_held(held,cp);
-            in.pressed_psx_mask=make_psx_held(down,circlePosition{});
+            // L+R together = R2 look (pad_shoulder_look.h); ZR still works.
+            const uint16_t raw_held_psx=make_psx_held(held,cp);
+            in.held_psx_mask=l3::fold_shoulder_look_held(raw_held_psx);
+            in.pressed_psx_mask=l3::fold_shoulder_look_pressed(make_psx_held(down,circlePosition{}),raw_held_psx);
             in.fire_pressed=(down&KEY_Y)!=0;
             in.fire_held=(held&KEY_Y)!=0;
             in.lock_pressed=(down&KEY_X)!=0;
