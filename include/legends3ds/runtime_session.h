@@ -39,6 +39,7 @@
 #include "legends3ds/source_st09.h"
 #include "legends3ds/source_st03_s6.h"
 #include "legends3ds/source_st04_s7.h"
+#include "legends3ds/source_st05_s8.h"
 #include "legends3ds/source_stage_load.h"
 #include "legends3ds/source_tutorial_triggers.h"
 #include "legends3ds/source_gate_e007.h"
@@ -364,6 +365,8 @@ public:
     const std::array<std::optional<St03S6Actor>,kSt03ObjectSlots>& st03_s6_actors() const noexcept { return st03_s6_actors_; }
     const std::array<std::optional<St04Kid>,kSt03ObjectSlots>& st04_kids() const noexcept { return st04_kids_; }
     uint8_t st04_area0_state() const noexcept { return st04_area0_state_; }
+    void bind_st05_event12_profile(St05Event12Profile p) noexcept { st05_event12_profile_=std::move(p); }
+    const std::array<St05Controller,4>& st05_controllers() const noexcept { return st05_controllers_; }
     void bind_stage_door_locks(StageDoorLocks locks) noexcept { stage_door_locks_=std::move(locks); stage_door_locks_applied_=false; }
     const St03Event8& st03_event8() const noexcept { return st03_event8_; }
     const St03Event8Step& st03_event8_step() const noexcept { return st03_event8_step_; }
@@ -913,7 +916,11 @@ private:
     void spawn_st03_record(const St03ObjectRecord& r,int index=-1);   // index: the pool entry (default: the record slot)
     std::array<std::optional<St04Kid>,kSt03ObjectSlots> st04_kids_{};   // S7 (0x8001EB98 spawns)
     uint8_t st04_area0_byte05_=0;
-    uint16_t st03_pressed_psx_mask_=0;   // 0x80100594's byte +5 (1 = not sneaking)
+    uint16_t st03_pressed_psx_mask_=0;
+    std::optional<St05Event12Profile> st05_event12_profile_;   // S8a
+    std::array<St05Controller,4> st05_controllers_{};          // 0x80137E18 slots 0..3
+    uint8_t st05_area0_state_=0;                               // 0x80106CCC byte +4
+    void update_st05_event12(const RuntimeInputFrame& in);   // 0x80100594's byte +5 (1 = not sneaking)
     void update_st04_kid(size_t i);
     void update_st03_s6_actor(size_t i);
     void update_st03_s6_event(const RuntimeInputFrame& in);

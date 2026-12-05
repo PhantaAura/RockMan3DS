@@ -5408,6 +5408,18 @@ int main() {
             catch(const std::exception&){}
             hardware_test_trace("# st04_profile,bound=%u",unsigned(bound));
         }
+        // ST05 field objects (stages/st05/stage.l3sd) and event 0x0C (stages/st05/event12.l3cs).
+        if(g_stage==5) {
+            bool bound=false,ev12=false;
+            try{if(const auto blocks=l3::load_stage_data(read_binary(stage_path("stage.l3sd"),65536))){
+                l3::St03Event8Profile profile;if(l3::bind_field_profile(*blocks,l3::kSt05FieldProfile,profile)){session.bind_field_objects_profile(std::move(profile));bound=true;}}}
+            catch(const std::exception&){}
+            try{l3::SourceScenePackage package;l3::St05Event12Profile e;
+                if(l3::load_source_scene_package(read_binary(stage_path("event12.l3cs"),l3::kSourceScenePackageMaxBytes),package)&&l3::bind_st05_event12(package,e)){
+                    session.bind_st05_event12_profile(std::move(e));ev12=true;}}
+            catch(const std::exception&){}
+            hardware_test_trace("# st05_profile,bound=%u,event12=%u",unsigned(bound),unsigned(ev12));
+        }
         // ST09 field objects (stages/st09/stage.l3sd): set 0, the trapped man.
         if(g_stage==9) {
             bool bound=false;

@@ -1873,7 +1873,7 @@ void RuntimeSession::update_st03_event8(const RuntimeInputFrame& in){
     // flag 0 the north gate 0x7E1 opens on the next one), the area loader's
     // 0x1FF clear (0x8001F554) on every load, then the area-enter call 0x8010089C until it sets 0x1FF; the
     // per-area update (area 1: 0x80100990) runs only once 0x1FF is set.
-    const bool field_stage=stage_==3||stage_==4||stage_==9||stage_==0x0C;
+    const bool field_stage=stage_==3||stage_==4||stage_==5||stage_==9||stage_==0x0C;
     const int area_key=field_stage?int(map_area_index_):-1;
     const bool loaded_now=area_key!=st03_area_key_;
     if(loaded_now){
@@ -1928,6 +1928,18 @@ void RuntimeSession::update_st03_event8(const RuntimeInputFrame& in){
         const auto a1=st04_area1_setup_step(st04_area1_state_,[&](uint16_t f){return story_flag(f);});
         for(uint8_t i=0;i<a1.object_set_count;++i){st03_area1_object_set_=a1.object_sets[i];spawn_st03_object_set(a1.object_sets[i]);}
     }else if(stage_!=4||loaded_now)st04_area1_state_=0;
+    if(stage_==5){
+        // S8a: the area-enter call (0x80130970[area]) sets 0x1FF from the frame after
+        // the load (its later-story branches, flags 0x200+, are not ported: CANDIDATE).
+        if(loaded_now)st05_area0_state_=0;
+        else if(!story_flag(0x1FF))set_story_flag(0x1FF,true);
+        else if(map_area_index_==0){
+            const auto a0=st05_area0_update_80106ccc(st05_area0_state_,[&](uint16_t f){return story_flag(f);});
+            if(a0.object_set){st03_area1_object_set_=*a0.object_set;spawn_st03_object_set(*a0.object_set);}
+            if(a0.release_objects_1_2)for(size_t k:{size_t(1),size_t(2)}){st03_objects_[k]={};st03_object_current_[k]=nullptr;}
+            if(a0.start_event==0x0C&&st05_event12_profile_){st03_event8_=start_st03_s6_event(0x0C);st05_controllers_={};}
+        }
+    }
     if(stage_==9){
         // 0x801005F4 at the end of the area setup: 0x16 on every area load.
         if(loaded_now){set_story_flag(0x16,true);st09_area0_state_=0;}
@@ -1993,9 +2005,10 @@ void RuntimeSession::update_st03_event8(const RuntimeInputFrame& in){
         if(setup.flag_clear)set_story_flag(*setup.flag_clear,false);
         if(setup.event8_scene&&st03_event8_profile_)st03_event8_=start_st03_event8(*setup.event8_scene);
     }else{st03_area1_setup_done_=false;st03_area1_setup_state_=0;}
-    if(stage_!=3&&stage_!=9)return;
+    if(stage_!=3&&stage_!=5&&stage_!=9)return;
     auto& ev=st03_event8_;
     if(stage_==3&&ev.active&&(ev.event==0x60||ev.event==0x61)){update_st03_s6_event(in);return;}
+    if(stage_==5&&ev.active&&ev.event==0x0C){update_st05_event12(in);return;}
     if(!ev.active||!st03_event8_profile_)return;
     St03Event8Step step;
     if(stage_==9){
@@ -2319,7 +2332,7 @@ void RuntimeSession::update_st03_objects(SourceRngService* rng){
     // admitted (its seed comes from the oracle-observed profile) the draws use it at their real
     // call sites; without it a local seed from 0 stands in (CANDIDATE). The EXE has no srand
     // stub (no A0:30 call), so nothing reseeds after boot.
-    if(stage_!=3&&stage_!=4&&stage_!=9&&stage_!=0x0C)return;
+    if(stage_!=3&&stage_!=4&&stage_!=5&&stage_!=9&&stage_!=0x0C)return;
     // The talk runner's block +0 clears once the talk's window closed.
     if(st03_talk_active_&&!dialogue_.active&&!save_screen_frames_&&!window_talk_open_)st03_talk_active_=false;
     for(size_t i=0;i<st03_objects_.size();++i){
@@ -2578,6 +2591,53 @@ void RuntimeSession::update_st04_kid(size_t i){
         if(actor_sequence_step(st03_object_cursor_[i],r.data(),r.size()).status!=ActorSequenceStatus::SourceBackedPartial)
             st03_object_current_[i]=nullptr;
     }
+}
+void RuntimeSession::update_st05_event12(const RuntimeInputFrame& in){
+    // Event 0x0C (0x80105220): scene 0 0x801052D8, then the eight controller slots
+    // (the four of 0x8010602C), then 0x619..0x61C are cleared.
+    auto& ev=st03_event8_;
+    St05Event12Inputs e;
+    if(ev.state==0){const auto ready=source_player_event_ready_80042238(player_,source_event_byte_800c1b93_);e.player_ready=ready&&*ready;}
+    e.subphase_2=!source_fade_callback_.running&&!source_fade_intents_.count;   // CANDIDATE, as for event 8
+    e.window_open=dialogue_.active;e.cd_busy=false;
+    e.start_pressed=(in.pressed_psx_mask&0x0008u)!=0;
+    const uint8_t id=ev.event;
+    const auto st=step_st05_event12_801052d8(ev,*st05_event12_profile_,e);
+    const auto& step=st.base;
+    if(step.player){
+        const auto& t=*step.player;
+        for(size_t a=0;a<3;++a){wr32w(player_,0x428+a*4,int32_t(uint32_t(uint16_t(t.position[a]))<<16));wr16w(player_,0x438+a*2,uint16_t(t.position[a]));}
+        player_.bytes[8]=3;player_.bytes[9]=1;
+        wr16w(player_,0x440,0);wr16w(player_,0x444,0);if(t.heading)wr16w(player_,0x442,*t.heading);
+        player_.bytes[0x448]=48;player_.bytes[0xBD]=uint8_t(player_.bytes[0xBD]|0x10u);
+    }
+    for(uint8_t i=0;i<st.flag_clear_count;++i)set_story_flag(st.flags_clear[i],false);
+    for(uint8_t i=0;i<st.flag_set_count;++i)set_story_flag(st.flags_set[i],true);
+    if(st.spawn_set&&!st.release_set){st03_area1_object_set_=*st.spawn_set;spawn_st03_object_set(*st.spawn_set);}
+    if(st.spawn_controllers)for(uint8_t k=0;k<4;++k)st05_controllers_[k]={true,k,0,0};
+    for(uint8_t m=0;m<step.message_count;++m){
+        if(dialogue_.active)break;
+        try{if(map_area_index_<message_banks_->size())start_source_tutorial_dialogue({uint16_t(map_area_index_),step.messages[m]});}catch(const std::exception&){}
+    }
+    if(step.skipped){if(dialogue_.active)stop_dialogue();st05_controllers_={};}
+    if(st.stop_controllers)st05_controllers_={};
+    if(step.player_release)source_player_event_release_80042314(player_);
+    if(st.release_set){release_st03_objects();if(st.spawn_set){st03_area1_object_set_=*st.spawn_set;spawn_st03_object_set(*st.spawn_set);}}
+    if(step.flag_set)set_story_flag(*step.flag_set,true);
+    if(step.ended)set_story_flag(uint16_t(0x380u+id),true);   // 0x8001D9F0
+    if(step.unsupported_scene)ev.active=false;
+    // The controllers (0x8010573C / 0x8010582C / 0x80105944 / 0x80105AA8).
+    std::array<bool,0x20> f600{};for(uint16_t i=0;i<0x20;++i)f600[i]=story_flag(uint16_t(0x600+i));
+    for(size_t k=0;k<st05_controllers_.size();++k){
+        const auto t=step_st05_controller(st05_controllers_[k],f600);
+        if(t.flag_clear){set_story_flag(*t.flag_clear,false);f600[*t.flag_clear-0x600]=false;}
+        auto& o=st03_objects_[k];
+        if(t.object_action&&o.w.live){o.w.state_09=*t.object_action;o.w.sub_0a=0;o.w.byte_0b=0;}   // +9 = n, +0x0A (h) = 0
+        if(t.release_object&&o.w.live){o={};st03_object_current_[k]=nullptr;}   // 0x80105E2C
+        if(t.flag_set)set_story_flag(*t.flag_set,true);
+    }
+    for(uint16_t n=0x619;n<=0x61C;++n)set_story_flag(n,false);
+    st03_event8_step_=step;
 }
 void RuntimeSession::update_st09_trapped_man(size_t i){
     // 0x80107E54 (state 1) around action 0 (0x801080B8): previous request,
@@ -3205,7 +3265,7 @@ void RuntimeSession::tick(const RuntimeInputFrame& in,SourceRngService* candidat
         if(in.source_event_player_position)selected.held_psx_mask=selected.pressed_psx_mask=0;
         // ST03 NPC talk: the original puts the player in action 0x10 (talk pose), which takes no
         // pad input; the pose itself is not ported, the pad is held off instead (CANDIDATE).
-        if((stage_==3||stage_==4||stage_==9||stage_==0x0C)&&(st03_talk_active_||save_screen_frames_||workshop_.active||(st03_event8_.active&&(st03_event8_.event==0x60||st03_event8_.event==0x61))||(stage_==4&&(st04_area0_state_==11||st04_area0_state_==12))))selected.held_psx_mask=selected.pressed_psx_mask=0;
+        if((stage_==3||stage_==4||stage_==5||stage_==9||stage_==0x0C)&&(st03_talk_active_||save_screen_frames_||workshop_.active||(st03_event8_.active&&(st03_event8_.event==0x60||st03_event8_.event==0x61))||(stage_==4&&(st04_area0_state_==11||st04_area0_state_==12))||(stage_==5&&st03_event8_.active)))selected.held_psx_mask=selected.pressed_psx_mask=0;
         update_input_compat(selected);
         // 0x8003C07C: +0xBD 0x40 zeroes the pad, 0x20 takes event 0's 0x800C0F96.
         (void)source_player_input_select_8003c07c(player_,source_door_event0_.forced_pad);

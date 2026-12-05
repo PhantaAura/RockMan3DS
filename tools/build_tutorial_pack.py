@@ -107,7 +107,11 @@ EXTRA_STAGES={
        # Event 0x0C (12): Tron briefs the Servbots (handler 0x80105220).
        'events':(12,),
        # Stage init 0x80106B28: 0x8001E4C4(0x801309B4, 0x801309BC + 8 * 0x800C1B62); flag 1 -> row 13, flag 2 -> row 12.
-       'door_locks':(0x801309B4,14,((1,13),(2,12)))},
+       'door_locks':(0x801309B4,14,((1,13),(2,12))),
+       # 0x80105C18's set table (28 sets) and records, ST05's generic NPC tables (ST03's bytes).
+       'stage_data':['80130668:224','8012F464:3360','8013106C:112','80131128:64','80131194:112'],
+       # Classes whose variant 0 (1F800058 table 0x8012D9C4) is the generic NPC 0x8010D400.
+       'generic_npc':(0x8012D9C4,0x8010D400)},
     # Stage 9 (the first ruin, S5): nine areas; the S5 scenes (oracle saves
     # m3_09..m3_11) all run in area 0 on ST09_00.BIN (4 KiB at 0x8016C000).
     # The other areas' containers are not identified yet (map data only).
