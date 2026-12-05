@@ -2,6 +2,7 @@
 // 0xBA (zenny through the number printer 0x8005BF10), 0xB9 (open on the last choice) and 0xBB
 // (open on a setting byte) from a stage-style bank mapped next to the excerpt.
 #include "legends3ds/mml_message_window.h"
+#include "legends3ds/mml_message.h"
 #include <cassert>
 #include <cstring>
 #include <iostream>
@@ -124,6 +125,69 @@ int main() {
         // and the unowned rows fall to the item checks: 3 would need max life != 0xA0, 5 a canteen.
         assert(v.list_count_gp4420 == 2 && v.list_800be2f8[0] == 0 && v.list_800be2f8[1] == 3 && v.list_800be2f8[2] == 255);
         assert(v.slot(0).index == 0x0D);   // two rows -> the byte at +5 (0x0D)
+    }
+    {   // 0xB7 rows: the name index per row, the row's call target, Down at the last row scrolls.
+        MessageWindows v(authored());
+        v.story_flag = [](uint16_t) { return false; };
+        for (uint8_t i = 0; i < 7; ++i) v.list_800be2f8[i] = uint8_t(10 + i);
+        for (uint32_t i = 7; i < 128; ++i) v.list_800be2f8[i] = 255;
+        v.list_count_gp4420 = 7; v.list_scroll_gp4408 = 0; v.shop_kind_gp0fec = 1; v.row_block_gp0f94 = 1;
+        std::vector<uint8_t> bk(0x60, 0);
+        const std::vector<uint8_t> blk = {0xA1, 0x8A, 0x00, 0x00, 0x8C, 0x10, 0x00, 0x10, 0x00, 0x08, 0x02, 0x93, 0x02, 0x04,
+            0xB7, 0x00, 0x01, 0xED, 0x90, 0x00, 0x86, 0xB7, 0x00, 0x01, 0xED, 0x90, 0x00,
+            0x97, 0x40, 0xFF, 0xFF, 0x8A, 0x01, 0x00, 0x95, 0x00, 0x00};
+        const std::vector<uint8_t> row = {0x91, 0x00, 0x00};
+        put16(bk, 0, 4); put16(bk, 2, uint16_t(4 + blk.size()));
+        std::memcpy(bk.data() + 4, blk.data(), blk.size()); std::memcpy(bk.data() + 4 + blk.size(), row.data(), row.size());
+        v.map_range(0x8015A000u, bk);
+        assert(v.open_8005382c(0, 0x8015A000u, 0));
+        for (int i = 0; i < 8; ++i) (void)v.tick_80053b40(0, 0);
+        assert(v.byte(0x8015A004u + 14 + 5) == 1 && v.byte(0x8015A004u + 21 + 5) == 1);   // call targets patched
+        (void)v.tick_80053b40(0x40, 0x40);                                                 // Down: row 0 -> 1
+        for (int i = 0; i < 2; ++i) (void)v.tick_80053b40(0, 0);
+        assert(v.slot(0).cursor == 1 && v.list_scroll_gp4408 == 0);
+        (void)v.tick_80053b40(0x40, 0x40);                                                 // Down at the last row: scroll
+        assert(v.slot(0).cursor == 1 && v.list_scroll_gp4408 == 1);
+        (void)v.tick_80053b40(0, 0);
+        assert(v.name_index_gp4044 == uint8_t(10 + 1 + 1 + 0x20));                         // last drawn row: scroll 1 + row 1, items +0x20
+    }
+    {   // 0xC2 / 0xC3 / 0xC4: the canteen refill.
+        auto run = [&](uint8_t cap, uint8_t fill, uint32_t money, int16_t w70) {
+            MessageWindows v(authored());
+            v.canteen_800c1b8d = cap; v.canteen_fill_800c1b8c = fill; v.zenny_800c1b2c = money; v.word_800c1b70 = w70;
+            std::vector<uint8_t> bk(0x60, 0);
+            // block 0: C2 full->1 / else continue; C3 pay->2, short->3, free->4. Blocks 1, 3 halt; 2 = C4 00 halt; 4 = C4 01 halt.
+            const std::vector<uint8_t> b0 = {0xC2, 0x01, 0xFF, 0xC3, 0x02, 0x03, 0x04, 0x95, 0x00, 0x00};
+            put16(bk, 0, 10); size_t at = 10; std::memcpy(bk.data() + at, b0.data(), b0.size()); at += b0.size();
+            const std::vector<std::vector<uint8_t>> rest = {{0x95, 0, 0}, {0xC4, 0x00, 0x95, 0, 0}, {0x95, 0, 0}, {0xC4, 0x01, 0x95, 0, 0}};
+            for (size_t k = 0; k < rest.size(); ++k) { put16(bk, 2 * (k + 1), uint16_t(at)); std::memcpy(bk.data() + at, rest[k].data(), rest[k].size()); at += rest[k].size(); }
+            v.map_range(0x8015B000u, bk);
+            assert(v.open_8005382c(0, 0x8015B000u, 0));
+            for (int i = 0; i < 3; ++i) (void)v.tick_80053b40(0, 0);
+            return std::tuple<uint16_t, uint32_t, uint8_t>(v.slot(0).index, v.zenny_800c1b2c, v.canteen_fill_800c1b8c);
+        };
+        auto [i1, m1, f1] = run(5, 5, 100, 0); assert(i1 == 1 && m1 == 100 && f1 == 5);   // already full
+        auto [i2, m2, f2] = run(5, 2, 100, 0); assert(i2 == 2 && m2 == 70 && f2 == 5);    // pays 30
+        auto [i3, m3, f3] = run(5, 2, 10, 0);  assert(i3 == 3 && m3 == 10 && f3 == 2);    // not enough money
+        auto [i4, m4, f4] = run(5, 2, 10, 0x80); assert(i4 == 4 && m4 == 0 && f4 == 5);   // the free refill takes what is left
+    }
+    {   // 0xC5 draws the refill cost with pad kind 1; 0xC0 the row price (items table at 0x8008FD7C).
+        MessageWindows v(authored());
+        v.canteen_800c1b8d = 5; v.canteen_fill_800c1b8c = 2;
+        std::vector<uint8_t> bk(0x40, 0);
+        const std::vector<uint8_t> b0 = {0xA1, 0x8A, 0x00, 0x00, 0x8C, 0x10, 0x00, 0x10, 0x00, 0x08, 0x01, 0x93, 0x02, 0x04,
+            0xC5, 0x4F, 0x4F, 0x4F, 0x4F, 0x4F, 0x4F, 0x4F, 0x8A, 0x01, 0x00, 0x95, 0x00, 0x00};
+        put16(bk, 0, 2); std::memcpy(bk.data() + 2, b0.data(), b0.size());
+        v.map_range(0x8015C000u, bk);
+        assert(v.open_8005382c(0, 0x8015C000u, 0));
+        for (int i = 0; i < 3; ++i) (void)v.tick_80053b40(0, 0);
+        const uint8_t want[7] = {0x00, 0x00, 0x00, 0x00, 4, 1, 1};   // 30 -> pad kind 1 (authored 0) x4, '3','0', fixed '0'
+        for (uint32_t k = 0; k < 7; ++k) assert(v.byte(0x8015C002u + 15u + k) == want[k]);
+    }
+    {   // The raw bank comes back unchanged from the parsed tokens (what the windows host maps).
+        std::vector<uint8_t> raw = {0x04, 0x00, 0x0C, 0x00, 0xA1, 0x20, 0x86, 0x97, 0x80, 0x9F, 0x00, 0x00, 0xBA, 0x4F, 0x95, 0x00, 0x00};
+        const auto parsed = parse_mml_message_payload(raw);
+        assert(mml_message_raw_bytes(parsed) == raw);
     }
     std::cout << "shop_message_ops: ok\n";
     return 0;
