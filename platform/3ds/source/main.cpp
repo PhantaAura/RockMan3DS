@@ -3955,8 +3955,9 @@ void run_attract_event10(bool scripted, const std::function<void()>& restore) {
         boot_log(MML_BOOT_DATA, line);
     }
     // Background pages: the front-end material slot, as the narration uses.
-    // attract_fx.l3mc: the smoke sprite (its palette comes from another container).
-    for (const char* rel : {"attract/attract_bg.l3mc", "attract/attract_fx.l3mc"}) try {
+    // attract_fx.l3mc: the smoke sprite (its palette comes from another container);
+    // attract_shadow.l3mc: the shadow sprite (palette from ST02_00, kept apart).
+    for (const char* rel : {"attract/attract_bg.l3mc", "attract/attract_fx.l3mc", "attract/attract_shadow.l3mc"}) try {
         const auto cache = l3::load_l3material_cache(read_binary(data_path(rel)), true);
         for (const auto& e : cache.entries) {
             if (!e.resolved) continue;
