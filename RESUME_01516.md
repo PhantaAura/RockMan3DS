@@ -45,8 +45,8 @@ One page. The full log of this checkpoint is in
 ## S6 (claude/adoring-lamarr-ffdeb2, 2026-12-04)
 - S6 slice ready. Roll at the car -> event 0x60 -> Roll's workshop (first visit) ->
   event 0x61 (Citizen's Card): the Azahar flags match the oracle 11/11, in order
-  (STAGE_LOADING.md "S6 slice ready"). Next: S7, whose starting point is mapped
-  (STAGE_LOADING.md "S7 starting point").
+  (STAGE_LOADING.md "S6 slice ready"). S7 slice ready (2026-12-04): the kids' secret meeting; Azahar flags match the oracle 7/7
+  (STAGE_LOADING.md "S7 slice ready"). Next: S8 (Uptown, event 0x0C).
 
 ## Open, in order
 1. M1 release: death/continue bug (player keeps playing at 0 HP, invisible);
