@@ -195,3 +195,16 @@ or 127 (back to 0); a new frame copies parts 17 -> 16 / 19 -> 18 with
 keeps 13). Colour/ramp follow 0x80028F90: the actor point is projected raw
 (not shifted by 0x1F800074) with translation 0x1F800030; oracle +0x15E =
 0x4210 (work 0x800C3580). Shifting it made him dark/red in the close-ups.
+
+## Scene pages: ST02_00 kept out (2026-12-04)
+The scrambled Servbots (face/eye pieces on other parts, green patches) came
+from attract_bg.l3mc: l3cook_word_materials composes containers in upload
+order, and ST02_00.BIN (added last in 8ca75ca for the shadow palette) wrote
+over all seven class-0x20 mesh/background pages. The shadow word 0x3EF40045
+now has its own attract_shadow.l3mc (byte-identical result); the scene cache
+is INIT_DAT, ST07, ST07_00. Oracle `vram_peek` during the attract (areas
+0-4): 3C880027, 3C880028, 3CC00028, 3CC8002B, 3D000026, 3D40002A, 3D88002B
+match 65536/65536 texels (VERIFIED_1TO1 for the page contents; 3-12% before).
+Palettes match except STP bits that change per area (0x3CC8 entry 0 in area
+4, 0x3D40 entries 7/8 in area 3): a runtime STP writer, UNKNOWN, not ported.
+`vram_peek` returns big-endian halfwords.
