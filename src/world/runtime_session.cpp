@@ -3200,7 +3200,9 @@ void RuntimeSession::tick(const RuntimeInputFrame& in,SourceRngService* candidat
         }
         // Player state 3 runs for the events that own it (door event 0, ST03
         // event 8) and for the release step (+9 = 3) after either ended.
-        else if(player_.bytes[8]==3&&(source_door_event0_.active||st03_event8_.active||player_.bytes[9]==3)){
+        // S7: ST04 area 0 states 11/12 (the kids' scene) own it too (0x801007B4 sets +8 = 3).
+        else if(player_.bytes[8]==3&&(source_door_event0_.active||st03_event8_.active||player_.bytes[9]==3||
+                (stage_==4&&(st04_area0_state_==11||st04_area0_state_==12)))){
             source_player_state3_80041b8c(player_);sync_primary_position_from_fixed();}
         else if(player_.bytes[8]==0)source_player_state0_8003c7b0(player_);
         else if(player_.bytes[8]==2){
