@@ -44,8 +44,10 @@ elif [ -f "$RNG" ]; then
     cp -n "$RNG" "$DATA/source_rng.l3rg"
     echo "Copied private RNG profile: $RNG"
 else
-    echo "WARNING: no source_rng.l3rg found ($RNG)."
-    echo "         The tutorial enemy will hold at its first random draw (it will not move or attack)."
+    echo "ERROR: no source_rng.l3rg found ($RNG)." >&2
+    echo "       Without it every enemy holds at its first random draw (no movement, no attacks)." >&2
+    echo "       Set RNG=/path/to/source_rng.l3rg or restore owner-data/source_rng.l3rg." >&2
+    exit 1
 fi
 
 # Audio (owner-derived, private): effect and music banks from the DAT VABs/SEP, and the
