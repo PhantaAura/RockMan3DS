@@ -1008,3 +1008,22 @@ Open: which area-0 variant loads at m3_16. Read 0x8016C100 (the EBD at
 - 00J e0180500a0c91880
 The first oracle try (2026-12-05) died on the starvation watchdog: load
 average 33-49.
+
+### S8a in Azahar (2026-12-05)
+Run8a: build pass-20261205-144939 (dc1e75e, RNG profile included), route
+stage5_s8a.txt (diagnostic ST05 area 0 boot at the arrival spawn
+(5632,-1,-1536), S7's flags plus 0x20).
+- Stage 5 loads: four message banks (area 3 has none), field profile and
+  event 12 bound.
+- Area 0's update starts event 0x0C. The player stands at (5654,-1,-1408).
+  Messages 15..18 play. The temp flags 0x607 / 0x608 / 0x609 / 0x606 are set
+  and consumed by the controllers. Flag 0x5 and 0x38C are set at frame 1390
+  (= M3_ROADMAP S8's 0x5, 0x38C), then set 1 spawns.
+Not compared with an oracle trace yet: the temp-flag timing needs one (the
+oracle could not run under load on 2026-12-05).
+Still open:
+- Tron (class 0x28 v1) and the Servbots' (class 0 v5) behaviours and their
+  drawing; their 0x619..0x61C signals are never set, so controllers 1 and 3
+  never release their objects.
+- The area-0 container variant (ST05_00 is CANDIDATE).
+- Area enter sets only 0x1FF (CANDIDATE).
