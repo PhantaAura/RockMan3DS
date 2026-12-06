@@ -5051,8 +5051,10 @@ int main() {
                 }
             } else boot_log(MML_BOOT_DATA,"loose map initialization absent UNKNOWN");
         }
-        if (g_stage==0 && terrain_xyz_active() && g_sidecars_bound && g_negative_materials.empty()) {
-            const auto path = data_path("st00.l3nm");
+        // Ground-tile (negative cell) bindings: st00.l3nm for ST00, the stage's own
+        // negative.l3nm elsewhere (cooked only for measured overlays, ST03).
+        if (terrain_xyz_active() && g_sidecars_bound && g_negative_materials.empty()) {
+            const auto path = stage_path("st00.l3nm");
             if (FILE* f = std::fopen(path.c_str(), "rb")) {
                 std::fclose(f);
                 try {

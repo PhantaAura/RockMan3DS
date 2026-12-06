@@ -40,6 +40,19 @@ def known_negative_material_overlay(data):
             sha(data) == NEGATIVE_OVERLAY_SHA256)
 
 
+# Other stage overlays whose negative-material table l3cook_negative_materials
+# reads (same 0x800371A0 call shape as ST00): stage -> (bytes, CRC-32, SHA-256).
+STAGE_NEGATIVE_OVERLAYS = {
+    3: (117616, 0x3DE25854, '9a38cdafb8d22e621f9e5386291348756aa85a7cae62a6d15e502b4e1051abb0'),
+}
+
+
+def known_stage_negative_overlay(stage, data):
+    profile = STAGE_NEGATIVE_OVERLAYS.get(stage)
+    return bool(profile) and (len(data) == profile[0] and zlib.crc32(data) == profile[1] and
+                              sha(data) == profile[2])
+
+
 def geometry_key(internal):
     # HD2 precedes HED in memory and supplies the bounded bit7 descriptor slots.
     return stage_key(internal[:-3]+'HED') if internal.upper().endswith('.HD2') else stage_key(internal)

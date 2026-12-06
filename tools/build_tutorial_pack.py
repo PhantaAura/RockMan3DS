@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse, ctypes, hashlib, json, os, struct, subprocess, tempfile, sys
 from dataclasses import dataclass
 from pathlib import Path
-from mml_pipeline import known_negative_material_overlay, NEGATIVE_OVERLAY_SHA256
+from mml_pipeline import known_negative_material_overlay, known_stage_negative_overlay, NEGATIVE_OVERLAY_SHA256
 from cook_actor_combat import OwnerExe, build_metadata
 import cook_intro_bg
 from cook_source_fade import cook as cook_source_fade
@@ -763,14 +763,19 @@ def _cook_extra_stage(dat:Path,tools:Path,td:Path,runtime:Path,out:Path,manifest
     if with_material_cache:
         mout=sout/'materials'; mout.mkdir()
         # Same VRAM order as ST00: boot/player containers, the stage container,
-        # then the area container (last writer wins). No negative-material
-        # table is known for this overlay: the renderer's fallback applies.
+        # then the area container (last writer wins).
+        # Negative (ground tile) cells: the overlay's own 0x800371A0 table, when
+        # its identity is measured (ST03); otherwise the renderer's fallback.
+        negative_args=[]
+        if known_stage_negative_overlay(number,(work/'overlay').read_bytes()):
+            run(tools,'l3cook_negative_materials',work/'overlay',sout/'negative.l3nm')
+            negative_args=['--negative-materials',sout/'negative.l3nm']
         upload_prefix=[dat/'INIT_DAT.BIN',dat/head_selection['container'],dat/'ARM00R.BIN',dat/'ARM00L.BIN',dat/'LEG00.BIN',stage_container]
         for area_index,cname in enumerate(spec['areas']):
             if cname is None: continue
             area_container=dat/cname
             run(tools,'l3cook_material_cache',*quartet,str(area_index),mout/f'area_{area_index:02d}.l3mc',
-                *upload_prefix,area_container,'--ramp-out',mout/f'area_{area_index:02d}.l3cr')
+                *upload_prefix,area_container,*negative_args,'--ramp-out',mout/f'area_{area_index:02d}.l3cr')
             run(tools,'l3cook_player_material_cache',
                 pout/'body.l3model',pout/'head.l3model',pout/'right.l3model',pout/'left.l3model',pout/'feet.l3model',
                 mout/f'player_area_{area_index:02d}.l3mc',*sorted(pout.glob('*_set0.l3model')),*upload_prefix,area_container)
