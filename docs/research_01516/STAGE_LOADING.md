@@ -1027,3 +1027,32 @@ Still open:
   never release their objects.
 - The area-0 container variant (ST05_00 is CANDIDATE).
 - Area enter sets only 0x1FF (CANDIDATE).
+
+### Event 0x0C oracle trace and actors (2026-12-05; the last oracle run before the user's stop order)
+Oracle from m3_15 through the Uptown gate (stage 4 door, dest 0x0005):
+- The area-0 EBD in memory is ST05_00A (0x8016C100 = e0180100943a1880):
+  the port's choice is VERIFIED.
+- The stage load clears stage 4's temp flags (0x609..0x60F).
+- Event 0x0C starts from 0x80106DB0 (area 0's update).
+- Messages 15, 16, 17, 18. Block 16's own 0x9A sets 0x607 / 0x608 / 0x609;
+  block 18's sets 0x606. The controllers consume them.
+- 0x60E (state 8).
+- A Servbot reaches its point: 0x61C (0x8010C194), then controller 3 sets
+  0x61E (0x80105BD8).
+- 0x5 and 0x38C at the end (0x80105674).
+Azahar run8b (pass-20261205-205137, before the actors drew): 0x607 / 0x608 /
+0x609 pulses, 0x60E, 0x606, 0x5, 0x38C. That matches, except 0x61E: the
+Azahar event ends at frame 1390 against the oracle's 2422 (messages advance
+faster), so no Servbot reaches its point in time. CANDIDATE: timing-dependent
+in the original too.
+Actors (c11dc14):
+- Tron 0x80117344, actions 0x8013183C: idle; gesture loop with request 17
+  and a random 16..47-frame pause; turn to (5500,-1,-100); walk to
+  (1659,-1,-315) with sound 273.
+- Servbots 0x8010BBC0, actions 0x80130B08: blinking idle (+0x110 9/10);
+  request 19; walk to 0x80130B24[+3] at speed 128 and set 0x61A + n;
+  request 33 with sound 218.
+- main.cpp now draws and traces stage 5's field objects (they were not drawn
+  before), plus an st05_actors trace.
+Open: an Azahar run with the actors drawn. It waits on a stale lock
+(render-r3).
