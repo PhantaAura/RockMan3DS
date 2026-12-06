@@ -40,6 +40,7 @@
 #include "legends3ds/source_st03_s6.h"
 #include "legends3ds/source_st04_s7.h"
 #include "legends3ds/source_st05_s8.h"
+#include "legends3ds/source_st06_s8b.h"
 #include "legends3ds/source_stage_load.h"
 #include "legends3ds/source_tutorial_triggers.h"
 #include "legends3ds/source_gate_e007.h"
@@ -366,6 +367,7 @@ public:
     const std::array<std::optional<St04Kid>,kSt03ObjectSlots>& st04_kids() const noexcept { return st04_kids_; }
     uint8_t st04_area0_state() const noexcept { return st04_area0_state_; }
     void bind_st05_event12_profile(St05Event12Profile p) noexcept { st05_event12_profile_=std::move(p); }
+    void bind_st06_event_profile(St06EventProfile p) noexcept { st06_event_profile_=std::move(p); }
     const std::array<St05Controller,4>& st05_controllers() const noexcept { return st05_controllers_; }
     const std::array<std::optional<St05Actor>,kSt03ObjectSlots>& st05_actors() const noexcept { return st05_actors_; }
     void bind_stage_door_locks(StageDoorLocks locks) noexcept { stage_door_locks_=std::move(locks); stage_door_locks_applied_=false; }
@@ -922,6 +924,13 @@ private:
     std::array<St05Controller,4> st05_controllers_{};          // 0x80137E18 slots 0..3
     uint8_t st05_area0_state_=0;
     std::array<std::optional<St05Actor>,kSt03ObjectSlots> st05_actors_{};   // event 0x0C's Tron / Servbots
+    std::optional<St06EventProfile> st06_event_profile_;       // S8b
+    std::array<std::optional<St06Guard>,kSt03ObjectSlots> st06_guards_{};
+    std::array<St06Controller,3> st06_controllers_{};
+    uint8_t st06_area_state_=0;                                 // 0x80100804 / 0x80100924 byte +4
+    std::optional<uint8_t> st06_talker_;                        // event 0x0B +0x0A
+    void update_st06_event(const RuntimeInputFrame& in);
+    void update_st06_guard(size_t i);
     void update_st05_actor(size_t i);                               // 0x80106CCC byte +4
     void update_st05_event12(const RuntimeInputFrame& in);   // 0x80100594's byte +5 (1 = not sneaking)
     void update_st04_kid(size_t i);

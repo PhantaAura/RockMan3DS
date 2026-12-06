@@ -5426,7 +5426,11 @@ int main() {
             try{if(const auto blocks=l3::load_stage_data(read_binary(stage_path("stage.l3sd"),65536))){
                 l3::St03Event8Profile profile;if(l3::bind_field_profile(*blocks,l3::kSt06FieldProfile,profile)){session.bind_field_objects_profile(std::move(profile));bound=true;}}}
             catch(const std::exception&){}
-            hardware_test_trace("# st06_profile,bound=%u",unsigned(bound));
+            unsigned ev13=0,ev11=0;l3::St06EventProfile ep;
+            try{l3::SourceScenePackage package;ev13=l3::load_source_scene_package(read_binary(stage_path("event13.l3cs"),l3::kSourceScenePackageMaxBytes),package)&&l3::bind_st06_event(package,ep);}catch(const std::exception&){}
+            try{l3::SourceScenePackage package;ev11=l3::load_source_scene_package(read_binary(stage_path("event11.l3cs"),l3::kSourceScenePackageMaxBytes),package)&&l3::bind_st06_event(package,ep);}catch(const std::exception&){}
+            if(ev13||ev11)session.bind_st06_event_profile(std::move(ep));
+            hardware_test_trace("# st06_profile,bound=%u,event13=%u,event11=%u",unsigned(bound),ev13,ev11);
         }
         // ST09 field objects (stages/st09/stage.l3sd): set 0, the trapped man.
         if(g_stage==9) {
@@ -8135,7 +8139,7 @@ int main() {
                         unsigned(acts[i]->phase_0a),unsigned(acts[i]->request_ac),int(objs[i].w.raw_14[0]),int(objs[i].w.raw_14[2])));
                 if(at)hardware_test_trace("# st05_actors,frame=%lu,%s",(unsigned long)session.frame_counter(),buf);
             }
-            if(session.stage()==3||session.stage()==5||session.stage()==9){
+            if(session.stage()==3||session.stage()==5||session.stage()==6||session.stage()==9){
                 static uint8_t last_state=0xFF;static bool last_active=false;
                 const auto& e8=session.st03_event8();const auto& s8=session.st03_event8_step();
                 if(e8.state!=last_state||e8.active!=last_active||s8.message_count||s8.flag_set){
@@ -8188,7 +8192,7 @@ int main() {
                     door_was=dk;sample_was=sk;
                 }
             }
-            if(session.stage()==3||session.stage()==4||session.stage()==5||session.stage()==9||session.stage()==0x0C){
+            if(session.stage()==3||session.stage()==4||session.stage()==5||session.stage()==6||session.stage()==9||session.stage()==0x0C){
                 static bool talk_was=false;static std::optional<size_t> target_was;
                 const bool talk=session.st03_talk_active();const auto target=session.player_check_npc();
                 if(talk!=talk_was||target!=target_was)
@@ -8217,7 +8221,7 @@ int main() {
                     obj_was[i]=key;
                 }
             }
-            if(use_uv_renderer()&&g_hardware_scene_draw==HardwareSceneDraw::All&&(session.stage()==3||session.stage()==4||session.stage()==5||session.stage()==9||session.stage()==0x0C)){
+            if(use_uv_renderer()&&g_hardware_scene_draw==HardwareSceneDraw::All&&(session.stage()==3||session.stage()==4||session.stage()==5||session.stage()==6||session.stage()==9||session.stage()==0x0C)){
                 uint16_t slots=0;const size_t drawn=draw_st03_objects_uv(session,slots);
                 if(session.frame_counter()%60u==0u){
                     uint16_t live=0,generic=0,unported=0;
