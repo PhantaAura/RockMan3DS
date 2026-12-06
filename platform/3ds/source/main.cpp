@@ -8119,7 +8119,15 @@ int main() {
                     (unsigned long)session.frame_counter(),unsigned(g_source_scene_actor40_only),unsigned(draw_legacy_player));
             const u64 actors_start=svcGetSystemTick();g_frame_split.player+=actors_start-player_start;
             if (use_uv_renderer()&&g_hardware_scene_draw==HardwareSceneDraw::All) draw_imported_actors_uv(actors);
-            if(session.stage()==3||session.stage()==9){
+            if(session.stage()==5&&session.frame_counter()%60u==0u){
+                // S8a: event 0x0C's actors (slot: action/phase/request, position).
+                char buf[200];size_t at=0;const auto& acts=session.st05_actors();const auto& objs=session.st03_objects();
+                for(size_t i=0;i<acts.size()&&at+40<sizeof(buf);++i)if(acts[i]&&objs[i].w.live)
+                    at+=size_t(std::snprintf(buf+at,sizeof(buf)-at,"%lu:%u/%u/%u@%d:%d;",(unsigned long)i,unsigned(objs[i].w.state_09),
+                        unsigned(acts[i]->phase_0a),unsigned(acts[i]->request_ac),int(objs[i].w.raw_14[0]),int(objs[i].w.raw_14[2])));
+                if(at)hardware_test_trace("# st05_actors,frame=%lu,%s",(unsigned long)session.frame_counter(),buf);
+            }
+            if(session.stage()==3||session.stage()==5||session.stage()==9){
                 static uint8_t last_state=0xFF;static bool last_active=false;
                 const auto& e8=session.st03_event8();const auto& s8=session.st03_event8_step();
                 if(e8.state!=last_state||e8.active!=last_active||s8.message_count||s8.flag_set){
@@ -8172,7 +8180,7 @@ int main() {
                     door_was=dk;sample_was=sk;
                 }
             }
-            if(session.stage()==3||session.stage()==4||session.stage()==9||session.stage()==0x0C){
+            if(session.stage()==3||session.stage()==4||session.stage()==5||session.stage()==9||session.stage()==0x0C){
                 static bool talk_was=false;static std::optional<size_t> target_was;
                 const bool talk=session.st03_talk_active();const auto target=session.player_check_npc();
                 if(talk!=talk_was||target!=target_was)
@@ -8201,7 +8209,7 @@ int main() {
                     obj_was[i]=key;
                 }
             }
-            if(use_uv_renderer()&&g_hardware_scene_draw==HardwareSceneDraw::All&&(session.stage()==3||session.stage()==4||session.stage()==9||session.stage()==0x0C)){
+            if(use_uv_renderer()&&g_hardware_scene_draw==HardwareSceneDraw::All&&(session.stage()==3||session.stage()==4||session.stage()==5||session.stage()==9||session.stage()==0x0C)){
                 uint16_t slots=0;const size_t drawn=draw_st03_objects_uv(session,slots);
                 if(session.frame_counter()%60u==0u){
                     uint16_t live=0,generic=0,unported=0;
