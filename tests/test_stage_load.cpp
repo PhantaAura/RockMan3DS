@@ -80,6 +80,8 @@ int main() {
     require(stage_asset_path(2, "st00.l3map") == "stages/st02/map.l3map" && stage_asset_path(2, "st00.l3flow") == "stages/st02/flow.l3flow" &&
             stage_asset_path(2, "materials/area_00.l3mc") == "stages/st02/materials/area_00.l3mc" &&
             stage_asset_path(0x1C, "st00.l3init") == "stages/st1c/init.l3init", "other stages under stages/stNN/");
+    require(stage_asset_path(0, "st00.l3nm") == "st00.l3nm" && stage_asset_path(3, "st00.l3nm") == "stages/st03/negative.l3nm",
+            "ground-tile bindings: st00.l3nm, else the stage's negative.l3nm");
 
     // ST00 event 2's lanes: 356C = 2, 356E = 2, 356F = 0, 3560..3565 = 0, 356A = 0.
     std::array<uint8_t,18> lanes{}; lanes[12] = 2; lanes[14] = 2; lanes[15] = 0; lanes[16] = lanes[17] = 0xFF;

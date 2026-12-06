@@ -30,6 +30,7 @@ std::string stage_asset_path(uint8_t stage, const std::string& rel) {
     static const std::pair<const char*, const char*> renamed[] = {
         {"st00.l3map", "map.l3map"}, {"st00.l3render", "render.l3render"},
         {"st00.l3init", "init.l3init"}, {"st00.l3flow", "flow.l3flow"},
+        {"st00.l3nm", "negative.l3nm"},
     };
     for (const auto& [from, to] : renamed) if (rel == from) return dir + to;
     return dir + rel;
