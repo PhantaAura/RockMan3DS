@@ -7313,7 +7313,7 @@ int main() {
                                     if(staged.status==l3::SourceRngStatus::Ready)sample=staged.sample32a;
                                 }
                                 const auto detection_before=actor.source_detection19;
-                                std::optional<bool> detected;
+                                std::optional<bool> detected;int det_prep=-1,det_phase=-1;
                                 if((st.flags_348&0x20u)&&actor_metadata.detection&&
                                    pp.x>=INT16_MIN&&pp.x<=INT16_MAX&&pp.y>=INT16_MIN&&pp.y<=INT16_MAX&&pp.z>=INT16_MIN&&pp.z<=INT16_MAX) {
                                     l3::ActorDetectionPreparationInputs prepare;
@@ -7329,6 +7329,7 @@ int main() {
                                     prepare.normalization_lookup=actor_metadata.normalization?&*actor_metadata.normalization:nullptr;
                                     prepare.segment_bounds=actor_metadata.bounds;
                                     const auto prepared=l3::prepare_actor_detection_800364b0(actor.source_detection19,prepare);
+                                    det_prep=int(prepared.status);det_phase=int(prepared.before.phase_353);   // diagnostic only
                                     if(prepared.status==l3::ActorDetectionPreparationStatus::Ready){
                                         detected=prepared.detector.detected;actor.source_detection19=prepared.next;
                                     }
@@ -7366,7 +7367,7 @@ int main() {
                                 }
                                 if(rb.committed&&(action_before!=actor.source_reaverbot19->action_09||rb.result.released_80031824||
                                     rb.result.sound_count||session.frame_counter()%120u==0u))
-                                    hardware_test_trace("# reaverbot19,frame=%lu,source_index=%lu,state=%u,action=%u,phase=%u,hp=%d,flags=%04x,hidden=%u,detected=%d,sound=%x,proxy=%u,released=%u,pos=%d:%d:%d",
+                                    hardware_test_trace("# reaverbot19,frame=%lu,source_index=%lu,state=%u,action=%u,phase=%u,hp=%d,flags=%04x,hidden=%u,detected=%d,sound=%x,proxy=%u,released=%u,pos=%d:%d:%d,det_prep=%d,det_phase=%d",
                                         (unsigned long)session.frame_counter(),(unsigned long)actor.source_index,
                                         unsigned(actor.source_reaverbot19->state_08),unsigned(actor.source_reaverbot19->action_09),
                                         unsigned(actor.source_reaverbot19->phase_0a),
@@ -7374,7 +7375,7 @@ int main() {
                                         unsigned(actor.source_reaverbot19->flags_348),unsigned(actor.source_hidden),
                                         detected?int(*detected):-1,rb.result.sound_count?unsigned(rb.result.sounds[0]):0u,
                                         unsigned(rb.proxy_registered),unsigned(rb.result.released_80031824),
-                                        int(actor.source_origin[0]),int(actor.source_origin[1]),int(actor.source_origin[2]));
+                                        int(actor.source_origin[0]),int(actor.source_origin[1]),int(actor.source_origin[2]),det_prep,det_phase);
                                 else if(!rb.committed&&session.frame_counter()%120u==0u)
                                     hardware_test_trace("# reaverbot19_hold,frame=%lu,source_index=%lu,status=%u",
                                         (unsigned long)session.frame_counter(),(unsigned long)actor.source_index,unsigned(actor.last_reaverbot19_status));
