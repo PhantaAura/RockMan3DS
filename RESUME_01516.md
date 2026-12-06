@@ -48,19 +48,22 @@ One page. The full log of this checkpoint is in
   (STAGE_LOADING.md "S6 slice ready"). Next: S7, whose starting point is mapped
   (STAGE_LOADING.md "S7 starting point").
 
-## Render fidelity (claude/render-fidelity-01516-r2, 2026-12-05)
-- Slice ready: item 1 class-0x60 attack pool + draw-pass dispatch (04bf547);
-  item 2 scrambled attract Servbots (ea4fd4d: ST02_00 out of attract_bg.l3mc;
-  oracle VRAM 7/7 pages exact; Azahar shows correct Servbots).
-- Committed, not yet seen in Azahar: arm set per area (c47b51d), gameplay sky
-  layers (348c0e6), diagnostics f3b0ddc (# terrain_untextured for the white
-  ST03 path).
-- Green quad: likely the same ST02_00 overwrite (BG page 0x09, front layers
-  2-7, both palettes changed); Azahar areas 2-4 and the oracle page check pending.
-- Azahar note: in-game diagnostic_shots .bgr dumps are stale under the
-  hardware renderer; screenshot the Azahar window instead.
-- Left: Azahar check of item 1 (Reaverbot attack), ST03 run (sky, arms, white
-  path), grey NPCs, corridor player not drawn, camera action 14, boss arms.
+## Render fidelity (claude/render-fidelity-01516-r2, 2026-12-06)
+- On main: class-0x60 attack pool draw (04bf547; Azahar r4 trace: drawn in
+  36/253 samples, 0 unported), attract Servbots + green quad (68d0762; Azahar
+  screenshots of areas 1-4 clean).
+- Slice ready: ST03 white path (4facce8): ST03's own negative-material table
+  (0x80114D08 / selector 0x80114F08, same 0x800371A0 call as ST00) cooked to
+  stages/st03/negative.l3nm; Azahar trace untextured batches 1 -> 0. Arm set
+  per area (c47b51d; ST03 trace set=2 drawn), sky layers (348c0e6; 126
+  packets drawn, 0 unresolved), diagnostics f3b0ddc/387f4a1, docs ebe8190.
+  Visual Azahar check of ST03 still wanted (screen access card timed out).
+- Camera: follow and R2-look cameras match the oracle (REAVERBOT_CAMERA_FIX.md,
+  00c6a35); vertical FOV 34.708 deg = H 384; no in-fight oracle sample yet.
+- Left: grey NPCs, corridor player not drawn, boss arms, effect token 8,
+  sfx 0x41 at game over.
+- Rule: never touch sdmc/3ds by hand (2026-12-06 a hand recovery raced s8 and
+  deleted Legends3DS); only tools/azahar_run.sh recovers.
 
 ## Open, in order
 1. M1 release: death/continue bug (player keeps playing at 0 HP, invisible);
