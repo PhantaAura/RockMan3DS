@@ -1073,3 +1073,55 @@ As in run8b, the event ends before a Servbot reaches its point, so 0x61A..0x61C
 0x61C / 0x61E with slower message advances).
 Still open: the Servbot face byte +0x110 is not drawn; sounds play without
 position; Tron's actions 2 and 3 are not reached in this event.
+
+### S8b map (2026-12-06, static R3_ST06; stage 6 groundwork in cde5da5)
+Stage 6 data:
+- Flow 0x80100600: six areas (area 5 has no container).
+- Door locks: list 0x801226A4, rows from 0x801226AC; flag 1 -> row 13,
+  flag 2 -> row 12.
+- Class table 0x80121BD8; generic NPC 0x80109348.
+- Set table 0x80123194: 8 sets, records 0x801228AC..0x80123130.
+- Generic-NPC tables (ST03's bytes): 0x80124E7C / 0x80124F38 / 0x80124FA4.
+- Area-enter table 0x80122650; area updates through block 0x800989F8.
+- Area containers:
+  - 0: ST06_00 (A; B..D are variants, CANDIDATE 00)
+  - 1: ST06_01 (EBD 02d)
+  - 2: ST06_02 (02a)
+  - 3: ST06_03
+  - 4: ST06_04 (02d)
+Area 0 update 0x80100804 (byte +4):
+- 0: flag 0x47 -> set 1, state 255. Else flag 2 -> event 0x62 and flag
+  0x47, state 255. Else set 0 (a0 = 2 >> 3 after 0x8001DA58), state 1.
+- 1: slot 3 (0x8012BE94) +3 = 1, +4 = 3, +8 = +0x0C = 0; slot 4
+  (0x8012BE98) +4 = 3, +3 = 0. These are the two door guards (class 0x24
+  at (726,-769,2222) / (274,-769,2222)) switched to variant 3. Then state 2.
+- 2: flag 0x605 -> event 0x0D (scene 0, 0x800C4C4C = 0), state 3.
+Guard v3 (0x80111EA8; states 0x80125368 = init 0x80111EE4 / tick
+0x8011201C / release):
+- Init: +0x348 = 2 (talk on), scale 538, request 0.
+- Tick: rand into +0x34A. While +0x348 & 2, 0x80112488: player +0x184 ==
+  self -> flag 0x605, +0x184 = 0. Then action +9 (0x80125374); 0x80032304 /
+  0x80032538 / 0x8003346C; candidate 0x80051B68(work, 3, -1); shadow.
+- Actions:
+  - 0: request 0.
+  - 1: once the window flag 0x00200000 is up -> request 8; anim end ->
+    request 0 (back to phase 1).
+  - 2: request 0, +0x64 = 32, turn the head (+0x352) toward 0x801253AC;
+    done -> flag 0x609.
+  - 3: request 1, speed 44, turn step 0x801253A2[+0x0D * 8]; walk to
+    0x8012539C[+0x0D * 8] (sound 215); within 0x801253B4[+0x0D] (squared)
+    -> request 0, speed 0, flag 0x608.
+Event 0x0D (0x80101A60; scene 0x80101AF4, eight controller slots 0x8012B990):
+- 0: ready -> camera 0x80123140, timeline 0x80123130; message 10; clear
+  0x607 / 0x608 / 0x609 / 0x604; controllers 0x801023F4, then 0x80102388
+  kinds 0..2.
+- 1: window closed -> 0x608.
+- 2: 0x604 -> clear it, fade 0x80017C30(10).
+- 3: fade done (0x80098A72 == 0) -> stop the controllers, release
+  (0x80102238), then the stage loader request: stage 6 area 1 (0x800C356E
+  = 6, 0x356F = 1, 0x356C = 2, 0x3571 = 255, 0x3570 = 2). 0x800A395C = 1,
+  0x80042314, event off (0x38D).
+Event 0x0B (0x801012CC; spawns 0x8012271C / 0x80122730, the Mayor and
+Barrell; timelines 0x80122744 / 0x80122754) runs in City Hall and sets 0x2
+and 0x38B; 0x7E1 is cleared (M3_ROADMAP S8). Not read yet. The controllers
+0x80102388 kinds 0..2 are not read yet either.
