@@ -358,7 +358,7 @@ bool hit(Body& b) noexcept {
 
 // 0x80105D10.
 void select_action(Class20_19State& s) noexcept {
-    static constexpr std::array<uint8_t,4> kWeights{{4, 6, 3, 3}};   // 0x8011BF5C (CANDIDATE: overlay data)
+    static constexpr std::array<uint8_t,4> kWeights{{4, 6, 3, 3}};   // 0x8011BF5C (VERIFIED_1TO1: ST00 overlay bytes 04 06 03 03)
     const int r = int(s.random_34a & 0xfu);
     int sum = 0, pick = 3;
     for (int i = 0; i < 4; ++i) { sum += kWeights[size_t(i)]; if (r < sum) { pick = i; break; } }
