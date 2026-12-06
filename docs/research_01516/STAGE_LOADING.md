@@ -1056,3 +1056,20 @@ Actors (c11dc14):
   before), plus an st05_actors trace.
 Open: an Azahar run with the actors drawn. It waits on a stale lock
 (render-r3).
+
+### S8a with the actors drawn (Azahar run8d, 2026-12-06)
+Build pass-20261205-210136 (c11dc14 + the stage-5 draw/trace commit), route stage5_s8a.
+- Set 0's four objects are live and drawn (drawn=4).
+- Tron (slot 0): action 1, the gesture loop (request 17 / 0 with random
+  pauses), then action 0 when controller 0 takes 0x606.
+- The Servbots blink (action 0, phases 1/2). Their controllers switch them to
+  action 1 (request 19) on 0x607 / 0x608 / 0x609. Servbot 1 then takes
+  action 2 and walks off ((5210,-984) -> (4510,-1240) by frame 1140,
+  heading for (-6083,-781)).
+- Flags: 0x607 / 0x608 / 0x609 pulses, 0x60E, 0x606, then 0x5 and 0x38C
+  (frame 1491). Set 1 replaces set 0.
+As in run8b, the event ends before a Servbot reaches its point, so 0x61A..0x61C
+/ 0x61D / 0x61E are not set (CANDIDATE: timing-dependent; the oracle set
+0x61C / 0x61E with slower message advances).
+Still open: the Servbot face byte +0x110 is not drawn; sounds play without
+position; Tron's actions 2 and 3 are not reached in this event.
