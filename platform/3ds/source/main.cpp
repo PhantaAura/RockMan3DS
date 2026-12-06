@@ -5420,6 +5420,14 @@ int main() {
             catch(const std::exception&){}
             hardware_test_trace("# st05_profile,bound=%u,event12=%u",unsigned(bound),unsigned(ev12));
         }
+        // ST06 field objects (stages/st06/stage.l3sd).
+        if(g_stage==6) {
+            bool bound=false;
+            try{if(const auto blocks=l3::load_stage_data(read_binary(stage_path("stage.l3sd"),65536))){
+                l3::St03Event8Profile profile;if(l3::bind_field_profile(*blocks,l3::kSt06FieldProfile,profile)){session.bind_field_objects_profile(std::move(profile));bound=true;}}}
+            catch(const std::exception&){}
+            hardware_test_trace("# st06_profile,bound=%u",unsigned(bound));
+        }
         // ST09 field objects (stages/st09/stage.l3sd): set 0, the trapped man.
         if(g_stage==9) {
             bool bound=false;

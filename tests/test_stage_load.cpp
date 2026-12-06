@@ -59,6 +59,8 @@ int main() {
             "ST03 table (0x80100524)");
     require(stage_flow_addresses_us(5) && stage_flow_addresses_us(5)->area_count == 5 && stage_flow_addresses_us(5)->aux_ptr_table == 0x8012E1F4u,
             "ST05 table (0x80100ABC)");
+    require(stage_flow_addresses_us(6) && stage_flow_addresses_us(6)->area_count == 6 && stage_flow_addresses_us(6)->aux_ptr_table == 0x80122208u,
+            "ST06 table (0x80100600)");
     require(!stage_flow_addresses_us(1) && !stage_flow_addresses_us(7), "untraced stages have no table");
     require(stage_flow_addresses_us(4) && stage_flow_addresses_us(4)->area_count == 6 && stage_flow_addresses_us(0x0C)->area_count == 1 && stage_flow_addresses_us(9)->area_count == 9, "ST04 (six areas), ST09 (nine) and ST0C (one) traced");
 

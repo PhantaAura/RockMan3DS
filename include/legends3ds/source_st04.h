@@ -84,6 +84,8 @@ struct FieldProfileSpec {
 };
 // Stage 5 (S8): set table 0x80130668 (28 sets), NPC tables 0x8013106C / 0x80131128 / 0x80131194, class mask 0x8012D9C4.
 constexpr FieldProfileSpec kSt05FieldProfile{0x80130668u, 28, 0x8013106Cu, 0x80131128u, 0x80131194u, 0x8012D9C4u};
+// Stage 6 (S8b): set table 0x80123194 (8 sets), NPC tables 0x80124E7C / 0x80124F38 / 0x80124FA4, class mask 0x80121BD8.
+constexpr FieldProfileSpec kSt06FieldProfile{0x80123194u, 8, 0x80124E7Cu, 0x80124F38u, 0x80124FA4u, 0x80121BD8u};
 constexpr FieldProfileSpec kSt04FieldProfile{0x8010C010u, 58, 0x8010C6C0u, 0x8010C77Cu, 0x8010C7E8u, 0x8010A570u};
 bool bind_field_profile(const std::vector<StageDataBlock>& blocks, const FieldProfileSpec& spec, St03Event8Profile& out);
 

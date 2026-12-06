@@ -112,6 +112,16 @@ EXTRA_STAGES={
        'stage_data':['80130668:224','8012F464:3360','8013106C:112','80131128:64','80131194:112'],
        # Classes whose variant 0 (1F800058 table 0x8012D9C4) is the generic NPC 0x8010D400.
        'generic_npc':(0x8012D9C4,0x8010D400)},
+    # Stage 6 (City Hall plaza, S8b). Area 0 has story variants (ST06_00..00D); ST06_00
+    # (EBD 00A) stands in (CANDIDATE). Areas 1 and 4 carry ST06_02d.EBD; area 5 has no container.
+    6:{'container':'ST06.BIN','areas':('ST06_00.BIN','ST06_01.BIN','ST06_02.BIN','ST06_03.BIN','ST06_04.BIN',None),
+       'ebd':{0:r'..\EMBIN\ST06_00A.EBD',1:r'..\EMBIN\ST06_02d.EBD',2:r'..\EMBIN\ST06_02a.EBD',3:r'..\EMBIN\ST06_03.EBD',4:r'..\EMBIN\ST06_02d.EBD'},
+       # Events 0x0D (13, the plaza: 0x80101A60) and 0x0B (11, City Hall: 0x801012CC).
+       'events':(13,11),
+       # Stage init: 0x8001E4C4(0x801226A4, 0x801226AC + 8 * 0x800C1B62); flag 1 -> row 13, flag 2 -> row 12.
+       'door_locks':(0x801226A4,14,((1,13),(2,12))),
+       'stage_data':['80123194:64','801228AC:2180','80124E7C:112','80124F38:64','80124FA4:112'],
+       'generic_npc':(0x80121BD8,0x80109348)},
     # Stage 9 (the first ruin, S5): nine areas; the S5 scenes (oracle saves
     # m3_09..m3_11) all run in area 0 on ST09_00.BIN (4 KiB at 0x8016C000).
     # The other areas' containers are not identified yet (map data only).
