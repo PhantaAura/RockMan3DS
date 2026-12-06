@@ -87,3 +87,40 @@ struct St05Event12Step {
 St05Event12Step step_st05_event12_801052d8(St03Event8& ev, const St05Event12Profile& p, const St05Event12Inputs& in) noexcept;
 
 } // namespace l3
+
+namespace l3 {
+// ---- Event 0x0C's actors (S8a) ---------------------------------------------
+// Tron (class 0x28 v1, 0x80117344: init 0x80117380, tick 0x80117490, actions
+// 0x8013183C) and the Servbots (class 0 v5, 0x8010BBC0: init 0x8010BBFC, tick
+// 0x8010BD0C, actions 0x80130B08). The controllers write +9; the tick runs
+// action +9 with phase +0x0A, then 0x800322A8 on a changed request (+0xAC).
+enum class St05ActorKind : uint8_t { Tron, Servbot };
+struct St05Actor {
+    St05ActorKind kind = St05ActorKind::Tron;
+    uint8_t index_03 = 0;      // +3 (the Servbot's point / done flag 0x61A + n)
+    uint8_t phase_0a = 0;      // +0x0A
+    uint8_t request_ac = 0;    // +0xAC
+    uint8_t face_110 = 0;      // +0x110 (Servbot eyes: 7 / 9 / 10)
+    int16_t timer_36c = 0;     // +0x36C
+    int16_t speed_44 = 0;      // +0x44
+    uint16_t turn_64 = 0;      // +0x64
+};
+struct St05ActorInputs {
+    uint8_t action_09 = 0;
+    std::array<int16_t,3> self{};
+    uint16_t heading = 0;
+    uint16_t rand = 0;              // 0x8007FE50 (+0x36A, drawn every tick)
+    bool animation_finished = false;   // +0xA7 < 0
+    int8_t anim_a6 = 0;             // +0xA6
+    const std::array<int32_t,12>* angle_steps = nullptr;
+};
+struct St05ActorTick {
+    std::optional<int16_t> heading_add;
+    std::optional<int16_t> walk;          // 0x8002FEA4(work, +0x44, 0, 0)
+    std::optional<uint16_t> sound;        // 0x8001A008 273 (Tron) / 0x8001A050 215, 218 (Servbot)
+    std::optional<uint16_t> flag_set;     // 0x61A + +3
+    bool rand_used = false;
+};
+St05Actor make_st05_actor(St05ActorKind kind, uint8_t index_03) noexcept;
+St05ActorTick step_st05_actor(St05Actor& a, const St05ActorInputs& in) noexcept;
+} // namespace l3

@@ -2266,7 +2266,7 @@ void RuntimeSession::update_source_st02_event4_actors(const SourcePostWinProfile
 }
 void RuntimeSession::release_st03_objects() noexcept {
     for(auto& o:st03_objects_)o={};
-    st03_object_current_.fill(nullptr);st03_object_ticks_={};st09_trapped_={};st09_trapped_ticks_={};st03_s6_actors_={};st04_kids_={};
+    st03_object_current_.fill(nullptr);st03_object_ticks_={};st09_trapped_={};st09_trapped_ticks_={};st03_s6_actors_={};st04_kids_={};st05_actors_={};
 }
 void RuntimeSession::spawn_st03_object_set(uint8_t n){
     // 0x80103AB0(n): 0x8001EAE8 for each record of set n into its slot.
@@ -2289,7 +2289,11 @@ void RuntimeSession::spawn_st03_record(const St03ObjectRecord& r,int index){
         const bool trapped=stage_==9&&r.family==0x20&&r.object_class==0x13&&r.subtype==1;
         st09_trapped_[slot].reset();st09_trapped_ticks_[slot]={};
         // S6: Roll at the car (5 v6), Roll and the officer of event 0x61 (5 v7, 0x24 v5).
-        st03_s6_actors_[slot].reset();st04_kids_[slot].reset();
+        st03_s6_actors_[slot].reset();st04_kids_[slot].reset();st05_actors_[slot].reset();
+        // S8a: event 0x0C's Tron (class 0x28 v1) and Servbots (class 0 v5).
+        const bool st05_actor=stage_==5&&r.family==0x20&&((r.object_class==0x28&&r.subtype==1)||(r.object_class==0&&r.subtype==5));
+        if(st05_actor){st05_actors_[slot]=make_st05_actor(r.object_class==0x28?St05ActorKind::Tron:St05ActorKind::Servbot,r.byte_04);
+            st03_objects_[slot].w.flags_00|=2u;}
         if(stage_==3&&r.family==0x20){
             if(r.object_class==5&&r.subtype==6)st03_s6_actors_[slot]=make_st03_s6_actor(St03S6Kind::RollCar);
             else if(r.object_class==5&&r.subtype==7)st03_s6_actors_[slot]=make_st03_s6_actor(St03S6Kind::RollCard);
@@ -2317,7 +2321,7 @@ void RuntimeSession::spawn_st03_record(const St03ObjectRecord& r,int index){
         if(!same){
             st03_model_class_[slot]=r.object_class;
             budget+=m.decoded_bytes;m=decode_st03_npc_model(area_.ebd,r.object_class,budget,
-                trapped?std::vector<uint8_t>{20,21,2}:std::vector<uint8_t>{});
+                trapped?std::vector<uint8_t>{20,21,2}:st05_actor?std::vector<uint8_t>{2,16,17,18,19,33}:std::vector<uint8_t>{});
             budget-=std::min(budget,m.decoded_bytes);
         }
     }
@@ -2340,6 +2344,7 @@ void RuntimeSession::update_st03_objects(SourceRngService* rng){
         if(o.w.live&&st09_trapped_[i]){update_st09_trapped_man(i);continue;}
         if(o.w.live&&st03_s6_actors_[i]){update_st03_s6_actor(i);continue;}
         if(o.w.live&&st04_kids_[i]){update_st04_kid(i);continue;}
+        if(o.w.live&&st05_actors_[i]){update_st05_actor(i);continue;}
         if(!o.w.live||!(o.generic||o.scene_v1||o.car))continue;
         St03NpcInputs in;
         in.player_x=rds16w(player_,0x14);in.player_z=rds16w(player_,0x18);
@@ -2632,12 +2637,50 @@ void RuntimeSession::update_st05_event12(const RuntimeInputFrame& in){
         const auto t=step_st05_controller(st05_controllers_[k],f600);
         if(t.flag_clear){set_story_flag(*t.flag_clear,false);f600[*t.flag_clear-0x600]=false;}
         auto& o=st03_objects_[k];
-        if(t.object_action&&o.w.live){o.w.state_09=*t.object_action;o.w.sub_0a=0;o.w.byte_0b=0;}   // +9 = n, +0x0A (h) = 0
+        if(t.object_action&&o.w.live){o.w.state_09=*t.object_action;o.w.sub_0a=0;o.w.byte_0b=0;if(st05_actors_[k])st05_actors_[k]->phase_0a=0;}   // +9 = n, +0x0A (h) = 0
         if(t.release_object&&o.w.live){o={};st03_object_current_[k]=nullptr;}   // 0x80105E2C
         if(t.flag_set)set_story_flag(*t.flag_set,true);
     }
     for(uint16_t n=0x619;n<=0x61C;++n)set_story_flag(n,false);
     st03_event8_step_=step;
+}
+void RuntimeSession::update_st05_actor(size_t i){
+    // Tron 0x80117490 / Servbot 0x8010BD0C (state 1): rand into +0x36A, action +9,
+    // then 0x800322A8 on a changed request else 0x80032488 (source_st05_s8.h).
+    auto& o=st03_objects_[i];auto& a=*st05_actors_[i];auto& t=st03_object_ticks_[i];
+    const uint8_t before=a.request_ac;
+    St05ActorInputs in;
+    in.action_09=o.w.state_09;
+    in.self=o.w.raw_14;in.heading=o.w.rot_54[1];
+    st03_npc_seed_=st03_npc_seed_*1103515245u+12345u;in.rand=uint16_t((st03_npc_seed_>>16)&0x7FFFu);   // CANDIDATE: local seed
+    in.animation_finished=!st03_object_current_[i]||int8_t(st03_object_cursor_[i].opaque_a7)<0;
+    in.anim_a6=int8_t(st03_object_cursor_[i].opaque_a6);
+    in.angle_steps=actor_angle_steps_;
+    const auto x=step_st05_actor(a,in);
+    o.w.sub_0a=a.phase_0a;
+    if(x.heading_add)o.w.rot_54[1]=uint16_t((o.w.rot_54[1]+uint16_t(*x.heading_add))&0xFFFu);
+    if(x.walk&&reference_tables_){
+        const auto d=reference_player_motion_delta(*reference_tables_,o.w.rot_54[1],*x.walk,0,0);
+        const std::array<int32_t,3> dv{{d.dx_fixed,d.dy_fixed,d.dz_fixed}};
+        for(size_t c=0;c<3;++c){o.w.fixed_1c[c]=int32_t(uint32_t(o.w.fixed_1c[c])+uint32_t(dv[c]));o.w.raw_14[c]=reference_fixed_to_short_80030150(o.w.fixed_1c[c]);}
+    }
+    if(x.sound)(void)enqueue_source_audio_8001a008(source_audio_queue_,*x.sound,0,0);   // 215/218 are 0x8001A050 (CANDIDATE: flat)
+    if(x.flag_set)set_story_flag(*x.flag_set,true);
+    const bool changed=a.request_ac!=before||!st03_object_current_[i];
+    if(changed)t.anim_request=a.request_ac;
+    t.anim_advance=!t.anim_request;
+    const auto& bank=st03_object_models_[i].bank;
+    if(t.anim_request){
+        o.w.pose_ac=*t.anim_request;
+        st03_object_current_[i]=bank?find_actor_animation_request(*bank,*t.anim_request):nullptr;
+        if(st03_object_current_[i]&&actor_sequence_reset(st03_object_cursor_[i],st03_object_current_[i]->sequence.records.data(),
+            st03_object_current_[i]->sequence.records.size())!=ActorSequenceStatus::SourceBackedPartial)st03_object_current_[i]=nullptr;
+    }
+    else if(st03_object_current_[i]){
+        const auto& r=st03_object_current_[i]->sequence.records;
+        if(actor_sequence_step(st03_object_cursor_[i],r.data(),r.size()).status!=ActorSequenceStatus::SourceBackedPartial)
+            st03_object_current_[i]=nullptr;
+    }
 }
 void RuntimeSession::update_st09_trapped_man(size_t i){
     // 0x80107E54 (state 1) around action 0 (0x801080B8): previous request,

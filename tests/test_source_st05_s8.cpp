@@ -45,6 +45,24 @@ int main() {
     // Tron (controller 0) takes 0x606 three times here: +9 = 1, 0, 2.
     int tron = 0; for (auto& a : actions) if (a.first == 0) ++tron;
     CHECK(tron == 3);
+    // A Servbot (+3 = 1) told to walk off (action 2) reaches (1659, -1, -315) and sets 0x61B.
+    {
+        std::array<int32_t,12> steps{}; for (size_t i = 0; i < steps.size(); ++i) steps[i] = int32_t(i * 40);
+        auto sb = make_st05_actor(St05ActorKind::Servbot, 1);
+        St05ActorInputs ai; ai.action_09 = 2; ai.self = {{1659, -1, -900}}; ai.angle_steps = &steps;
+        std::optional<uint16_t> done; int walked = 0;
+        for (int fr = 0; fr < 400 && !done; ++fr) {
+            const auto t = step_st05_actor(sb, ai);
+            if (t.heading_add) ai.heading = uint16_t((ai.heading + *t.heading_add) & 0xFFF);
+            if (t.walk) { ++walked; ai.self[2] = int16_t(ai.self[2] + 8); }   // stand-in for 0x8002FEA4 toward +z
+            if (t.flag_set) done = t.flag_set;
+        }
+        CHECK(sb.request_ac == 0 && walked > 0 && done == 0x61B);
+        auto tron = make_st05_actor(St05ActorKind::Tron, 0);
+        St05ActorInputs ti; ti.action_09 = 1;
+        step_st05_actor(tron, ti); CHECK(tron.request_ac == 17);
+        ti.animation_finished = true; ti.rand = 5; step_st05_actor(tron, ti); CHECK(tron.request_ac == 0 && tron.timer_36c == 21);
+    }
     if (failures) { std::printf("%d failures\n", failures); return 1; }
     std::printf("source_st05_s8: ok\n");
     return 0;

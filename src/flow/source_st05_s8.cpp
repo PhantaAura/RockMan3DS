@@ -109,3 +109,95 @@ St05Event12Step step_st05_event12_801052d8(St03Event8& ev, const St05Event12Prof
 }
 
 } // namespace l3
+
+#include "legends3ds/class20_03_behavior.h"
+#include "legends3ds/source_angle.h"
+
+namespace l3 {
+namespace {
+constexpr std::array<int16_t,3> kTronTurnPoint{{5500, -1, -100}};   // 0x80131858
+constexpr std::array<int16_t,3> kTronExit{{1659, -1, -315}};        // 0x80131860
+struct ServbotPoint { std::array<int16_t,3> p; uint16_t turn; };
+constexpr std::array<ServbotPoint,3> kServbotExits{{                 // 0x80130B24
+    {{{-6083, -1, -781}}, 32}, {{{1659, -1, -315}}, 80}, {{{8159, -1, -265}}, 32}}};
+std::optional<int16_t> turn_to(const std::array<int16_t,3>& from, const std::array<int16_t,3>& to, uint16_t h, int16_t step,
+                               const std::array<int32_t,12>* steps) noexcept {
+    const auto a = source_heading_80031198(from[0], from[2], to[0], to[2], steps);
+    if (!a) return std::nullopt;
+    return class20_03_turn_step(uint16_t(*a), h, step);
+}
+bool near(const std::array<int16_t,3>& a, const std::array<int16_t,3>& b) noexcept {
+    const int32_t dx = a[0] - b[0], dz = a[2] - b[2];
+    return dx * dx + dz * dz < 2048;
+}
+} // namespace
+
+St05Actor make_st05_actor(St05ActorKind kind, uint8_t index_03) noexcept {
+    St05Actor a; a.kind = kind; a.index_03 = index_03;
+    return a;   // the inits (0x80117380 / 0x8010BBFC) request 0 and start state 1
+}
+
+St05ActorTick step_st05_actor(St05Actor& a, const St05ActorInputs& in) noexcept {
+    St05ActorTick out;
+    out.rand_used = true;   // +0x36A = 0x8007FE50() every tick
+    auto& ph = a.phase_0a;
+    if (a.kind == St05ActorKind::Tron) {
+        switch (in.action_09) {   // 0x8013183C
+        case 0: if (ph == 0) { ph = 1; a.request_ac = 0; } break;   // 0x801175E8
+        case 1:                                                     // 0x80117608
+            if (ph == 0) { ph = 1; a.request_ac = 17; }
+            else if (ph == 1) { if (in.animation_finished) { a.request_ac = 0; ph = 2; a.timer_36c = int16_t((in.rand & 31) + 16); } }
+            else if (ph == 2) { if (--a.timer_36c < 0) { a.request_ac = 17; ph = 1; } }
+            break;
+        case 2:                                                     // 0x801176C0
+            if (ph == 0) { if (in.animation_finished) { ph = 1; a.request_ac = 16; a.turn_64 = 30; } else break; }
+            if (ph == 1) {
+                const auto d = turn_to(in.self, kTronTurnPoint, in.heading, int16_t(a.turn_64), in.angle_steps);
+                if (d && *d != 0) out.heading_add = d; else if (d) ++ph;
+            }
+            break;
+        default:                                                    // 3: 0x8011777C
+            if (ph == 0) { ph = 1; a.request_ac = 18; a.timer_36c = 16; }
+            else if (ph == 1) { if (--a.timer_36c < 0) { a.request_ac = 1; a.speed_44 = 56; a.turn_64 = 32; ++ph; } }
+            else if (ph == 2) {
+                if (in.anim_a6 != 0) out.sound = 273;
+                if (const auto d = turn_to(in.self, kTronExit, in.heading, int16_t(a.turn_64), in.angle_steps)) out.heading_add = d;
+                out.walk = a.speed_44;
+                if (near(in.self, kTronExit)) { a.request_ac = 0; a.speed_44 = 0; ++ph; }
+            }
+            break;
+        }
+        return out;
+    }
+    switch (in.action_09) {       // Servbot, 0x80130B08
+    case 0:                                                         // 0x8010BE64 (blinking idle)
+        if (ph == 0) { ph = 1; a.face_110 = 9; a.request_ac = 0; a.timer_36c = 10; }
+        else if (ph == 1) { if (--a.timer_36c < 0) { a.face_110 = 10; a.timer_36c = 5; ph = 2; } }
+        else if (ph == 2) { if (--a.timer_36c < 0) { a.face_110 = 9; a.timer_36c = int16_t((in.rand & 63) + 16); ph = 1; } }
+        break;
+    case 1:                                                         // 0x8010BF3C
+        if (ph == 0) { ph = 1; a.request_ac = 19; a.face_110 = 10; }
+        else if (ph == 1 && in.animation_finished) { a.request_ac = 0; a.face_110 = 9; ph = 2; }
+        break;
+    case 2: {                                                       // 0x8010BFF8 (walk off)
+        const auto& pt = kServbotExits[a.index_03 < 3 ? a.index_03 : 0];
+        if (ph == 0) { ph = 1; a.request_ac = 2; a.speed_44 = 128; a.turn_64 = pt.turn; a.face_110 = 9; a.timer_36c = 10; break; }
+        if (ph != 1) break;
+        if (--a.timer_36c < 0) {
+            if (a.face_110 == 9) { a.face_110 = 10; a.timer_36c = 5; }
+            else { a.face_110 = 9; a.timer_36c = int16_t((in.rand & 31) + 16); }
+        }
+        if (in.anim_a6 != 0) out.sound = 215;
+        if (const auto d = turn_to(in.self, pt.p, in.heading, int16_t(a.turn_64), in.angle_steps)) out.heading_add = d;
+        out.walk = a.speed_44;
+        if (near(in.self, pt.p)) { a.request_ac = 0; a.speed_44 = 0; ++ph; out.flag_set = uint16_t(0x61A + a.index_03); }
+        break;
+    }
+    default:                                                        // 3: 0x8010BFA4
+        if (ph == 0) { ph = 1; a.request_ac = 33; out.sound = 218; a.face_110 = 7; }
+        break;
+    }
+    return out;
+}
+
+} // namespace l3

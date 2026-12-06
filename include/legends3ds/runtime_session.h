@@ -367,6 +367,7 @@ public:
     uint8_t st04_area0_state() const noexcept { return st04_area0_state_; }
     void bind_st05_event12_profile(St05Event12Profile p) noexcept { st05_event12_profile_=std::move(p); }
     const std::array<St05Controller,4>& st05_controllers() const noexcept { return st05_controllers_; }
+    const std::array<std::optional<St05Actor>,kSt03ObjectSlots>& st05_actors() const noexcept { return st05_actors_; }
     void bind_stage_door_locks(StageDoorLocks locks) noexcept { stage_door_locks_=std::move(locks); stage_door_locks_applied_=false; }
     const St03Event8& st03_event8() const noexcept { return st03_event8_; }
     const St03Event8Step& st03_event8_step() const noexcept { return st03_event8_step_; }
@@ -919,7 +920,9 @@ private:
     uint16_t st03_pressed_psx_mask_=0;
     std::optional<St05Event12Profile> st05_event12_profile_;   // S8a
     std::array<St05Controller,4> st05_controllers_{};          // 0x80137E18 slots 0..3
-    uint8_t st05_area0_state_=0;                               // 0x80106CCC byte +4
+    uint8_t st05_area0_state_=0;
+    std::array<std::optional<St05Actor>,kSt03ObjectSlots> st05_actors_{};   // event 0x0C's Tron / Servbots
+    void update_st05_actor(size_t i);                               // 0x80106CCC byte +4
     void update_st05_event12(const RuntimeInputFrame& in);   // 0x80100594's byte +5 (1 = not sneaking)
     void update_st04_kid(size_t i);
     void update_st03_s6_actor(size_t i);
