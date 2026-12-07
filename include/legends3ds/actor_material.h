@@ -9,13 +9,23 @@
 namespace l3 {
 constexpr size_t kActorMaterialEntryLimit = 64;
 constexpr uint64_t kActorMaterialDecodedLimit = 1024u * 1024u;
+// Optional rows (other class-0x20 actors, class-0x60 objects) are admitted only
+// while the cache stays inside the decoded budget the runtime preflight
+// enforces: 256x256 indices + an 8bpp palette per entry -> 15 entries.
+constexpr size_t kActorMaterialOptionalEntryLimit =
+    size_t(kActorMaterialDecodedLimit / (256u * 256u + 512u + 64u));
+static_assert(kActorMaterialOptionalEntryLimit == 15, "actor material optional cap");
 // Original CLUT/TPAGE bindings; no texture-name or palette substitution.
 uint32_t actor_material_word(const PbdTri& face);
 uint32_t actor_material_word(const PbdQuad& face);
 std::vector<uint32_t> collect_actor_material_words(const ActorMeshResource& resource);
 // Host-only load-time collection of the resource profiles already admitted by
 // ActorAreaRuntime. Unsupported actors are not assigned guessed material data.
-std::vector<uint32_t> collect_admitted_actor_material_words(const EbdDirectory& ebd);
+// also_resident: other words sharing the same cache (E0 objects, effects); the
+// optional rows are admitted only while the union stays within
+// kActorMaterialOptionalEntryLimit.
+std::vector<uint32_t> collect_admitted_actor_material_words(const EbdDirectory& ebd,
+    const std::vector<uint32_t>& also_resident = {});
 // ST00 E0/05 boxes and E0/08 targets/doors drawn by the native runtime: the
 // raw single-part material word of every (E0,5)/(E0,8) row, all three tiers.
 std::vector<uint32_t> collect_admitted_e0_object_material_words(const EbdDirectory& ebd);
