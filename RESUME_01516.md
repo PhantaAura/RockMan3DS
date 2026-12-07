@@ -48,22 +48,24 @@ One page. The full log of this checkpoint is in
   (STAGE_LOADING.md "S6 slice ready"). Next: S7, whose starting point is mapped
   (STAGE_LOADING.md "S7 starting point").
 
-## Render fidelity (claude/render-fidelity-01516-r2, 2026-12-06)
-- On main: class-0x60 attack pool draw (04bf547; Azahar r4 trace: drawn in
-  36/253 samples, 0 unported), attract Servbots + green quad (68d0762; Azahar
-  screenshots of areas 1-4 clean).
-- Slice ready: ST03 white path (4facce8): ST03's own negative-material table
-  (0x80114D08 / selector 0x80114F08, same 0x800371A0 call as ST00) cooked to
-  stages/st03/negative.l3nm; Azahar trace untextured batches 1 -> 0. Arm set
-  per area (c47b51d; ST03 trace set=2 drawn), sky layers (348c0e6; 126
-  packets drawn, 0 unresolved), diagnostics f3b0ddc/387f4a1, docs ebe8190.
-  Visual Azahar check of ST03 still wanted (screen access card timed out).
-- Camera: follow and R2-look cameras match the oracle (REAVERBOT_CAMERA_FIX.md,
-  00c6a35); vertical FOV 34.708 deg = H 384; no in-fight oracle sample yet.
-- Left: grey NPCs, corridor player not drawn, boss arms, effect token 8,
-  sfx 0x41 at game over.
-- Rule: never touch sdmc/3ds by hand (2026-12-06 a hand recovery raced s8 and
-  deleted Legends3DS); only tools/azahar_run.sh recovers.
+## Render fidelity (claude/render-fidelity-01516-r2, 2026-12-07)
+- On main: class-0x60 attack draw, attract Servbots, ST03 ground table (white
+  path), arm set per area, sky BG layers code, diagnostics.
+- Slice ready: grey NPCs = fdba022 + 285e9c9 together (actor cache admits all
+  class-0x20 rows, sized to the area's 32 GPU pages; Azahar: ST03 NPCs
+  textured, ST04 area 0 cache admitted).
+- Pushed, Azahar pending: boss arm 0d33d32 (oracle slot 3: one fist, limb 2);
+  tutorial C0 palette objects per area beb50a8 ("things flash" feedback).
+- Arm after the tutorial: correct (oracle saves: flag 3 clear on ST03 entry ->
+  mode 0, normal arm). FLAGS=3 diagnostic boots show set 2; not a bug.
+- ST03 sky still black: BG layer state/texels/palettes equal the oracle and
+  every layer row is sky blue/white, yet only a band shows above the trees.
+  51b0f55 (opaque alpha state) did not fix it. Next: a diagnostic build.
+- Next items: darker atmosphere (actors drawn WHITE_UNLIT_DIAGNOSTIC; compare
+  oracle frames), framing (confirm recomp native 4:3 first).
+- Azahar now shows a modal "run directly" notice each launch; the game does
+  not boot until it is clicked (needs screen access).
+- Rule: never touch sdmc/3ds by hand; only tools/azahar_run.sh recovers.
 
 ## Open, in order
 1. M1 release: death/continue bug (player keeps playing at 0 HP, invisible);

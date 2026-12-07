@@ -161,7 +161,7 @@
  },
  "branches_not_merged": {
   "claude/option-menu-b69b4f": "OPTION menu (message windows 0x80053B40, KAIFONT, settings 0x800C1B64..69); host 178/178, native PASS, Azahar OPTION->Close->NEW GAME",
-  "claude/render-fidelity-01516-r2": "Render fidelity: class-0x60 draw (04bf547, on main), attract ST02_00 page fix (68d0762, on main), ST03 ground-tile table (4facce8, white path), arm set per area, gameplay sky layers; host 198/198, native PASS (render4); Azahar traces: attract areas 1-4 OK, attacks drawn 36/253 samples, ST03 untextured 0, sky 126 drawn, arm set 2"
+  "claude/render-fidelity-01516-r2": "Render fidelity 2026-12-07: slice ready fdba022+285e9c9 (grey NPCs, Azahar ST03/ST04); pending Azahar: 0d33d32 boss arm, beb50a8 tutorial C0 palettes; ST03 sky open; host 198/198, native PASS (render9)"
  },
  "handoff": "RESUME_01516.md (one page); full log docs/archive/resume/RESUME_01516_log.md",
  "function_coverage": {
