@@ -2662,10 +2662,13 @@ void psx_draw_ot(bool semi, bool in_order = false) {
         configure_texenv_uv(textured);
         ++g_psx_stats.runs;
         if (!r.semi) {
-            if (in_order) {   // back to plain writes after a blended run
-                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
-                C3D_BlendingColor(0); C3D_AlphaTest(alpha_requested(), GPU_GREATER, 0);
-            }
+            // Plain writes for every opaque run: an opaque primitive draws its
+            // STP texels (alpha 0x80) too, so a threshold of 128 left by a
+            // blended run or an earlier opaque-only pass must not carry over
+            // (the ST03 sky, palette index 0 = 0xFE40, drew black).
+            C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+            C3D_BlendingColor(0); C3D_AlphaTest(alpha_requested(), GPU_GREATER, 0);
+            C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
             ++g_runtime_diag.draw_calls; g_submitted_vertices += uint32_t(r.count);
             C3D_DrawArrays(GPU_TRIANGLES, int(r.first), int(r.count));
             continue;
