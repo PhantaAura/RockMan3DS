@@ -1180,3 +1180,16 @@ S8d (stage 5, flag 2 set, flag 1 clear; not ported):
     at (2028,-1,5215).
 - Talk to Tron first (0x640), then the dog. Its sequence (table 0x801318D8,
   ten steps 0x80117FC4..0x8011A7C8; step 5 0x80118640) sets 0x641.
+
+### S8c in Azahar (run10a, 2026-12-07)
+Build pass-20261206-220234 (d1656c7), route stage6_s8c (diagnostic plaza boot
+at (518,-769,2319) with S8b's end flags).
+- Area 0's flag-2 path: 0x47 (frame 3), event 0x62.
+- Tron's line 18 and run, then the player's line 19 (frame 368, record 1).
+- The timeline ends (record 3), state 11, 0x3E2 (frame 690).
+These match oracle save m3_20 (0x2, 0x47, 0x3E2). Event 0x62's camera is the
+cooked 0x80124824.
+S8d note: Tron behind the pole lives in the family-0x40 pool (0x800C3580,
+1444-byte entries; loop 0x80017094 through hook 0x1F80005C = ST05 0x8012DB04).
+Class 9 v5 = 0x8011DDF8 (about 700 instructions). The dog 0x2A v0 = 0x801178EC
+with its sequence table 0x801318D8.
