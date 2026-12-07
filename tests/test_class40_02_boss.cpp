@@ -2,6 +2,7 @@
 // authored flat map: init, wait/turn/walk/charge/slam, hits, stagger, defeat
 // (flag 0x606) and release. Trig and angle values are authored, not retail.
 #include "legends3ds/class40_02_boss.h"
+#include "legends3ds/actor_runtime.h"
 #include <cassert>
 #include <cmath>
 #include <iostream>
@@ -34,7 +35,23 @@ int32_t dist2(const Class40_02State& s,const Class40_02Inputs& in){
 }
 }
 
+void arm_draws(){
+    // Oracle slot 3: arm 0 (limb 2, +0x0E 0x40) visible, arm 1 (limb 4, +0x0E 1)
+    // hidden; the boss descriptor disables parts 2 and 4 itself.
+    Class40_02State boss;
+    boss.arms[0].allocated=true;boss.arms[0].part_0d=2;boss.arms[0].flags_0e=0x40;boss.arms[0].scale_y_f8=0x2000;
+    boss.arms[1].allocated=true;boss.arms[1].part_0d=4;boss.arms[1].flags_0e=1;
+    ImportedActorPoseMatrices pose;pose.part_count=12;
+    for(size_t i=0;i<12;++i)pose.draw_enabled[i]=i!=2&&i!=4;
+    apply_class40_02_arm_draws(boss,pose);
+    assert(pose.draw_enabled[2]&&!pose.draw_enabled[4]);
+    assert(pose.world[2].m[5]==2.f&&pose.world[2].m[0]==1.f&&pose.world[2].m[10]==1.f);   // Y column doubled
+    assert(pose.world[4].m[5]==1.f);
+    boss.arms[0].allocated=false;ImportedActorPoseMatrices none;none.part_count=12;
+    apply_class40_02_arm_draws(boss,none);assert(!none.draw_enabled[2]);
+}
 int main(){
+    arm_draws();
     const auto r=refs();const auto map=floor_map();const auto st=steps();
     Class20_03MotionWorld world;world.map=&map;world.references=&r;world.bounds={-192,192,-192,192,-300,0};
     world.object_class=0x40;world.source_a6=0;
