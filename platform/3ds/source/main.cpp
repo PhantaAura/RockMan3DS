@@ -4735,8 +4735,12 @@ void rebuild_actor_materials(size_t area,uint64_t remaining) {
         const auto bytes=read_binary(stage_path(rel));
         const auto cache=l3::load_actor_material_cache(bytes,std::min(remaining,l3::kActorMaterialDecodedLimit));
         g_actor_materials.reserve(cache.entries.size());
+        size_t over_budget=0;
         for(const auto& e:cache.entries){
             if(!e.resolved)continue;
+            // A page past the area's GPU texture budget stays untextured on its
+            // own; the rest of the cache is kept (the cook sizes it to fit).
+            if(g_owned_texture_bytes>kAreaTextureLimit-kTexturePageBytes){++over_budget;continue;}
             GpuMaterial m;m.material_word=e.material_word;g_actor_materials.push_back(m);
             auto& owned=g_actor_materials.back();owned.texture_ready=upload_material_texture(&e,owned.texture);
         }
@@ -4745,6 +4749,7 @@ void rebuild_actor_materials(size_t area,uint64_t remaining) {
             static_cast<unsigned long>(area),static_cast<unsigned long>(g_actor_materials.size()),
             static_cast<unsigned long>(g_actor_materials.size()*kTexturePageBytes));
         boot_log(MML_BOOT_DATA,label);
+        if(over_budget){std::snprintf(label,sizeof(label),"actor_materials over_budget=%lu (untextured)",(unsigned long)over_budget);boot_log(MML_BOOT_DATA,label);}
     }catch(const std::exception& error){
         release_actor_materials();boot_log(MML_BOOT_DATA,error.what());
         boot_log(MML_BOOT_DATA,"actor texture optional cache rejected; flat gray fallback retained");

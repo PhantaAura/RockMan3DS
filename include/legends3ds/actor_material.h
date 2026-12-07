@@ -24,8 +24,11 @@ std::vector<uint32_t> collect_actor_material_words(const ActorMeshResource& reso
 // also_resident: other words sharing the same cache (E0 objects, effects); the
 // optional rows are admitted only while the union stays within
 // kActorMaterialOptionalEntryLimit.
+// optional_cap: a lower cap for the area (its GPU texture pages left after
+// terrain, player and background pages, see l3cook_actor_material_cache).
 std::vector<uint32_t> collect_admitted_actor_material_words(const EbdDirectory& ebd,
-    const std::vector<uint32_t>& also_resident = {});
+    const std::vector<uint32_t>& also_resident = {},
+    size_t optional_cap = kActorMaterialOptionalEntryLimit);
 // ST00 E0/05 boxes and E0/08 targets/doors drawn by the native runtime: the
 // raw single-part material word of every (E0,5)/(E0,8) row, all three tiers.
 std::vector<uint32_t> collect_admitted_e0_object_material_words(const EbdDirectory& ebd);

@@ -31,11 +31,12 @@ std::vector<uint32_t> collect_actor_material_words(const ActorMeshResource& reso
     return {words.begin(),words.end()};
 }
 std::vector<uint32_t> collect_admitted_actor_material_words(const EbdDirectory& ebd,
-    const std::vector<uint32_t>& also_resident) {
+    const std::vector<uint32_t>& also_resident, size_t optional_cap) {
     std::set<uint32_t> words;
+    const size_t cap=optional_cap<kActorMaterialOptionalEntryLimit?optional_cap:kActorMaterialOptionalEntryLimit;
     const auto fits=[&](const std::set<uint32_t>& grown){
         auto all=grown;all.insert(also_resident.begin(),also_resident.end());
-        return all.size()<=kActorMaterialOptionalEntryLimit;
+        return all.size()<=cap;
     };
     for(size_t i=0;i<ebd.entries.size();++i){
         const auto& row=ebd.entries[i];

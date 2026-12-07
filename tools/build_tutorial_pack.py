@@ -779,8 +779,6 @@ def _cook_extra_stage(dat:Path,tools:Path,td:Path,runtime:Path,out:Path,manifest
             run(tools,'l3cook_player_material_cache',
                 pout/'body.l3model',pout/'head.l3model',pout/'right.l3model',pout/'left.l3model',pout/'feet.l3model',
                 mout/f'player_area_{area_index:02d}.l3mc',*sorted(pout.glob('*_set0.l3model')),*upload_prefix,area_container)
-            run(tools,'l3cook_actor_material_cache',sout/'ebd'/f'area_{area_index:02d}.l3ebd',
-                mout/f'actor_area_{area_index:02d}.l3mc',dat/'EXIT_SUP.BIN',*upload_prefix,area_container)
             # Background layers (sky): the area setup's 0x80022FD4 table (L3BG v4)
             # and the pages its tile words use, same upload order (CANDIDATE).
             if f'st{number:02x}' in cook_intro_bg.STAGES:
@@ -790,10 +788,23 @@ def _cook_extra_stage(dat:Path,tools:Path,td:Path,runtime:Path,out:Path,manifest
                     (sout/'bg'/f'area_{area_index:02d}.l3bg').write_bytes(bg_pkg)
                     bgw=work/f'bg_words_{area_index:02d}.txt'; bgw.write_text(''.join(f'{w:08x}\n' for w in bg_words))
                     run(tools,'l3cook_word_materials',mout/f'bg_area_{area_index:02d}.l3mc',bgw,*upload_prefix,area_container)
+            # Actor pages share the area's 32 GPU texture pages (kAreaTextureLimit)
+            # with terrain, player and background pages; uploaded after the first
+            # two and before the background (rebuild_actor_materials).
+            used=sum(_l3mc_count(mout/f'{k}area_{area_index:02d}.l3mc') for k in ('','player_','bg_'))
+            budget=['--page-budget',str(max(0,32-used))] if used else []
+            run(tools,'l3cook_actor_material_cache',sout/'ebd'/f'area_{area_index:02d}.l3ebd',
+                mout/f'actor_area_{area_index:02d}.l3mc',dat/'EXIT_SUP.BIN',*upload_prefix,area_container,*budget)
     manifest.setdefault('stages',{})[f'st{number:02x}']={'format':1,'status':'SOURCE_BACKED_PARTIAL',
         'areas':len(spec['areas']),'path':str(sout.relative_to(out)),
         'flow':'l3cook_st00_flow --stage (overlay area setup tables)',
         'not_cooked':['events/poll','conditional spawns','messages','music','BG sky']}
+
+def _l3mc_count(path):
+    """Entry count of a cooked L3MC cache (0 when absent or not a real cache)."""
+    try: b=path.read_bytes()
+    except OSError: return 0
+    return int.from_bytes(b[12:16],'little') if len(b)>=16 and b[:4]==b'L3MC' else 0
 
 def main():
     ap=argparse.ArgumentParser()
