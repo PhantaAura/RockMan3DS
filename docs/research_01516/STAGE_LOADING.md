@@ -1146,3 +1146,37 @@ Open (CANDIDATE):
 - Fades are not waited on.
 - The Mayor's and Barrell's own callbacks (class 0x25 / 0x14 v0x0B) are not
   ported; the talker gets request 8.
+
+### S8c (event 0x62) and the S8d map (2026-12-06)
+S8c (d1656c7):
+- Area 0's flag-2 path starts event 0x62 (0x801081B0) and sets 0x47.
+- The event spawns 0x801248E4 x4: Tron 0x28 v2 at (-1622,-769,527), the dog
+  0x2A v1 at (-1722,-769,527), and the two door guards.
+- Timeline 0x80124934: two holds, then 220 ticks with byte 1 = 2.
+- Player script 0x80107F24: target (518,-769,2319); e9 == 1 -> line 19;
+  0x8001D648(0x70003); 10 frames -> next record.
+- Tron 0x80113EA0 / the dog 0x801142A8: line 18 + sound 367 (Tron only);
+  run 512 for 160 frames; next record (Tron); on e9 == 2, line 20 (Tron) and
+  the second spot (490,-1,-4977 / -4877), run 320 for 222 frames, then
+  release.
+- State 11 releases the guards and sets 0x800989FC = 0, so the next area-0
+  pass spawns set 1 (0x47).
+Oracle saves read from the .pst (no oracle run):
+- m3_20_st06_tron_dog (plaza): 0x2, 0x47, 0x3E2 set; 0x605 cleared; locks:
+  only 0x7E5 (row 12 for flag 2).
+- m3_21_st05_gates_locked (stage 5): 0x7E1 / 2 / 3 / 5 / 8 locked = ST05 row
+  12 for flag 2, which the port's door-lock override already applies.
+S8d (stage 5, flag 2 set, flag 1 clear; not ported):
+- Area 0's update (0x80106CCC state 0) calls 0x801016F0, then waits in
+  state 1 for 0x641 or 0x642 -> event 5 (0x80101420; timelines 0x8012E740 /
+  0x8012E790, cameras 0x8012E4DC / 0x8012E60C), flag 1, door locks
+  (0x8001E4C4), release objects 1 / 2.
+- 0x801016F0 allocates two objects directly:
+  - Tron: 0x80031498, a second pool at 0x800C3580 (three entries), class 9
+    +4 = 5, at (1836,-1,5215). Her callback comes from that pool's own
+    class dispatch (not the family-0x20 row: class 9's v5 entry is 0). Read
+    next.
+  - The dog: 0x80031418 (the 0x8009F108 pool), class 0x2A v0 = 0x801178EC,
+    at (2028,-1,5215).
+- Talk to Tron first (0x640), then the dog. Its sequence (table 0x801318D8,
+  ten steps 0x80117FC4..0x8011A7C8; step 5 0x80118640) sets 0x641.
