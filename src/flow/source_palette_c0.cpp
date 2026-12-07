@@ -157,6 +157,19 @@ std::optional<size_t> spawn_source_c0_record_8002ed6c(SourceEventPhase5Pool<16,3
     return std::nullopt;
 }
 
+size_t respawn_area_c0_records(SourceEventPhase5Pool<16,36>& pool,
+    const std::array<uint8_t,20>* records, size_t count) noexcept {
+    for (size_t i = 0; i < 16; ++i) {
+        auto& slot = pool.slots[i];
+        slot.raw.fill(0); slot.known.fill(1); slot.raw[1] = uint8_t(0xC0 | i);
+    }
+    for (auto& used : pool.used) used = 0;
+    size_t spawned = 0;
+    for (size_t k = 0; k < count; ++k)
+        if ((records[k][1] & 0xE0u) == 0xC0u && spawn_source_c0_record_8002ed6c(pool, records[k])) ++spawned;
+    return spawned;
+}
+
 SourcePaletteC0Pass update_source_palette_c0_80017478(SourceEventPhase5Pool<16,36>& pool,
     SourcePaletteBuffer& buffer, const SourcePaletteC0Profile& profile) noexcept {
     SourcePaletteC0Pass out;

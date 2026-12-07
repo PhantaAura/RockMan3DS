@@ -2,6 +2,7 @@
 #include "legends3ds/source_palette_c0.h"
 #include <cstdio>
 #include <cstdlib>
+#include <vector>
 using namespace l3;
 namespace {
 void require(bool ok, const char* why) { if (!ok) { std::fprintf(stderr, "FAIL %s\n", why); std::exit(1); } }
@@ -13,7 +14,24 @@ SourceEventPhase5Pool<16,36> fresh_pool() {
 std::array<uint8_t,4> e(uint16_t index, uint8_t duration, uint8_t control) { return {{uint8_t(index), uint8_t(index >> 8), duration, control}}; }
 uint16_t rgb(int r, int g, int b) { return uint16_t(r | (g << 5) | (b << 10)); }
 }
+void area_respawn() {
+    // ST00 area 1's object list: C0/04 variants 0 and 1, then C0/21 (cooked
+    // st00.l3flow); a stale pool (area 0's C0/03 in slot 0) is reset first.
+    SourceEventPhase5Pool<16,36> pool;   // blank, as after a transition
+    std::vector<std::array<uint8_t,20>> recs(3);
+    recs[0] = {{0x01,0xC0,0x04,0x00}}; recs[1] = {{0x01,0xC0,0x04,0x01}};
+    recs[2] = {{0x01,0xC0,0x21,0x00}}; recs[2][11] = 0x80;
+    require(respawn_area_c0_records(pool, recs.data(), recs.size()) == 3, "three C0 records spawned");
+    require(pool.used[0] && *pool.used[0] == 0xE0000000u, "slots 0..2 used");
+    require(pool.slots[0].raw[2] == 4 && pool.slots[0].raw[3] == 0 && pool.slots[1].raw[3] == 1, "C0/04 variants kept");
+    require(pool.slots[2].raw[2] == 0x21 && pool.slots[2].raw[6] == 3, "C0/21 allocated, +6 = 3");
+    require(pool.slots[3].raw[1] == 0xC3 && pool.slots[3].raw[0] == 0, "free slots reset");
+    std::vector<std::array<uint8_t,20>> area0(1); area0[0] = {{0x01,0xC0,0x03,0x00}};
+    require(respawn_area_c0_records(pool, area0.data(), area0.size()) == 1 && *pool.used[0] == 0x80000000u && pool.slots[0].raw[2] == 3,
+            "re-entry replaces the pool");
+}
 int main() {
+    area_respawn();
     SourcePaletteC0Profile prof; prof.loaded = true;
     // sub3 v0: palettes at word 0x100 -> 0x110 (4 steps) -> loop to entry 0.
     prof.sub3[0].base_token = 0x80110000u; prof.sub3[0].count = 3;

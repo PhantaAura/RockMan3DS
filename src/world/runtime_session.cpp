@@ -213,6 +213,14 @@ bool RuntimeSession::transition_to_location(size_t id,RuntimeVec3i p,uint16_t ya
     source_fade_profile_.reset();source_fade_context_={};source_fade_intents_={};
     source_fade_callback_={};source_fade_endpoint_hold_.reset();
     source_effect_dispatch_lease_.invalidate();source_effect_dispatch_profile_.reset();source_prop_lift_profile_.reset();invalidate_source_prop_foreign_globals(source_prop_foreign_globals_);source_event_phase5_profile_.reset();source_event_phase5_context_={};source_event_phase5_resources_={};source_event_phase6_context_={};source_handoff_display_.reset();source_scene_actor40_initializer_globals_={};source_event_phase6_profile_.reset();
+    // The area loader spawns the new area's family-C0 palette objects
+    // (0x8002ED6C): tutorial areas 1-3 run C0/04 timelines on CLUT rows
+    // 48..51, area 4 a C0/01. Only ST00's C0 timelines are cooked.
+    if(stage_==0){std::array<std::array<uint8_t,20>,16> c0{};size_t n=0;
+        for(const auto& record:area_.flow.objects.records)
+            if((record.raw[1]&0xE0u)==0xC0u&&n<c0.size())
+                std::copy(record.raw.begin(),record.raw.begin()+20,c0[n++].begin());
+        (void)respawn_area_c0_records(source_event_phase5_context_.pool_c0,c0.data(),n);}
     invalidate_source_event_random_tape(source_scene_rng_tape_);source_scene_rng_constructor_admitted_=false;source_scene_rng_tape_status_=SourceEventRandomTapeStatus::Disabled;
     source_loop_snapshot_.reset();source_loop_snapshot_admitted_=false;source_loop_snapshot_status_=SourceLoopSnapshotStatus::Disabled;
     // Retained transport receipts and descriptors belong to the outgoing
