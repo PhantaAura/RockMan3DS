@@ -19,13 +19,13 @@ constexpr std::array<int16_t,3> kSt05Event12Target{{5654, -1, -1408}};   // 0x16
 
 // Area 0's update 0x80106CCC, state 0 (once 0x1FF is set). Flag 0x208 -> event
 // 0x50 (reported); flag 2 -> set 2 (flag 1: release objects 1 and 2; else the
-// Tron/dog trigger 0x801016F0 and state 1, reported); flag 5 -> set 1; none
+// Tron/dog trigger 0x801016F0 and state 1, S8d); flag 5 -> set 1; none
 // of them -> event 0x0C. 0x80107D68's flag-0x200 effect is reported.
 struct St05Area0Step {
     std::optional<uint8_t> object_set;
     std::optional<uint8_t> start_event;
     bool release_objects_1_2 = false;
-    bool tron_dog_unported = false;   // 0x801016F0 + state 1 (S8d)
+    bool spawn_tron_dog = false;      // 0x801016F0 + state 1 (S8d: source_st05_s8d.h)
     bool event_unported = false;      // event 0x50
 };
 template <class FlagFn>
@@ -37,7 +37,7 @@ St05Area0Step st05_area0_update_80106ccc(uint8_t& state_04, FlagFn flag) {
     if (flag(2)) {
         out.object_set = 2;
         if (flag(1)) out.release_objects_1_2 = true;
-        else { out.tron_dog_unported = true; state_04 = 1; }
+        else { out.spawn_tron_dog = true; state_04 = 1; }
         return out;
     }
     if (flag(5)) { out.object_set = 1; return out; }

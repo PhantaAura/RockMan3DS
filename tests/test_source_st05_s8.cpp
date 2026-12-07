@@ -16,7 +16,7 @@ int main() {
         uint8_t st = 0; auto a = st05_area0_update_80106ccc(st, flag);
         CHECK(a.start_event == 0x0C && st == 255);
         st = 0; on = {5}; a = st05_area0_update_80106ccc(st, flag); CHECK(a.object_set == 1 && !a.start_event);
-        st = 0; on = {2}; a = st05_area0_update_80106ccc(st, flag); CHECK(a.object_set == 2 && a.tron_dog_unported && st == 1);
+        st = 0; on = {2}; a = st05_area0_update_80106ccc(st, flag); CHECK(a.object_set == 2 && a.spawn_tron_dog && st == 1);
     }
     St05Event12Profile p; p.loaded = true;
     p.timeline.token = kSt05Event12Timeline; p.timeline.records = {{{0xFFFF0000u, 0x80105BF0u}}, {{0xFFu, 0u}}};

@@ -104,8 +104,14 @@ EXTRA_STAGES={
     # has no container.
     5:{'container':'ST05.BIN','areas':('ST05_00.BIN','ST05_01.BIN','ST05_02.BIN',None,'ST05_04.BIN'),
        'ebd':{0:r'..\EMBIN\ST05_00A.EBD',1:r'..\EMBIN\ST05_01a.EBD',2:r'..\EMBIN\ST05_02.EBD',4:r'..\EMBIN\ST05_04.EBD'},
-       # Event 0x0C (12): Tron briefs the Servbots (handler 0x80105220).
-       'events':(12,),
+       # Event 0x0C (12): Tron briefs the Servbots (handler 0x80105220); event 5 (S8d:
+       # Mega Man stops the dog, handler 0x80101420).
+       'events':(12,5),
+       # Area 0's story variant B (ST05_00B.BIN: EBD 00B with the dog, class 0x2A, and Tron
+       # behind the pole, family 0x40 class 9). The oracle saves show it once flag 2 is set
+       # (m3_21 / m3_24 / m3_25); cooked as ebd/area_00b.l3ebd and materials/actor_area_00b.l3mc
+       # (uploads: the base area container, then B's; CANDIDATE order).
+       'area_variants':{0:(('b','ST05_00B.BIN',r'..\EMBIN\ST05_00B.EBD'),)},
        # Stage init 0x80106B28: 0x8001E4C4(0x801309B4, 0x801309BC + 8 * 0x800C1B62); flag 1 -> row 13, flag 2 -> row 12.
        'door_locks':(0x801309B4,14,((1,13),(2,12))),
        # 0x80105C18's set table (28 sets) and records, ST05's generic NPC tables (ST03's bytes).
@@ -762,6 +768,14 @@ def _cook_extra_stage(dat:Path,tools:Path,td:Path,runtime:Path,out:Path,manifest
             mp.write_bytes(cp.read_bytes()[m.payload_start:m.payload_start+m.size])
             (sout/'messages').mkdir(exist_ok=True)
             run(tools,'l3cook_msg',mp,sout/'messages'/f'area_{area_index:02d}.l3msg')
+    for area_index,variants in spec.get('area_variants',{}).items():
+        for suffix,cname,ebd in variants:
+            cp=dat/cname
+            matches=[r for r in iter_resources(cp) if r.internal==ebd]
+            if len(matches)!=1 or matches[0].typ!=0: raise RuntimeError(f'{cname}: expected one type-0 {ebd}')
+            r=matches[0]; ep=work/f'ebd_{area_index:02d}{suffix}.bin'
+            ep.write_bytes(cp.read_bytes()[r.payload_start:r.payload_start+r.size])
+            run(tools,'l3cook_ebd',ep,hex(r.load),sout/'ebd'/f'area_{area_index:02d}{suffix}.l3ebd')
     if 'support_msg' in spec:
         sp=dat/spec['support_msg']
         msgs=[m for m in iter_resources(sp) if m.internal.lower().startswith('..\\mess\\') and m.internal.lower().endswith('.msg')]
@@ -786,6 +800,11 @@ def _cook_extra_stage(dat:Path,tools:Path,td:Path,runtime:Path,out:Path,manifest
                 mout/f'player_area_{area_index:02d}.l3mc',*upload_prefix,area_container)
             run(tools,'l3cook_actor_material_cache',sout/'ebd'/f'area_{area_index:02d}.l3ebd',
                 mout/f'actor_area_{area_index:02d}.l3mc',dat/'EXIT_SUP.BIN',*upload_prefix,area_container)
+        for area_index,variants in spec.get('area_variants',{}).items():
+            for suffix,cname,_ in variants:
+                run(tools,'l3cook_actor_material_cache',sout/'ebd'/f'area_{area_index:02d}{suffix}.l3ebd',
+                    mout/f'actor_area_{area_index:02d}{suffix}.l3mc',dat/'EXIT_SUP.BIN',*upload_prefix,
+                    dat/spec['areas'][area_index],dat/cname)
     manifest.setdefault('stages',{})[f'st{number:02x}']={'format':1,'status':'SOURCE_BACKED_PARTIAL',
         'areas':len(spec['areas']),'path':str(sout.relative_to(out)),
         'flow':'l3cook_st00_flow --stage (overlay area setup tables)',
