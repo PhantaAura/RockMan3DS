@@ -1125,3 +1125,24 @@ Event 0x0B (0x801012CC; spawns 0x8012271C / 0x80122730, the Mayor and
 Barrell; timelines 0x80122744 / 0x80122754) runs in City Hall and sets 0x2
 and 0x38B; 0x7E1 is cleared (M3_ROADMAP S8). Not read yet. The controllers
 0x80102388 kinds 0..2 are not read yet either.
+
+### S8b in Azahar (run9a, 2026-12-06)
+Build pass-20261206-145617 (fe066df), route stage6_s8b (diagnostic ST06 area 0
+boot in front of door guard 3, S8a's flags plus 0x5 / 0x38C).
+- A tap at frame 248: the guard's talk sets 0x605. Area 0 starts event 0x0D:
+  line 10, and the player walks to (600,-769,2100).
+- 0x607 pulse. The guard walks twice (two 0x608 pulses). Line 11 clears
+  0x7E1 (its own 0x9B). 0x604, then 0x38D (frame 760).
+- The area cut to stage 6 area 1 (City Hall). The area load reapplies the
+  door locks (0x7E1 set again), 0x1FF, then area 1 sets flag 2 and starts
+  event 0x0B: lines 12..18 (the trace shows 13, 14, 17, 18 at its sample
+  points). 0x38B at frame 2863.
+Checked against the oracle save m3_18_st06_cityhall_barrell (RAM read from the
+.pst, no oracle run): flags 0x2, 0x5, 0x38B, 0x38D, 0x605 set, 0x47 clear,
+and 0x7E1 set (re-locked by the City Hall load as in the port). Stage 6 area 1.
+Open (CANDIDATE):
+- Event 0x0B's camera programs (pointer table 0x80122894) are not cooked;
+  event 0x0D's camera runs.
+- Fades are not waited on.
+- The Mayor's and Barrell's own callbacks (class 0x25 / 0x14 v0x0B) are not
+  ported; the talker gets request 8.
