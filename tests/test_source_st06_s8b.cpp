@@ -57,6 +57,27 @@ int main() {
         if (s.base.ended) done = s.place_npcs && s.release11;
     }
     CHECK((m11 == std::vector<uint8_t>{12, 13, 14, 15, 16, 17, 18}) && done);
+    // Event 0x62: Tron's lines 18 / 20 around the player's 19, then the end.
+    {
+        St06EventProfile q; q.loaded98 = true;
+        q.t98.records = {{{0xFFFF0000u, 0x80107F1Cu}}, {{0xFFFF0100u, 0x80107F1Cu}}, {{0x00DC0200u, 0x80107F1Cu}}, {{0xFFu, 0u}}};
+        auto e98 = start_st03_s6_event(98);
+        St06Chaser tron{St06ChaserKind::Tron}, dog{St06ChaserKind::Dog};
+        St06EventInputs i98; i98.player_ready = true;
+        std::vector<uint8_t> m; bool spawned = false, ended = false, released = false;
+        for (int fr = 0; fr < 2000 && !ended; ++fr) {
+            const auto s = step_st06_event98_801081b0(e98, q, i98);
+            spawned |= s.spawn98; ended = s.base.ended; released = s.area_state_zero && (s.release98 & 0xC);
+            for (uint8_t i = 0; i < s.base.message_count; ++i) m.push_back(s.base.messages[i]);
+            if (!spawned) continue;
+            St06ChaserInputs ci; ci.event_e9 = e98.counters.e9;
+            const auto t = step_st06_chaser(tron, ci);
+            if (t.message) m.push_back(*t.message);
+            if (t.next_record) st03_event_next_record_8001f158(e98);
+            (void)step_st06_chaser(dog, ci);
+        }
+        CHECK((m == std::vector<uint8_t>{18, 19, 20}) && ended && released);
+    }
     if (failures) { std::printf("%d failures\n", failures); return 1; }
     std::printf("source_st06_s8b: ok\n");
     return 0;

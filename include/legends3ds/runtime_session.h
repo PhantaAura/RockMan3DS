@@ -926,6 +926,8 @@ private:
     std::array<std::optional<St05Actor>,kSt03ObjectSlots> st05_actors_{};   // event 0x0C's Tron / Servbots
     std::optional<St06EventProfile> st06_event_profile_;       // S8b
     std::array<std::optional<St06Guard>,kSt03ObjectSlots> st06_guards_{};
+    std::array<std::optional<St06Chaser>,kSt03ObjectSlots> st06_chasers_{};   // event 0x62's Tron / dog
+    void update_st06_chaser(size_t i);
     std::array<St06Controller,3> st06_controllers_{};
     uint8_t st06_area_state_=0;                                 // 0x80100804 / 0x80100924 byte +4
     std::optional<uint8_t> st06_talker_;                        // event 0x0B +0x0A

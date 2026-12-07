@@ -1948,6 +1948,7 @@ void RuntimeSession::update_st03_event8(const RuntimeInputFrame& in){
             const auto a0=st06_area0_update_80100804(st06_area_state_,[&](uint16_t f){return story_flag(f);});
             if(a0.object_set){st03_area1_object_set_=*a0.object_set;spawn_st03_object_set(*a0.object_set);}
             if(a0.flag_set)set_story_flag(*a0.flag_set,true);
+            if(a0.event98_unported&&st06_event_profile_&&st06_event_profile_->loaded98)st03_event8_=start_st03_s6_event(98);
             if(a0.guards_to_v3)for(size_t k:{size_t(3),size_t(4)}){
                 auto& o=st03_objects_[k];if(!o.w.live)continue;
                 o.w.byte_03=k==3?1:0;o.w.state_08=0;o.w.byte_0c=0;
@@ -2030,7 +2031,7 @@ void RuntimeSession::update_st03_event8(const RuntimeInputFrame& in){
     auto& ev=st03_event8_;
     if(stage_==3&&ev.active&&(ev.event==0x60||ev.event==0x61)){update_st03_s6_event(in);return;}
     if(stage_==5&&ev.active&&ev.event==0x0C){update_st05_event12(in);return;}
-    if(stage_==6&&ev.active&&(ev.event==13||ev.event==11)){update_st06_event(in);return;}
+    if(stage_==6&&ev.active&&(ev.event==13||ev.event==11||ev.event==98)){update_st06_event(in);return;}
     if(!ev.active||!st03_event8_profile_)return;
     St03Event8Step step;
     if(stage_==9){
@@ -2288,7 +2289,7 @@ void RuntimeSession::update_source_st02_event4_actors(const SourcePostWinProfile
 }
 void RuntimeSession::release_st03_objects() noexcept {
     for(auto& o:st03_objects_)o={};
-    st03_object_current_.fill(nullptr);st03_object_ticks_={};st09_trapped_={};st09_trapped_ticks_={};st03_s6_actors_={};st04_kids_={};st05_actors_={};st06_guards_={};
+    st03_object_current_.fill(nullptr);st03_object_ticks_={};st09_trapped_={};st09_trapped_ticks_={};st03_s6_actors_={};st04_kids_={};st05_actors_={};st06_guards_={};st06_chasers_={};
 }
 void RuntimeSession::spawn_st03_object_set(uint8_t n){
     // 0x80103AB0(n): 0x8001EAE8 for each record of set n into its slot.
@@ -2311,7 +2312,7 @@ void RuntimeSession::spawn_st03_record(const St03ObjectRecord& r,int index){
         const bool trapped=stage_==9&&r.family==0x20&&r.object_class==0x13&&r.subtype==1;
         st09_trapped_[slot].reset();st09_trapped_ticks_[slot]={};
         // S6: Roll at the car (5 v6), Roll and the officer of event 0x61 (5 v7, 0x24 v5).
-        st03_s6_actors_[slot].reset();st04_kids_[slot].reset();st05_actors_[slot].reset();st06_guards_[slot].reset();
+        st03_s6_actors_[slot].reset();st04_kids_[slot].reset();st05_actors_[slot].reset();st06_guards_[slot].reset();st06_chasers_[slot].reset();
         // S8a: event 0x0C's Tron (class 0x28 v1) and Servbots (class 0 v5).
         const bool st05_actor=stage_==5&&r.family==0x20&&((r.object_class==0x28&&r.subtype==1)||(r.object_class==0&&r.subtype==5));
         if(st05_actor){st05_actors_[slot]=make_st05_actor(r.object_class==0x28?St05ActorKind::Tron:St05ActorKind::Servbot,r.byte_04);
@@ -2343,7 +2344,8 @@ void RuntimeSession::spawn_st03_record(const St03ObjectRecord& r,int index){
         if(!same){
             st03_model_class_[slot]=r.object_class;
             budget+=m.decoded_bytes;m=decode_st03_npc_model(area_.ebd,r.object_class,budget,
-                trapped?std::vector<uint8_t>{20,21,2}:st05_actor?std::vector<uint8_t>{2,16,17,18,19,33}:std::vector<uint8_t>{});
+                trapped?std::vector<uint8_t>{20,21,2}:st05_actor?std::vector<uint8_t>{2,16,17,18,19,33}:
+                (stage_==6&&(r.object_class==0x28||r.object_class==0x2A))?std::vector<uint8_t>{2}:std::vector<uint8_t>{});
             budget-=std::min(budget,m.decoded_bytes);
         }
     }
@@ -2368,6 +2370,7 @@ void RuntimeSession::update_st03_objects(SourceRngService* rng){
         if(o.w.live&&st04_kids_[i]){update_st04_kid(i);continue;}
         if(o.w.live&&st05_actors_[i]){update_st05_actor(i);continue;}
         if(o.w.live&&st06_guards_[i]){update_st06_guard(i);continue;}
+        if(o.w.live&&st06_chasers_[i]){update_st06_chaser(i);continue;}
         if(!o.w.live||!(o.generic||o.scene_v1||o.car))continue;
         St03NpcInputs in;
         in.player_x=rds16w(player_,0x14);in.player_z=rds16w(player_,0x18);
@@ -2715,7 +2718,7 @@ void RuntimeSession::update_st06_event(const RuntimeInputFrame& in){
     e.start_pressed=(in.pressed_psx_mask&0x0008u)!=0;e.flag_604=story_flag(0x604);
     e.actors_ready=st03_objects_[0].w.live&&st03_objects_[1].w.live;
     const uint8_t id=ev.event;
-    const auto st=id==13?step_st06_event13_80101af4(ev,p,e):step_st06_event11_801012cc(ev,p,e);
+    const auto st=id==13?step_st06_event13_80101af4(ev,p,e):id==98?step_st06_event98_801081b0(ev,p,e):step_st06_event11_801012cc(ev,p,e);
     const auto& step=st.base;
     for(uint8_t i=0;i<st.flag_clear_count;++i)set_story_flag(st.flags_clear[i],false);
     if(step.player){
@@ -2732,6 +2735,12 @@ void RuntimeSession::update_st06_event(const RuntimeInputFrame& in){
     if(st.spawn11){spawn_st03_record(p.spawns11[0]);spawn_st03_record(p.spawns11[1]);
         for(size_t k:{size_t(0),size_t(1)})if(st03_objects_[k].w.live){st03_objects_[k].w.flags_00|=2u;st03_objects_[k].w.state_08=1;}}
     if(st.talker)st06_talker_=*st.talker;
+    if(st.spawn98)for(size_t k=0;k<4;++k){
+        spawn_st03_record(p.spawns98[k]);auto& o=st03_objects_[p.spawns98[k].slot];o.w.flags_00|=2u;
+        if(k<2)st06_chasers_[p.spawns98[k].slot]=St06Chaser{k==0?St06ChaserKind::Tron:St06ChaserKind::Dog};
+    }
+    if(st.release98)for(size_t k=0;k<4;++k)if(st.release98&(1u<<k)){const size_t sl=p.spawns98[k].slot;st03_objects_[sl]={};st06_chasers_[sl].reset();st03_object_current_[sl]=nullptr;}
+    if(st.area_state_zero)st06_area_state_=0;
     for(uint8_t m=0;m<step.message_count;++m){
         if(dialogue_.active)break;
         try{if(map_area_index_<message_banks_->size())start_source_tutorial_dialogue({uint16_t(map_area_index_),step.messages[m]});}catch(const std::exception&){}
@@ -2812,6 +2821,32 @@ void RuntimeSession::update_st06_guard(size_t i){
         if(actor_sequence_step(st03_object_cursor_[i],r.data(),r.size()).status!=ActorSequenceStatus::SourceBackedPartial)
             st03_object_current_[i]=nullptr;
     }
+}
+void RuntimeSession::update_st06_chaser(size_t i){
+    // Event 0x62's Tron (0x80113EA0) / dog (0x801142A8): action +9, walk +0x44 every tick.
+    auto& o=st03_objects_[i];auto& c=*st06_chasers_[i];
+    St06ChaserInputs in;in.fade_busy=false;in.window_open=dialogue_.active;in.event_e9=st03_event8_.counters.e9;
+    in.anim_a6=int8_t(st03_object_cursor_[i].opaque_a6);
+    st03_npc_seed_=st03_npc_seed_*1103515245u+12345u;in.rand=uint16_t((st03_npc_seed_>>16)&0x7FFFu);   // CANDIDATE: local seed
+    const auto x=step_st06_chaser(c,in);
+    if(x.message&&!dialogue_.active)try{if(map_area_index_<message_banks_->size())start_source_tutorial_dialogue({uint16_t(map_area_index_),*x.message});}catch(const std::exception&){}
+    if(x.sound)(void)enqueue_source_audio_8001a008(source_audio_queue_,*x.sound,0,0);
+    if(x.sound2)(void)enqueue_source_audio_8001a008(source_audio_queue_,*x.sound2,0,0);
+    if(x.next_record&&st03_event8_.active)st03_event_next_record_8001f158(st03_event8_);
+    if(x.teleport){o.w.raw_14=*x.teleport;for(size_t a=0;a<3;++a)o.w.fixed_1c[a]=int32_t(uint32_t(uint16_t((*x.teleport)[a]))<<16);o.w.rot_54[1]=0;}
+    if(x.walk&&reference_tables_){
+        const auto d=reference_player_motion_delta(*reference_tables_,o.w.rot_54[1],x.walk,0,0);
+        const std::array<int32_t,3> dv{{d.dx_fixed,d.dy_fixed,d.dz_fixed}};
+        for(size_t a=0;a<3;++a){o.w.fixed_1c[a]=int32_t(uint32_t(o.w.fixed_1c[a])+uint32_t(dv[a]));o.w.raw_14[a]=reference_fixed_to_short_80030150(o.w.fixed_1c[a]);}
+    }
+    if(x.released){o={};st06_chasers_[i].reset();st03_object_current_[i]=nullptr;return;}
+    // Request 2 from the init (0x800322A8(work, 2, 0)), then 0x80032488.
+    auto& t=st03_object_ticks_[i];const auto& bank=st03_object_models_[i].bank;
+    if(!st03_object_current_[i]&&bank){o.w.pose_ac=2;st03_object_current_[i]=find_actor_animation_request(*bank,2);
+        if(st03_object_current_[i])(void)actor_sequence_reset(st03_object_cursor_[i],st03_object_current_[i]->sequence.records.data(),st03_object_current_[i]->sequence.records.size());}
+    else if(st03_object_current_[i]){const auto& r=st03_object_current_[i]->sequence.records;
+        if(actor_sequence_step(st03_object_cursor_[i],r.data(),r.size()).status!=ActorSequenceStatus::SourceBackedPartial)st03_object_current_[i]=nullptr;}
+    t.anim_advance=true;
 }
 void RuntimeSession::update_st09_trapped_man(size_t i){
     // 0x80107E54 (state 1) around action 0 (0x801080B8): previous request,

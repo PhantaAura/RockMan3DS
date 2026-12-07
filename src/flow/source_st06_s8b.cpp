@@ -1,6 +1,7 @@
 #include "legends3ds/source_st06_s8b.h"
 #include "legends3ds/class20_03_behavior.h"
 #include "legends3ds/source_angle.h"
+#include "legends3ds/source_st03_s6.h"
 
 namespace l3 {
 namespace {
@@ -103,6 +104,23 @@ bool bind_st06_event(const SourceScenePackage& package, St06EventProfile& out) {
         const auto* t = package.timeline(kSt06Event13Timeline); const auto* c = package.camera(kSt06Event13Camera);
         if (!t || !c) return false;
         out.t13 = *t; out.c13 = *c; out.loaded13 = true; return true;
+    }
+    if (package.event == 98) {
+        const auto* t = package.timeline(kSt06Event98Timeline); const auto* c = package.camera(kSt06Event98Camera);
+        if (!t || !c) return false;
+        size_t n = 0;
+        for (const auto& sp : package.spawns) {
+            if (sp.token < kSt06Event98Spawns || sp.token >= kSt06Event98Spawns + 80 || (sp.token - kSt06Event98Spawns) % 20) continue;
+            auto& o = out.spawns98[(sp.token - kSt06Event98Spawns) / 20];
+            const auto& r = sp.bytes;
+            o.slot = r[0]; o.object_class = r[1]; o.subtype = r[2]; o.family = r[3]; o.byte_04 = r[4];
+            o.word_08 = {r[8], r[9], r[10], r[11]};
+            const auto s16 = [&](size_t i) { return int16_t(uint16_t(r[i] | (r[i + 1] << 8))); };
+            o.position = {s16(12), s16(14), s16(16)}; o.heading = uint16_t(r[18] | (r[19] << 8));
+            ++n;
+        }
+        if (n != 4) return false;
+        out.t98 = *t; out.c98 = *c; out.loaded98 = true; return true;
     }
     if (package.event == 11) {
         const auto* h = package.timeline(kSt06Event11HoldTimeline); const auto* t = package.timeline(kSt06Event11Timeline);
@@ -213,6 +231,89 @@ St06EventStep step_st06_event11_801012cc(St03Event8& ev, const St06EventProfile&
     }
     if (start_ok && in.start_pressed && sub < 20) {   // the skip
         out.fade = 9; out.base.skipped = true; sub = 20; ev.ticks |= 0x81u;
+    }
+    return out;
+}
+
+St06ChaserTick step_st06_chaser(St06Chaser& c, const St06ChaserInputs& in) noexcept {
+    St06ChaserTick out;
+    const bool tron = c.kind == St06ChaserKind::Tron;
+    const auto steps = [&] {
+        if (in.anim_a6 == 0) return;
+        out.sound = 274; if ((in.rand & 3) == 0) out.sound2 = 369;   // 0x8001A050 / 0x8001A008 (Tron); the dog: same ids
+    };
+    switch (c.action_09) {   // Tron 0x801003E4, the dog 0x801003F8
+    case 0:
+        if (in.fade_busy) break;
+        if (tron) { out.message = 18; out.sound = 367; }
+        ++c.action_09;
+        break;
+    case 1: if (!in.window_open) { c.speed_44 = 512; c.count_0c = 160; ++c.action_09; } break;
+    case 2:
+        if (--c.count_0c == 0) { if (tron) out.next_record = true; c.count_0c = 3; c.speed_44 = 0; ++c.action_09; }
+        if (tron) steps();
+        break;
+    case 3:
+        if (tron) steps();
+        if (in.event_e9 != 2) break;
+        if (tron) out.message = 20;
+        out.teleport = std::array<int16_t,3>{{490, -1, int16_t(tron ? -4977 : -4877)}};
+        c.speed_44 = 320; c.count_0c = 222; ++c.action_09;
+        break;
+    case 4:
+        if (--c.count_0c == 0) out.released = true;   // +8 = 2: the release state
+        steps();
+        break;
+    default: break;
+    }
+    out.walk = c.speed_44;
+    return out;
+}
+
+St06EventStep step_st06_event98_801081b0(St03Event8& ev, const St06EventProfile& p, const St06EventInputs& in) noexcept {
+    St06EventStep out;
+    if (!ev.active) return out;
+    if (!p.loaded98) { out.base.unsupported_scene = true; return out; }
+    auto& d = ev.byte_07;   // the player script's +0x0D (0x80107F24); +0x0E in countdown
+    const auto script = [&] {
+        switch (d) {   // 0x801001CC
+        case 0: { St03PlayerTarget t; t.position = {{518, -769, 2319}}; t.heading = 0; out.base.player = t;
+                  out.base.player_anim_448 = 48; ++d; break; }
+        case 1: if (ev.counters.e9 == 1) ++d; break;
+        case 2: msg(out.base, 19); out.base.player_anim_448 = 50; ++d; break;
+        case 3: if (!in.window_open) { out.cd_8001d648 = true; ev.countdown = 10; ++d; } break;
+        case 4: if (--ev.countdown == 0) { st03_event_next_record_8001f158(ev); ++d; } break;
+        default: break;
+        }
+    };
+    switch (ev.state) {   // 0x801001E4
+    case 0:
+        if (!in.player_ready) break;
+        reset_counters(ev); out.base.camera_reset_8001e6c0 = true;
+        ev.camera_program = &p.c98; ev.camera = {}; ev.timeline = &p.t98; ev.record = 0;
+        out.spawn98 = true; d = 0; ev.countdown = 0;
+        step_source_camera_program_8001ec0c(ev.camera, p.c98, ev.counters);
+        ++ev.state;
+        break;
+    case 1: case 2:
+        if (ev.state == 1) {
+            if (uint8_t(ev.timeline->records[ev.record][0]) == 0xFFu) ++ev.state;
+            if (in.start_pressed) ev.state = 10;
+        }
+        script();
+        step_source_camera_program_8001ec0c(ev.camera, p.c98, ev.counters);
+        (void)timeline_step_at_end(ev);
+        if (ev.state == 2) ev.state = 11;
+        break;
+    case 10:
+        out.base.skipped = true; out.release98 = 0x3; ++ev.state;   // 0x80053AA4, 0x8001D494, 0x8003697C; Tron, the dog
+        break;
+    case 11:
+        out.release98 = uint16_t(out.release98 | 0xC);              // the two guards
+        out.base.player_release = true; out.base.flag_8009395c = true;
+        ev.active = false; out.base.ended = true; out.area_state_zero = true;
+        break;
+    default: break;
     }
     return out;
 }

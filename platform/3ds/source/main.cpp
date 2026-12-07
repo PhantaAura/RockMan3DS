@@ -5429,6 +5429,7 @@ int main() {
             unsigned ev13=0,ev11=0;l3::St06EventProfile ep;
             try{l3::SourceScenePackage package;ev13=l3::load_source_scene_package(read_binary(stage_path("event13.l3cs"),l3::kSourceScenePackageMaxBytes),package)&&l3::bind_st06_event(package,ep);}catch(const std::exception&){}
             try{l3::SourceScenePackage package;ev11=l3::load_source_scene_package(read_binary(stage_path("event11.l3cs"),l3::kSourceScenePackageMaxBytes),package)&&l3::bind_st06_event(package,ep);}catch(const std::exception&){}
+            try{l3::SourceScenePackage package;if(l3::load_source_scene_package(read_binary(stage_path("event98.l3cs"),l3::kSourceScenePackageMaxBytes),package))(void)l3::bind_st06_event(package,ep);}catch(const std::exception&){}
             if(ev13||ev11)session.bind_st06_event_profile(std::move(ep));
             hardware_test_trace("# st06_profile,bound=%u,event13=%u,event11=%u",unsigned(bound),ev13,ev11);
         }

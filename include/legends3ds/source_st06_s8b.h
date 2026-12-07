@@ -95,6 +95,9 @@ struct St06EventProfile {
     SourceSceneTimeline t13, t11hold, t11;
     SourceSceneCameraProgram c13;
     std::array<St03ObjectRecord,2> spawns11{};
+    bool loaded98 = false;
+    SourceSceneTimeline t98; SourceSceneCameraProgram c98;
+    std::array<St03ObjectRecord,4> spawns98{};
 };
 bool bind_st06_event(const SourceScenePackage& package, St06EventProfile& out);
 
@@ -110,8 +113,30 @@ struct St06EventStep {
     std::optional<uint8_t> fade;             // 0x80017C30(n)
     std::optional<std::array<uint8_t,2>> area_cut;   // stage, area (0x800C356E / 0x356F)
     bool spawn11 = false, release11 = false, place_npcs = false;
+    bool spawn98 = false;                    // 0x801080D4: the four records
+    uint16_t release98 = 0;                  // bit k: release spawned object k (0x80031824)
+    bool area_state_zero = false;            // 0x800989FC = 0
+    bool cd_8001d648 = false;                // 0x8001D648(0x70003) (reported)
     std::optional<uint8_t> talker;           // event 0x0B +0x0A: 1 = the Mayor, 2 = Barrell (request 8 while a window is up)
 };
+// ---- Event 0x62 (S8c: the dog chases Tron) -------------------------------------
+// Handler 0x801081B0 (the 0x60-style shape); spawns 0x801248E4 x4 (Tron 0x28 v2,
+// the dog 0x2A v1, the two door guards); timeline 0x80124934 (two holds, then
+// 220 ticks with byte 1 = 2); player script 0x80107F24; Tron 0x80113EA0 and the
+// dog 0x801142A8 share one shape (Tron also speaks, screams and steps the timeline).
+constexpr uint32_t kSt06Event98Timeline = 0x80124934u, kSt06Event98Camera = 0x80124824u, kSt06Event98Spawns = 0x801248E4u;
+enum class St06ChaserKind : uint8_t { Tron, Dog };
+struct St06Chaser { St06ChaserKind kind = St06ChaserKind::Tron; uint8_t action_09 = 0; uint8_t count_0c = 0; int16_t speed_44 = 0; };
+struct St06ChaserInputs { bool fade_busy = false, window_open = false; uint8_t event_e9 = 0; int8_t anim_a6 = 0; uint16_t rand = 0; };
+struct St06ChaserTick {
+    std::optional<uint8_t> message; std::optional<uint16_t> sound, sound2;
+    bool next_record = false, released = false;
+    std::optional<std::array<int16_t,3>> teleport;   // +0x14 / +0x1C, heading 0
+    int16_t walk = 0;                                 // 0x8002FEA4(work, +0x44, 0, 0) every tick
+};
+St06ChaserTick step_st06_chaser(St06Chaser& c, const St06ChaserInputs& in) noexcept;
+St06EventStep step_st06_event98_801081b0(St03Event8& ev, const St06EventProfile& p, const St06EventInputs& in) noexcept;
+
 St06EventStep step_st06_event13_80101af4(St03Event8& ev, const St06EventProfile& p, const St06EventInputs& in) noexcept;
 St06EventStep step_st06_event11_801012cc(St03Event8& ev, const St06EventProfile& p, const St06EventInputs& in) noexcept;
 
