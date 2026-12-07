@@ -501,5 +501,13 @@ struct ImportedActorPoseMatrices {
 // translations go through the scaled parent rotation. Index0 children explicitly
 // copy the root transform. PS1 integer/GTE rounding remains a separate parity gate.
 ImportedActorPoseMatrices build_imported_actor_pose_matrices(const ImportedActorInstance& actor);
+// Tutorial boss arms (class 60/0A, update 0x801101F8 / 0x8011032C): the
+// boss descriptor disables its forearm parts 2 and 4 (draw control -1); each
+// arm object draws its limb +0x0D of the boss model (token = boss +0x88, part
+// +0xB2) with the limb matrix (+0x240 + limb*32), Y column scaled by the arm's
+// +0xF8, at the limb point (+0x180 + limb*8). An arm whose init left +0x0E bit 0
+// set never gets the visible bit (byte0 bit 1): parameter 1 draws only arm 0.
+// Oracle slot 3: slot 0 byte0 0x27 (limb 2, token 0x8016C284), slot 1 0x25.
+void apply_class40_02_arm_draws(const Class40_02State& boss, ImportedActorPoseMatrices& pose) noexcept;
 
 } // namespace l3

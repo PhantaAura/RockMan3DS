@@ -1779,7 +1779,9 @@ void draw_imported_actors_uv(const l3::ActorAreaRuntime& area) {
     configure_immediate_attributes_uv();
     for (const auto& actor : area.actors) {
         if (actor.source_released || actor.source_hidden || !actor.resource || !actor.pose) continue;
-        const auto pose=l3::build_imported_actor_pose_matrices(actor);
+        auto pose=l3::build_imported_actor_pose_matrices(actor);
+        // The boss's forearms are drawn by its class-60 arm objects (0x8011032C).
+        if (actor.source_area3_boss) l3::apply_class40_02_arm_draws(*actor.source_area3_boss, pose);
         if (psx_emit_class20(actor, pose)) continue;   // through the GP0 OT
         bool open=false,textured=false;uint32_t active_word=0;
         for (size_t i=0;i<pose.part_count;++i) {

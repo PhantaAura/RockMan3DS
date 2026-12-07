@@ -1752,4 +1752,13 @@ ImportedActorPoseMatrices build_imported_actor_pose_matrices(const ImportedActor
     }
     return out;
 }
+void apply_class40_02_arm_draws(const Class40_02State& boss, ImportedActorPoseMatrices& pose) noexcept {
+    for (const auto& arm : boss.arms) {
+        if (!arm.allocated || (arm.flags_0e & 1u) || arm.part_0d >= pose.part_count) continue;
+        auto& m = pose.world[arm.part_0d].m;
+        const float scale_y = float(arm.scale_y_f8) / 4096.0f;   // ScaleMatrix: column 1
+        m[1] *= scale_y; m[5] *= scale_y; m[9] *= scale_y;
+        pose.draw_enabled[arm.part_0d] = true;
+    }
+}
 } // namespace l3
