@@ -103,8 +103,17 @@ cp "$B/dspfirm.cdc" "$D/" 2>/dev/null
 
 # 4. Run with a cap; stop on the end marker or when the trace stops growing.
 mkdir -p "$OUT"
-${AZAHAR:-/Applications/Azahar.app/Contents/MacOS/azahar} -w "$D/Legends3DS.3dsx" > "$OUT.azahar.log" 2>&1 &
-PID=$!
+if [ -n "${AZAHAR:-}" ]; then
+    "$AZAHAR" -w "$D/Legends3DS.3dsx" > "$OUT.azahar.log" 2>&1 &
+    PID=$!
+else
+    # Launch through the .app bundle: running Contents/MacOS/azahar directly makes
+    # Azahar show a modal "executable is being run directly" notice that blocks boot.
+    open -n -a /Applications/Azahar.app --stdout "$OUT.azahar.log" --stderr "$OUT.azahar.log" --args -w "$D/Legends3DS.3dsx"
+    PID=""
+    for _ in $(seq 1 30); do PID=$(pgrep -n -x azahar) && break; sleep 1; done
+    [ -n "$PID" ] || { echo "Azahar did not start"; restore; release; exit 3; }
+fi
 MAXN=$(( ${MAXMIN:-15} * 12 )); last=-1; still=0; n=0
 while kill -0 $PID 2>/dev/null && [ $n -lt $MAXN ]; do
     sleep 5; n=$((n + 1))
