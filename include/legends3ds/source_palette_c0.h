@@ -56,6 +56,12 @@ bool load_source_palette_bank(const std::vector<uint8_t>& bytes, SourcePaletteBu
 // Returns the slot, or nothing when the pool is full or its owners unknown.
 std::optional<size_t> spawn_source_c0_record_8002ed6c(SourceEventPhase5Pool<16,36>& pool,
     const std::array<uint8_t,20>& record) noexcept;
+// Area load: 0x8002E88C's C0 pool reset (16 slots, +1 = 0xC0 | i, used = 0)
+// followed by 0x8002ED6C for every family-C0 record of the area's object list
+// (raw[1] & 0xE0 == 0xC0). Returns the records spawned.
+// Allocation-free (called after an area transition has committed).
+size_t respawn_area_c0_records(SourceEventPhase5Pool<16,36>& pool,
+    const std::array<uint8_t,20>* records, size_t count) noexcept;
 
 struct SourcePaletteC0Pass {
     uint8_t updated = 0, released = 0, held = 0;
