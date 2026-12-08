@@ -2130,6 +2130,18 @@ void RuntimeSession::update_st03_event8(const RuntimeInputFrame& in){
                 }
             }
         }
+        else if(map_area_index_==1&&!st03_event8_.active&&!st05_event6_.ev.active&&st05_area1_state_>=2){
+            // S10: area 1 states 2..5 (0x80106E38).
+            const auto a1=st05_area1_late_80106e38(st05_area1_state_,[&](uint16_t f){return story_flag(f);});
+            if(a1.flag_set)set_story_flag(*a1.flag_set,true);
+            const auto row=[&](size_t r){if(stage_door_locks_&&stage_door_locks_->rows.size()>r)
+                source_door_locks_8001e4c4(stage_door_locks_->doors,stage_door_locks_->rows[r],[&](uint16_t f,bool v){set_story_flag(f,v);});};
+            if(a1.door_row_14)row(14);
+            if(a1.door_row_15)row(15);
+            if(a1.object_set){st03_area1_object_set_=*a1.object_set;spawn_st03_object_set(*a1.object_set);}
+            if(a1.start_event6&&st05_event6_profile_&&st05_event6_profile_->loaded){st05_event6_={};st05_event6_.ev.active=true;st05_event6_.ev.event=6;}
+            // a1.event7_unported: event 7 follows the first Tron fight (out of 1.0 scope).
+        }
         else if(map_area_index_==1&&!st03_event8_.active){
             // S9: area 1's update 0x80106E38 (from 0x8001D990, only while no event is up).
             const auto a1=st05_area1_80106e38(st05_area1_state_,[&](uint16_t f){return story_flag(f);});
@@ -2242,6 +2254,7 @@ void RuntimeSession::update_st03_event8(const RuntimeInputFrame& in){
     if(stage_==5&&ev.active&&ev.event==0x0C){update_st05_event12(in);return;}
     if(stage_==5&&ev.active&&ev.event==5){update_st05_event5(in);return;}
     if(stage_==5&&ev.active&&ev.event==14){update_st05_event14(in);return;}
+    if(stage_==5&&st05_event6_.ev.active){update_st05_event6(in);return;}
     if(stage_==6&&ev.active&&(ev.event==13||ev.event==11||ev.event==98)){update_st06_event(in);return;}
     if(!ev.active||!st03_event8_profile_)return;
     St03Event8Step step;
@@ -3256,6 +3269,30 @@ void RuntimeSession::update_st05_dog(size_t i){
     in.turn_to_player=class20_03_turn_step(in.heading_to_player,in.heading,128);
     if(reference_tables_){in.rsin=reference_rsin_8007a060(*reference_tables_,in.heading_to_player);in.rcos=reference_rcos_8007a12c(*reference_tables_,in.heading_to_player);}
     apply_st05_s8d_tick(i,step_st05_dog(d,in));
+}
+void RuntimeSession::update_st05_event6(const RuntimeInputFrame& in){
+    // S10: event 6 (0x801017C4, source_st05_s10.h).
+    if(!st05_event6_profile_){st05_event6_.ev.active=false;return;}
+    St05Event6Inputs e;
+    if(st05_event6_.ev.state==0){const auto ready=source_player_event_ready_80042238(player_,source_event_byte_800c1b93_);e.player_ready=ready&&*ready;}
+    e.fade_busy=false;e.fade_done=true;   // CANDIDATE: 0x8001D838 / 0x8001D58C / 0x8001D878 are not waited on
+    e.start_pressed=(in.pressed_psx_mask&0x0008u)!=0;
+    const auto st=step_st05_event6_801017c4(st05_event6_,*st05_event6_profile_,e);
+    // st.spawn_records (family 0x40 ship / Tron, 0xE0, three Servbots 0x0C v6) are animated only by the
+    // record callbacks, which are not ported: not spawned (CANDIDATE).
+    if(st.sound_8001a008)(void)enqueue_source_audio_8001a008(source_audio_queue_,*st.sound_8001a008,0,0);
+    if(st.player_place){
+        for(size_t a=0;a<3;++a){wr32w(player_,0x428+a*4,int32_t(uint32_t(uint16_t(kSt05Event6Arrival[a]))<<16));wr16w(player_,0x438+a*2,uint16_t(kSt05Event6Arrival[a]));}
+        wr16w(player_,0x440,0);wr16w(player_,0x442,2048);wr16w(player_,0x444,0);
+        player_.bytes[0]=uint8_t(player_.bytes[0]|2u);player_.bytes[9]=uint8_t(player_.bytes[9]+1);player_.bytes[0xBD]=uint8_t(player_.bytes[0xBD]|0x10u);
+    }
+    if(st.player_release)source_player_event_release_80042314(player_);
+    if(st.ended){
+        set_story_flag(uint16_t(0x380u+6u),true);   // 0x8001D9F0: 0x386
+        // 0x801028D0(1): stage 5 area 1 again at (1024,-1,7136) heading 2048 (CANDIDATE: a same-area
+        // transition stands in for the loader). st.create_mech (S11's mech at (1024,-1,8448)) is not ported.
+        if(st.area_request)(void)transition_to_area(*st.area_request,{kSt05Event6Arrival[0],kSt05Event6Arrival[1],kSt05Event6Arrival[2]},2048);
+    }
 }
 void RuntimeSession::update_st05_event14(const RuntimeInputFrame& in){
     // S9: event 0x0E (0x80103A58) scene 1 and its tasks (source_st05_s9.h).

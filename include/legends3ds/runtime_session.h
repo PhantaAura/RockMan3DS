@@ -43,6 +43,7 @@
 #include "legends3ds/source_st05_s8d.h"
 #include "legends3ds/source_st03_s9.h"
 #include "legends3ds/source_st05_s9.h"
+#include "legends3ds/source_st05_s10.h"
 #include "legends3ds/source_st06_s8b.h"
 #include "legends3ds/source_stage_load.h"
 #include "legends3ds/source_tutorial_triggers.h"
@@ -373,6 +374,7 @@ public:
     void bind_st06_event_profile(St06EventProfile p) noexcept { st06_event_profile_=std::move(p); }
     void bind_st05_event5_profile(St05Event5Profile p) noexcept { st05_event5_profile_=std::move(p); }
     void bind_st05_event14_profile(St05Event14Profile p) noexcept { st05_event14_profile_=std::move(p); }
+    void bind_st05_event6_profile(St05Event6Profile p) noexcept { st05_event6_profile_=std::move(p); }
     // A story variant of a map area's EBD (ST05 area 0 = ST05_00B.EBD after flag 2): every
     // location on that map area, and the active one, takes it. Returns the locations changed.
     size_t replace_map_area_ebd(size_t map_area,const EbdDirectory& ebd);
@@ -971,6 +973,10 @@ private:
     std::array<std::optional<St05RollV3>,kSt03ObjectSlots> st05_roll_v3_{};
     void update_st05_event14(const RuntimeInputFrame& in);
     void update_st05_roll_v3(size_t i);
+    // S10 (source_st05_s10.h): area 1 states 2..5, event 6.
+    std::optional<St05Event6Profile> st05_event6_profile_;
+    St05Event6 st05_event6_{};
+    void update_st05_event6(const RuntimeInputFrame& in);
     void apply_st05_s8d_tick(size_t i,const St05S8dTick& x);
     void update_st05_event5(const RuntimeInputFrame& in);
     std::array<St06Controller,3> st06_controllers_{};

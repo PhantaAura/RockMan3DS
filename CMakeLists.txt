@@ -57,6 +57,7 @@ add_library(legends3ds_core STATIC
   src/flow/source_st05_s8d.cpp
   src/flow/source_st03_s9.cpp
   src/flow/source_st05_s9.cpp
+  src/flow/source_st05_s10.cpp
   src/flow/source_st06_s8b.cpp
     src/flow/source_stage_load.cpp
     src/world/source_scene_face.cpp
@@ -1366,6 +1367,10 @@ add_executable(test_source_st05_s9 tests/test_source_st05_s9.cpp)
 target_link_libraries(test_source_st05_s9 PRIVATE legends3ds_core)
 target_compile_options(test_source_st05_s9 PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
 add_test(NAME source_st05_s9 COMMAND test_source_st05_s9)
+add_executable(test_source_st05_s10 tests/test_source_st05_s10.cpp)
+target_link_libraries(test_source_st05_s10 PRIVATE legends3ds_core)
+target_compile_options(test_source_st05_s10 PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+add_test(NAME source_st05_s10 COMMAND test_source_st05_s10)
 
 add_executable(test_source_st06_s8b tests/test_source_st06_s8b.cpp)
 target_link_libraries(test_source_st06_s8b PRIVATE legends3ds_core)

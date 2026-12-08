@@ -5545,7 +5545,12 @@ int main() {
                 if(l3::load_source_scene_package(read_binary(stage_path("event14.l3cs"),l3::kSourceScenePackageMaxBytes),package)&&l3::bind_st05_event14(package,e)){
                     session.bind_st05_event14_profile(std::move(e));ev14=true;}}
             catch(const std::exception&){}
-            hardware_test_trace("# st05_profile,bound=%u,event12=%u,event5=%u,event14=%u",unsigned(bound),unsigned(ev12),unsigned(ev5),unsigned(ev14));
+            bool ev6=false;
+            try{l3::SourceScenePackage package;l3::St05Event6Profile e;
+                if(l3::load_source_scene_package(read_binary(stage_path("event6.l3cs"),l3::kSourceScenePackageMaxBytes),package)&&l3::bind_st05_event6(package,e)){
+                    session.bind_st05_event6_profile(std::move(e));ev6=true;}}
+            catch(const std::exception&){}
+            hardware_test_trace("# st05_profile,bound=%u,event12=%u,event5=%u,event14=%u,event6=%u",unsigned(bound),unsigned(ev12),unsigned(ev5),unsigned(ev14),unsigned(ev6));
         }
         // ST06 field objects (stages/st06/stage.l3sd).
         if(g_stage==6) {

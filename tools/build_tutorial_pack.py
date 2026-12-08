@@ -109,7 +109,7 @@ EXTRA_STAGES={
        'ebd':{0:r'..\EMBIN\ST05_00A.EBD',1:r'..\EMBIN\ST05_01a.EBD',2:r'..\EMBIN\ST05_02.EBD',4:r'..\EMBIN\ST05_04.EBD'},
        # Event 0x0C (12): Tron briefs the Servbots (handler 0x80105220); event 5 (S8d:
        # Mega Man stops the dog, handler 0x80101420).
-       'events':(12,5,14),
+       'events':(12,5,14,6),
        # Area 0's story variant B (ST05_00B.BIN: EBD 00B with the dog, class 0x2A, and Tron
        # behind the pole, family 0x40 class 9). The oracle saves show it once flag 2 is set
        # (m3_21 / m3_24 / m3_25); cooked as ebd/area_00b.l3ebd and materials/actor_area_00b.l3mc
