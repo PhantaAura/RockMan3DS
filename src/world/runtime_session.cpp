@@ -2530,6 +2530,7 @@ void RuntimeSession::release_st03_objects() noexcept {
     for(auto& o:st03_objects_)o={};
     st03_object_current_.fill(nullptr);st03_object_ticks_={};st09_trapped_={};st09_trapped_ticks_={};st03_s6_actors_={};st04_kids_={};st05_actors_={};st06_guards_={};st06_chasers_={};
     st05_pole_trons_={};st05_dogs_={};st03_roll_v2_={};st04_roll_v1_={};st05_roll_v3_={};st05_tanks_={};st05_tank_hit_targets_={};st05_tank_proxy_requests_.clear();st05_riders_={};st05_key_.reset();st05_key_pass_={};st05_shooter_=0;st05_bullets_.clear();st05_tron_slot_.reset();st05_dog_slot_.reset();st05_event_busy_=false;
+    st05_mech_.reset();st05_mech_slot_.reset();st05_mech_hit_targets_={};st05_mech_proxy_requests_.clear();
 }
 void RuntimeSession::spawn_st03_object_set(uint8_t n){
     // 0x80103AB0(n): 0x8001EAE8 for each record of set n into its slot.
@@ -2600,6 +2601,12 @@ void RuntimeSession::spawn_st03_record(const St03ObjectRecord& r,int index){
         }
         st03_static_pose_[slot].reset();
         const bool pole_tron=stage_==5&&r.family==0x40&&r.object_class==9;   // S8d: 0x801016F0's Tron (family 0x40 row)
+        const bool mech=stage_==5&&r.family==0x40&&r.object_class==0;          // S11: the mech (EBD 01c)
+        if(mech){
+            budget+=m.decoded_bytes;
+            m=decode_st03_npc_model(area_.ebd,0,budget,{0,2,3,4,8,9,10,16,17,18,19,32,64,65,66,67},0x40);
+            st03_model_class_[slot]=0xFF;budget-=std::min(budget,m.decoded_bytes);return;
+        }
         if(r.family!=0x20&&!pole_tron){budget+=m.decoded_bytes;m={};st03_model_class_[slot]=0xFF;return;}
         if(pole_tron){
             budget+=m.decoded_bytes;m=decode_st03_npc_model(area_.ebd,9,budget,{2,3,4,5,6,7,8,9,10},0x40);
@@ -2629,6 +2636,8 @@ void RuntimeSession::update_st03_objects(SourceRngService* rng){
     // The talk runner's block +0 clears once the talk's window closed.
     if(st03_talk_active_&&!dialogue_.active&&!save_screen_frames_&&!window_talk_open_)st03_talk_active_=false;
     st05_tank_proxy_requests_.clear();   // rebuilt by this frame's tank updates
+    st05_mech_proxy_requests_.clear();
+    if(stage_==5&&st05_mech_pending_){st05_mech_pending_=false;spawn_st05_mech();}
     struct RidersAfter{RuntimeSession* s;~RidersAfter(){if(s->stage_==5)s->update_st05_riders_and_key();}} riders_after{this};
     for(size_t i=0;i<st03_objects_.size();++i){
         auto& o=st03_objects_[i];auto& t=st03_object_ticks_[i];t={};
@@ -2643,6 +2652,7 @@ void RuntimeSession::update_st03_objects(SourceRngService* rng){
         if(o.w.live&&st03_roll_v2_[i]){update_st03_roll_v2(i);continue;}
         if(o.w.live&&st04_roll_v1_[i]){update_st04_roll_v1(i);continue;}
         if(o.w.live&&st05_roll_v3_[i]){update_st05_roll_v3(i);continue;}
+        if(o.w.live&&st05_mech_&&st05_mech_slot_&&*st05_mech_slot_==i){update_st05_mech(i);continue;}
         if(o.w.live&&st05_tanks_[i]){update_st05_tank(i);continue;}
         if(!o.w.live||!(o.generic||o.scene_v1||o.car))continue;
         St03NpcInputs in;
@@ -3435,6 +3445,104 @@ void RuntimeSession::update_st05_tank(size_t i){
             st03_object_current_[i]=nullptr;
     }
 }
+namespace {
+uint32_t mech_isqrt(uint32_t v) noexcept {
+    uint32_t r=0,b=1u<<30;while(b>v)b>>=2;
+    while(b){if(v>=r+b){v-=r+b;r=(r>>1)+b;}else r>>=1;b>>=2;}
+    return r;
+}
+} // namespace
+void RuntimeSession::spawn_st05_mech(){
+    // S11: 0x80031498 at event 6's end -> family 0x40 class 0 v0 (0x8011A9EC), state 0 (0x8011ADB4).
+    size_t slot=kSt03ObjectSlots;
+    for(size_t k=kSt03ObjectSlots;k-->0;)if(!st03_objects_[k].w.live){slot=k;break;}
+    if(slot==kSt03ObjectSlots)return;   // CANDIDATE: the large-actor table is separate in the original
+    St03ObjectRecord r;r.slot=uint8_t(slot);r.object_class=0;r.subtype=0;r.family=0x40;r.position=kSt05MechPos;
+    spawn_st03_record(r);
+    if(!st03_objects_[slot].w.live)return;
+    St05Mech m;
+    const std::array<int16_t,3> player{{rds16w(player_,0x14),rds16w(player_,0x16),rds16w(player_,0x18)}};
+    const auto st=init_st05_mech_8011adb4(m,0,0,int16_t(St05MechClass{}.life8),kSt05MechPos,player);
+    st05_mech_=m;st05_mech_slot_=slot;st05_mech_hit_targets_={};
+    auto& o=st03_objects_[slot];o.w.flags_00|=2u;o.w.rot_54[1]=uint16_t(m.heading&0xFFF);
+    o.w.raw_14=m.pos_14;o.w.fixed_1c=m.fixed_1c;
+    if(st.anim_request){
+        o.w.pose_ac=*st.anim_request;const auto& bank=st03_object_models_[slot].bank;
+        st03_object_current_[slot]=bank?find_actor_animation_request(*bank,*st.anim_request):nullptr;
+        if(st03_object_current_[slot]&&actor_sequence_reset(st03_object_cursor_[slot],st03_object_current_[slot]->sequence.records.data(),
+            st03_object_current_[slot]->sequence.records.size())!=ActorSequenceStatus::SourceBackedPartial)st03_object_current_[slot]=nullptr;
+    }
+}
+void RuntimeSession::update_st05_mech(size_t i){
+    // S11: the mech's tick (0x8011A9EC, source_st05_mech.h).
+    auto& o=st03_objects_[i];auto& m=*st05_mech_;
+    // Part points (+0x180 + 8 k) from the drawn pose (CANDIDATE: the float pose bridge stands in for the
+    // GTE writes). Without a pose, oracle m3_32's offsets from +0x14 at the fight's start stand in.
+    static constexpr std::array<std::array<int16_t,3>,14> kRest{{{{-4,-776,17}},{{-121,-645,-86}},{{-215,-521,-298}},
+        {{-239,-235,-389}},{{140,-645,-40}},{{301,-520,-206}},{{355,-234,-284}},{{-146,-638,59}},{{-325,-518,210}},
+        {{-386,-238,302}},{{114,-638,105}},{{229,-517,307}},{{257,-238,415}},{{-4,-776,17}}}};
+    std::array<std::array<int16_t,3>,14> part{};
+    for(size_t k=0;k<part.size();++k)for(size_t a=0;a<3;++a)part[k][a]=int16_t(m.pos_14[a]+kRest[k][a]);
+    {
+        const auto& md=st03_object_models_[i];
+        const ActorPoseResource* pose=(md.mesh&&md.bank&&st03_object_current_[i])?select_st02_event4_actor_pose(*md.bank,o.w.pose_ac,st03_object_cursor_[i]):nullptr;
+        if(pose){
+            const auto mx=build_st02_event4_actor_matrices(*md.mesh,*pose,o.w);
+            for(size_t k=0;k<part.size()&&k<mx.part_count;++k){
+                const auto w=player_pose_transform_point(mx.world[k],{0.f,0.f,0.f});
+                part[k]={{int16_t(std::lround(w.x)),int16_t(std::lround(w.y)),int16_t(std::lround(w.z))}};
+            }
+        }
+    }
+    St05MechInputs in;
+    in.player={{rds16w(player_,0x14),rds16w(player_,0x16),rds16w(player_,0x18)}};
+    in.body_180=part[0];
+    // 0x800B5558 (player +0x3A8): the player's position at y - 86 (oracle m3_32: (1391,-87,6436) for
+    // (1391,-1,6436); CANDIDATE for other poses).
+    in.player_point={{in.player[0],int16_t(in.player[1]-86),in.player[2]}};in.player_3aa=in.player_point[1];
+    {const int32_t dx=in.player[0]-m.pos_14[0],dy=in.player[1]-m.pos_14[1],dz=in.player[2]-m.pos_14[2];
+     in.dist_520=mech_isqrt(uint32_t(dx*dx)+uint32_t(dy*dy)+uint32_t(dz*dz));}   // CANDIDATE: +0x80 as the 3D distance^2
+    st03_npc_seed_=st03_npc_seed_*1103515245u+12345u;in.rand_442=uint16_t((st03_npc_seed_>>16)&0x7FFFu);   // CANDIDATE: local seed (0x8007FE50)
+    in.anim_done=!st03_object_current_[i]||int8_t(st03_object_cursor_[i].opaque_a7)<0;
+    in.anim_frame_a4=st03_object_cursor_[i].frame_a4;
+    in.player_life_6e=int16_t(hp_);
+    in.refs=reference_tables_?&*reference_tables_:nullptr;in.angle_steps=actor_angle_steps_;
+    // 0x8011DA0C reads last tick's proxy words (+0x450 + 16 k) at the top of the state-1 frame.
+    if(m.state_08==1&&(m.flags_440&2u)){
+        std::array<uint32_t,9> words{};for(size_t k=0;k<9;++k)words[k]=st05_mech_hit_targets_[k].packet_00;
+        const auto h=st05_mech_hit_8011da0c(m,words,St05MechClass{},m.air_74==1);
+        for(uint8_t k=0;k<h.sound_count;++k)queue_object_sound(h.sounds[k],m.pos_14);
+    }
+    for(auto& t:st05_mech_hit_targets_)t.packet_00=0;   // the frame zeroes the 9 words after its behaviour
+    const auto s=step_st05_mech(m,in);
+    o.w.raw_14=m.pos_14;o.w.fixed_1c=m.fixed_1c;o.w.rot_54[1]=uint16_t(m.heading&0xFFF);
+    if(s.sound)queue_object_sound(*s.sound,m.pos_14);
+    if(s.shot)queue_object_sound(s.shot->sound,m.pos_14);   // CANDIDATE: the item-class-1 shot itself is not spawned yet
+    if(s.defeated_660)set_story_flag(0x660,true);   // 0x8001DA8C(1632): area 1 state 4 takes it from here (outside 1.0)
+    if(s.released){o={};st05_mech_.reset();st05_mech_slot_.reset();st03_object_current_[i]=nullptr;return;}   // 0x8003187C
+    // 0x8011D830 while +0x440 bit 8: parts 3 / 6 / 9 / 12, then 2 / 5 / 8 / 11, then part 0 pushed 128 ahead.
+    if(m.flags_440&8u){
+        for(uint8_t k=0;k<8;++k)st05_mech_proxy_requests_.push_back({part[k<4?3u*k+3u:3u*(k-4u)+2u],k});
+        auto p0=part[0];
+        if(in.refs&&in.refs->scalar_quarter_known){
+            const int32_t a=int32_t(int16_t(m.heading))+2048;
+            p0[0]=int16_t(p0[0]+(reference_rsin_8007a060(*in.refs,a)>>5));p0[2]=int16_t(p0[2]+(reference_rcos_8007a12c(*in.refs,a)>>5));
+        }
+        st05_mech_proxy_requests_.push_back({p0,8});
+    }
+    const auto& bank=st03_object_models_[i].bank;
+    if(s.anim_request){
+        o.w.pose_ac=*s.anim_request;
+        st03_object_current_[i]=bank?find_actor_animation_request(*bank,*s.anim_request):nullptr;
+        if(st03_object_current_[i]&&actor_sequence_reset(st03_object_cursor_[i],st03_object_current_[i]->sequence.records.data(),
+            st03_object_current_[i]->sequence.records.size())!=ActorSequenceStatus::SourceBackedPartial)st03_object_current_[i]=nullptr;
+    }
+    else if(st03_object_current_[i]){
+        const auto& rr=st03_object_current_[i]->sequence.records;
+        if(actor_sequence_step(st03_object_cursor_[i],rr.data(),rr.size()).status!=ActorSequenceStatus::SourceBackedPartial)
+            st03_object_current_[i]=nullptr;
+    }
+}
 void RuntimeSession::update_st05_event6(const RuntimeInputFrame& in){
     // S10: event 6 (0x801017C4, source_st05_s10.h).
     if(!st05_event6_profile_){st05_event6_.ev.active=false;return;}
@@ -3455,8 +3563,11 @@ void RuntimeSession::update_st05_event6(const RuntimeInputFrame& in){
     if(st.ended){
         set_story_flag(uint16_t(0x380u+6u),true);   // 0x8001D9F0: 0x386
         // 0x801028D0(1): stage 5 area 1 again at (1024,-1,7136) heading 2048 (CANDIDATE: a same-area
-        // transition stands in for the loader). st.create_mech (S11's mech at (1024,-1,8448)) is not ported.
+        // transition stands in for the loader).
         if(st.area_request)(void)transition_to_area(*st.area_request,{kSt05Event6Arrival[0],kSt05Event6Arrival[1],kSt05Event6Arrival[2]},2048);
+        // State 6 step 2: 0x80031498 allocates the mech (large actor, family 0x40 class 0 v0) at
+        // kSt05MechPos. It is created on the next object update, after main swaps in EBD 01c.
+        if(st.create_mech)st05_mech_pending_=true;
     }
 }
 void RuntimeSession::update_st05_event14(const RuntimeInputFrame& in){

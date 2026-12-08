@@ -114,7 +114,10 @@ EXTRA_STAGES={
        # behind the pole, family 0x40 class 9). The oracle saves show it once flag 2 is set
        # (m3_21 / m3_24 / m3_25); cooked as ebd/area_00b.l3ebd and materials/actor_area_00b.l3mc
        # (uploads: the base area container, then B's; CANDIDATE order).
-       'area_variants':{0:(('b','ST05_00B.BIN',r'..\EMBIN\ST05_00B.EBD'),)},
+       # Area 1's variant C (ST05_01C.BIN: EBD 01c with the mech, family 0x40 class 0, and Tron, class 9;
+       # textures BS0900 / BS0901): the S11 fight after event 6 (CANDIDATE selection rule, runtime side).
+       'area_variants':{0:(('b','ST05_00B.BIN',r'..\EMBIN\ST05_00B.EBD'),),
+                        1:(('c','ST05_01C.BIN',r'..\EMBIN\ST05_01c.EBD'),)},
        # Stage init 0x80106B28: 0x8001E4C4(0x801309B4, 0x801309BC + 8 * 0x800C1B62); flag 1 -> row 13, flag 2 -> row 12.
        'door_locks':(0x801309B4,14,((1,13),(2,12))),
        # 0x80105C18's set table (28 sets) and records, ST05's generic NPC tables (ST03's bytes).

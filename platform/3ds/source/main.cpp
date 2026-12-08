@@ -286,7 +286,8 @@ static uint8_t g_stage = 0;
 static int g_workshop_bank = -1;   // ST03: Roll's workshop message bank index (-1: none)
 static std::optional<l3::SourceStageCarry> g_stage_carry;
 // Stage 5 area 0's story variant (0 = the base EBD, 'b' = ST05_00B: oracle saves m3_21 / m3_24 / m3_25).
-static char g_area0_variant=0;
+// Story variants of an area's EBD / actor materials ('b' = ST05_00B, 'c' = ST05_01C; 0 = the base one).
+static std::array<char,8> g_area_variant{};
 static std::optional<l3::SourceStageArrival> g_stage_arrival;
 static l3::SourceGteRtpsState g_source_player_gte;
 static uint64_t g_actor_update_ordinal = 0;
@@ -4740,12 +4741,27 @@ l3::MaterialCache load_area_materials(size_t area, bool player, uint64_t remaini
     return l3::load_l3material_cache(bytes,false);
 }
 
+// Swaps in ebd/area_NN<v>.l3ebd for map area n (its actor materials follow through g_area_variant).
+bool apply_area_variant(l3::RuntimeSession& session,size_t area,char v) {
+    if(area>=g_area_variant.size())return false;
+    try{
+        char rel[48];std::snprintf(rel,sizeof(rel),"ebd/area_%02lu%c.l3ebd",static_cast<unsigned long>(area),v);
+        const auto p=stage_path(rel);
+        FILE* f=std::fopen(p.c_str(),"rb");if(!f)return false;std::fclose(f);
+        const size_t n=session.replace_map_area_ebd(area,l3::load_l3ebd_directory(read_binary(p),true));
+        g_area_variant[area]=v;
+        hardware_test_trace("# area_variant,stage=%u,area=%lu,variant=%c,locations=%lu",unsigned(g_stage),(unsigned long)area,v,(unsigned long)n);
+        return true;
+    }catch(const std::exception&){g_area_variant[area]=0;return false;}
+}
+
 void rebuild_actor_materials(size_t area,uint64_t remaining) {
     release_actor_materials();
     if(!actor_textures_requested()||!g_sidecars_bound)return;
     try{
         char rel[96];
-        if(area==0&&g_area0_variant)std::snprintf(rel,sizeof(rel),"materials/actor_area_00%c.l3mc",g_area0_variant);
+        if(area<g_area_variant.size()&&g_area_variant[area])
+            std::snprintf(rel,sizeof(rel),"materials/actor_area_%02lu%c.l3mc",static_cast<unsigned long>(area),g_area_variant[area]);
         else std::snprintf(rel,sizeof(rel),"materials/actor_area_%02lu.l3mc",static_cast<unsigned long>(area));
         const auto bytes=read_binary(stage_path(rel));
         const auto cache=l3::load_actor_material_cache(bytes,std::min(remaining,l3::kActorMaterialDecodedLimit));
@@ -5463,15 +5479,10 @@ int main() {
         }
         // Stage 5 area 0: ST05_00B (EBD 00B, the dog) loads once flag 2 is set (CANDIDATE rule from the
         // oracle saves: m3_16 without flag 2 has 00A; m3_21 / m3_24 / m3_25 with it have 00B).
-        g_area0_variant=0;
-        if(g_stage==5&&session.story_flag(2)){
-            try{
-                const auto p=stage_path("ebd/area_00b.l3ebd");
-                if(FILE* f=std::fopen(p.c_str(),"rb")){std::fclose(f);
-                    const size_t n=session.replace_map_area_ebd(0,l3::load_l3ebd_directory(read_binary(p),true));
-                    g_area0_variant='b';hardware_test_trace("# area_variant,stage=5,area=0,variant=b,locations=%lu",(unsigned long)n);}
-            }catch(const std::exception&){g_area0_variant=0;}
-        }
+        g_area_variant={};
+        if(g_stage==5&&session.story_flag(2))(void)apply_area_variant(session,0,'b');
+        // Stage 5 area 1: ST05_01C (EBD 01c: the mech and Tron) after event 6 (session.st05_area1_variant_c).
+        if(g_stage==5&&session.st05_area1_variant_c())(void)apply_area_variant(session,1,'c');
         auto player_track=l3::pbd_main_body_track_begin(animation,
             session.compat_player().bytes[0xAC], session.compat_player().bytes[0xA4]);
 
@@ -6820,6 +6831,9 @@ int main() {
                         if(g_autoplay.active&&!actor.source_hidden&&actor.subtype!=0x35)
                             g_autoplay_enemies.push_back({{int(xz[0]),int(xz[1])}});
                     }
+                    // Autoplay only: S11's mech is a fight target too.
+                    if(g_autoplay.active&&session.st05_mech()&&session.st05_mech()->life_6e>0)
+                        g_autoplay_enemies.push_back({{int(session.st05_mech()->pos_14[0]),int(session.st05_mech()->pos_14[2])}});
                     g_autoplay_boss_slam=boss_slam;
                     session.set_tutorial_class20_positions(std::move(live));
                 }
@@ -6856,6 +6870,25 @@ int main() {
                     session.set_field_enemies(std::move(enemies));
                 }
                 if(!g_game_over_freeze)session.tick(in,g_actor_rng.admitted()&&!g_source_scene_rng_replay?&g_actor_rng:nullptr);
+                // S11 trace: the mech's state on every behaviour / sub change and every 60 frames.
+                if(session.stage()==5){
+                    static uint32_t mech_key=0xFFFFFFFFu;
+                    if(const auto& mo=session.st05_mech()){
+                        const auto& m=*mo;
+                        const uint32_t key=(uint32_t(m.state_08)<<24)|(uint32_t(m.behaviour_09)<<16)|(uint32_t(m.sub_0a)<<8)|m.anim_ac;
+                        if(key!=mech_key||session.frame_counter()%60==0)
+                            hardware_test_trace("# st05_mech,frame=%lu,state=%u,behaviour=%u,sub=%u,anim=%u,pos=%d/%d/%d,heading=%u,life=%d,flags=%03x,zone=%u,target=%u,player_zone=%u,slot=%d",
+                                (unsigned long)session.frame_counter(),unsigned(m.state_08),unsigned(m.behaviour_09),unsigned(m.sub_0a),unsigned(m.anim_ac),
+                                int(m.pos_14[0]),int(m.pos_14[1]),int(m.pos_14[2]),unsigned(m.heading&0xFFFu),int(m.life_6e),unsigned(m.flags_440),
+                                unsigned(m.mech_zone),unsigned(m.target_zone_52e),unsigned(m.player_zone),session.st05_mech_slot()?int(*session.st05_mech_slot()):-1);
+                        mech_key=key;
+                    } else if(mech_key!=0xFFFFFFFFu){hardware_test_trace("# st05_mech_gone,frame=%lu",(unsigned long)session.frame_counter());mech_key=0xFFFFFFFFu;}
+                }
+                // S11: event 6's end reloads area 1 as ST05_01C (the mech's EBD and textures), before the
+                // next object update allocates the mech (CANDIDATE: the loader runs mid-stage here).
+                if(!g_game_over_freeze&&session.stage()==5&&session.map_area_index()==1&&g_area_variant[1]!='c'&&
+                   session.st05_area1_variant_c()&&apply_area_variant(session,1,'c'))
+                    rebuild_current_terrain(map,render,&terrain_materials,&player_materials,g_current_area);
                 if(!g_game_over_freeze&&session.stage()==9){
                     {   // The 0x800411DC gates (talk): +0x174 & 0xC0, +0x177, held & action, +0x74.
                         const auto& pb=session.compat_player().bytes;
@@ -7427,6 +7460,20 @@ int main() {
                             registration.stack10=uint8_t(0x20u|request.slot);registration.stack18=0x04880000u;
                             registration.stack1c=0x00800000u;registration.stack20=0;
                             registration.target=&session.st05_tank_hit_targets()[request.slot];registration.mask_80098798=0xffu;
+                            registration.owners_800be478=g_children.proxy_owner_pointers();
+                            (void)l3::source_hit_proxy_register_800341bc(g_children.hit_proxy_bank(),registration);
+                            g_children.publish_proxy_owner_points();
+                        }
+                        // S11 mech: 0x8011D830 (radius 200, a3 0x8000, stack10 = +1, stack18 = class byte 10
+                        // (32) | 0x04880000, stack1c 0x00800000, stack20 0), targets +0x450 + 16 k.
+                        if(session.st05_mech_slot())for(const auto& request:session.st05_mech_proxy_requests()){
+                            l3::SourceHitProxyRegistration registration;
+                            const auto& p=request.point;
+                            registration.pointed_words={{uint32_t(uint16_t(p[0]))|(uint32_t(uint16_t(p[1]))<<16),uint32_t(uint16_t(p[2]))}};
+                            registration.a1=200;registration.a2=0;registration.a3=0x8000;
+                            registration.stack10=0x40u;   // mech +1 (oracle m3_32: 0x40)registration.stack18=0x04880000u|uint32_t(l3::St05MechClass{}.word10);
+                            registration.stack1c=0x00800000u;registration.stack20=0;
+                            registration.target=&session.st05_mech_hit_targets()[request.part];registration.mask_80098798=0xffu;
                             registration.owners_800be478=g_children.proxy_owner_pointers();
                             (void)l3::source_hit_proxy_register_800341bc(g_children.hit_proxy_bank(),registration);
                             g_children.publish_proxy_owner_points();
