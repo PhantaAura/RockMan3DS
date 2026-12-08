@@ -2558,6 +2558,8 @@ void RuntimeSession::spawn_st03_record(const St03ObjectRecord& r,int index){
             St05Tank tk;(void)init_st05_tank_801139ec(tk,r.byte_04,r.word_08[0],*st05_tank_data_);
             tk.life_6e=kSt05TankLife[tk.index_03<3?tk.index_03:0];
             st05_tanks_[slot]=tk;st03_objects_[slot].w.flags_00|=2u;st03_objects_[slot].w.rot_54[1]=tk.heading_56;
+            // +0x31C of the tank's pool work (0x8009F108 + 0x3C0 * slot): distinct proxy identities per tank.
+            st05_tank_hit_targets_[slot].source_address=0x8009F108u+uint32_t(slot)*0x3C0u+0x31Cu;
             // 0x80031418: the rider (class 0x1A, +3 = the tank's); index 2 also makes the key (0x80031518)
             // and gives rider[1] (0x801380A4) the key bit (+0x0F |= 0x40).
             St05RiderRuntime rr;(void)init_st05_rider_80111cec(rr.r,tk.index_03,false);rr.pos=r.position;rr.tank_heading=tk.heading_56;
@@ -3492,7 +3494,11 @@ void RuntimeSession::spawn_st05_mech(){
     const std::array<int16_t,3> player{{rds16w(player_,0x14),rds16w(player_,0x16),rds16w(player_,0x18)}};
     const auto st=init_st05_mech_8011adb4(m,0,0,int16_t(St05MechClass{}.life8),kSt05MechPos,player);
     st05_mech_=m;st05_mech_slot_=slot;st05_mech_hit_targets_={};
+    // Target addresses (+0x450 + 16 k, the ninth +0x4D0, of the work at 0x800C3580): the bank keys a
+    // row's identity on them, so equal ones would merge the nine parts (NeedsTarget).
+    for(size_t k=0;k<9;++k)st05_mech_hit_targets_[k].source_address=0x800C3580u+0x450u+uint32_t(k)*16u;
     auto& o=st03_objects_[slot];o.w.flags_00|=2u;o.w.rot_54[1]=uint16_t(m.heading&0xFFF);
+    o.w.word_158=0x04000400u;o.w.word_15c=1024;   // 0x8011AE38..: +0x158 = 0x04000400, +0x15C = 1024 (the pose scale)
     o.w.raw_14=m.pos_14;o.w.fixed_1c=m.fixed_1c;
     if(st.anim_request){
         o.w.pose_ac=*st.anim_request;const auto& bank=st03_object_models_[slot].bank;
