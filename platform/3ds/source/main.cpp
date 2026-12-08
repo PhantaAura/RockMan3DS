@@ -6889,10 +6889,11 @@ int main() {
                         const auto& m=*mo;
                         const uint32_t key=(uint32_t(m.state_08)<<24)|(uint32_t(m.behaviour_09)<<16)|(uint32_t(m.sub_0a)<<8)|m.anim_ac;
                         if(key!=mech_key||session.frame_counter()%60==0)
-                            hardware_test_trace("# st05_mech,frame=%lu,state=%u,behaviour=%u,sub=%u,anim=%u,pos=%d/%d/%d,heading=%u,life=%d,flags=%03x,zone=%u,target=%u,player_zone=%u,slot=%d",
+                            hardware_test_trace("# st05_mech,frame=%lu,state=%u,behaviour=%u,sub=%u,anim=%u,pos=%d/%d/%d,heading=%u,life=%d,flags=%03x,zone=%u,target=%u,player_zone=%u,slot=%d,model=%u,life_hits=%d,shots=%lu",
                                 (unsigned long)session.frame_counter(),unsigned(m.state_08),unsigned(m.behaviour_09),unsigned(m.sub_0a),unsigned(m.anim_ac),
                                 int(m.pos_14[0]),int(m.pos_14[1]),int(m.pos_14[2]),unsigned(m.heading&0xFFFu),int(m.life_6e),unsigned(m.flags_440),
-                                unsigned(m.mech_zone),unsigned(m.target_zone_52e),unsigned(m.player_zone),session.st05_mech_slot()?int(*session.st05_mech_slot()):-1);
+                                unsigned(m.mech_zone),unsigned(m.target_zone_52e),unsigned(m.player_zone),session.st05_mech_slot()?int(*session.st05_mech_slot()):-1,
+                                unsigned(session.st05_mech_has_model()),int(4096-m.life_6e),(unsigned long)session.st05_mech_shot_count());
                         mech_key=key;
                     } else if(mech_key!=0xFFFFFFFFu){hardware_test_trace("# st05_mech_gone,frame=%lu",(unsigned long)session.frame_counter());mech_key=0xFFFFFFFFu;}
                 }

@@ -598,6 +598,7 @@ public:
     size_t st05_mech_shot_count() const noexcept { return st05_mech_shots_.size(); }
     template<class F> void for_each_st05_mech_shot(F&& f) const { for(const auto& r:st05_mech_shots_)if(r.s.live)f(r.s); }
     std::optional<size_t> st05_mech_slot() const noexcept { return st05_mech_slot_; }
+    bool st05_mech_has_model() const noexcept { return st05_mech_slot_&&st03_object_models_[*st05_mech_slot_].mesh&&st03_object_models_[*st05_mech_slot_].bank; }
     // Area 1 loads ST05_01C (EBD 01c: the mech, family 0x40 class 0, and Tron, class 9) once event 6
     // has ended (0x386) and the fight is not won (0x660). CANDIDATE rule; the loader's variant table is
     // in the EXE and not read.
@@ -1012,6 +1013,7 @@ private:
     std::optional<St05Mech> st05_mech_;
     std::optional<size_t> st05_mech_slot_;
     bool st05_mech_pending_=false;   // event 6 ended: allocate on the next object update (after the EBD swap)
+    uint8_t st05_mech_wait_=0;
     std::array<SourceHitProxyTarget,9> st05_mech_hit_targets_{};
     std::vector<MechProxyRequest> st05_mech_proxy_requests_;
     // The mech's shots (item class 1) and whether each hit last tick (+0xBC & 0x02000000).

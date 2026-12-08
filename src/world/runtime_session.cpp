@@ -2637,7 +2637,11 @@ void RuntimeSession::update_st03_objects(SourceRngService* rng){
     if(st03_talk_active_&&!dialogue_.active&&!save_screen_frames_&&!window_talk_open_)st03_talk_active_=false;
     st05_tank_proxy_requests_.clear();   // rebuilt by this frame's tank updates
     st05_mech_proxy_requests_.clear();
-    if(stage_==5&&st05_mech_pending_){st05_mech_pending_=false;spawn_st05_mech();}
+    // The mech's model is in EBD 01c, which main swaps in after the tick that ended event 6: wait for its
+    // rows (family 0x40 class 0) so the model and animations decode (30 frames at most, then without).
+    if(stage_==5&&st05_mech_pending_&&(!find_ebd_entries(area_.ebd,0x40,0).empty()||++st05_mech_wait_>=30)){
+        st05_mech_pending_=false;st05_mech_wait_=0;spawn_st05_mech();
+    }
     struct RidersAfter{RuntimeSession* s;~RidersAfter(){if(s->stage_==5)s->update_st05_riders_and_key();}} riders_after{this};
     for(size_t i=0;i<st03_objects_.size();++i){
         auto& o=st03_objects_[i];auto& t=st03_object_ticks_[i];t={};
