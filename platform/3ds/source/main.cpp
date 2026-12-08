@@ -2644,8 +2644,12 @@ void psx_draw_ot(bool semi, bool in_order = false) {
             g_psx_stats.max_xy_error_px = std::max(g_psx_stats.max_xy_error_px,
                 std::max(std::fabs(t.x - x) * 120.f, std::fabs(t.y - y) * 200.f));
             if (g_psx_xy_from_gte) { x = t.x; y = t.y; }
-            // Untextured colours are direct (255 = full); textured ones modulate (128 = 1).
-            const float sc = !p->textured ? 1.f / 255.f : (p->raw_texture ? 1.f : 1.f / 128.f);
+            // Untextured colours are direct (255 = full). Textured ones modulate
+            // like the PS1 GPU, texel * colour / 128 saturated, so 0x80 is 1.0 and
+            // 0xFF almost 2.0 (hit flashes, bright depth cue): sent at colour/256
+            // and doubled by the combiner (GPU_TEVSCALE_2 below), since PICA
+            // vertex colours clamp at 1.0.
+            const float sc = !p->textured ? 1.f / 255.f : (p->raw_texture ? 1.f : 1.f / 256.f);
             const uint32_t c = p->rgb[k];
             const auto& s3 = res ? res->scale : std::array<float,3>{{1.f, 1.f, 1.f}};
             v4[k] = {x, y, depth[k], (float(p->u[k]) + 0.5f) / 256.f, 1.f - (float(p->v[k]) + 0.5f) / 256.f,
@@ -2685,6 +2689,7 @@ void psx_draw_ot(bool semi, bool in_order = false) {
         const bool textured = r.textured && r.res && r.res->texture;
         if (textured) C3D_TexBind(0, const_cast<C3D_Tex*>(r.res->texture));
         configure_texenv_uv(textured);
+        if (r.textured && !r.raw) C3D_TexEnvScale(C3D_GetTexEnv(0), C3D_RGB, GPU_TEVSCALE_2);
         ++g_psx_stats.runs;
         if (!r.semi) {
             if (in_order) {   // back to plain writes after a blended run
