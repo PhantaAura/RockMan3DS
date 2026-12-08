@@ -2356,6 +2356,18 @@ void draw_projectiles_0143(const l3::RuntimeSession& session) {
 }
 
 void draw_projectiles_uv(const l3::RuntimeSession& session) {
+    // S11: the mech's item-class-1 shots as the same marker (FRONTEND_DIAGNOSTIC: the original
+    // sprite / smoke trail renderer is not ported).
+    if(session.st05_mech_shot_count()){
+        configure_texenv_uv(false);configure_immediate_attributes_uv();
+        ++g_runtime_diag.draw_calls;C3D_ImmDrawBegin(GPU_TRIANGLES);
+        session.for_each_st05_mech_shot([](const l3::St05ItemShot& sh){
+            const float s=sh.type_0f&1u?28.f:20.f,x=float(sh.pos_14[0]),y=float(sh.pos_14[1]),z=float(sh.pos_14[2]);
+            send_immediate_uv(x-s,y,z,1.f,0.35f,0.1f,0.f,0.f);send_immediate_uv(x+s,y,z,1.f,0.35f,0.1f,0.f,0.f);
+            send_immediate_uv(x,y-s,z,1.f,0.6f,0.2f,0.f,0.f);
+        });
+        C3D_ImmDrawEnd();
+    }
     if(std::none_of(session.projectiles().begin(),session.projectiles().end(),
         [](const auto& p){return p.active;}))return;
     configure_texenv_uv(false);

@@ -596,6 +596,7 @@ public:
     std::array<SourceHitProxyTarget,9>& st05_mech_hit_targets() { return st05_mech_hit_targets_; }
     const std::optional<St05Mech>& st05_mech() const noexcept { return st05_mech_; }
     size_t st05_mech_shot_count() const noexcept { return st05_mech_shots_.size(); }
+    template<class F> void for_each_st05_mech_shot(F&& f) const { for(const auto& r:st05_mech_shots_)if(r.s.live)f(r.s); }
     std::optional<size_t> st05_mech_slot() const noexcept { return st05_mech_slot_; }
     // Area 1 loads ST05_01C (EBD 01c: the mech, family 0x40 class 0, and Tron, class 9) once event 6
     // has ended (0x386) and the fight is not won (0x660). CANDIDATE rule; the loader's variant table is
