@@ -5529,7 +5529,9 @@ int main() {
         if(g_stage==5) {
             bool bound=false,ev12=false;
             try{if(const auto blocks=l3::load_stage_data(read_binary(stage_path("stage.l3sd"),65536))){
-                l3::St03Event8Profile profile;if(l3::bind_field_profile(*blocks,l3::kSt05FieldProfile,profile)){session.bind_field_objects_profile(std::move(profile));bound=true;}}}
+                l3::St03Event8Profile profile;if(l3::bind_field_profile(*blocks,l3::kSt05FieldProfile,profile)){session.bind_field_objects_profile(std::move(profile));bound=true;}
+                // S10: the tank path / speed tables (0x80131448, 920 bytes).
+                for(const auto& b:*blocks)if(b.token==0x80131448u)if(auto td=l3::load_st05_tank_data(b.bytes))session.bind_st05_tank_data(std::move(*td));}}
             catch(const std::exception&){}
             try{l3::SourceScenePackage package;l3::St05Event12Profile e;
                 if(l3::load_source_scene_package(read_binary(stage_path("event12.l3cs"),l3::kSourceScenePackageMaxBytes),package)&&l3::bind_st05_event12(package,e)){
@@ -7411,6 +7413,20 @@ int main() {
                             registration.stack10=uint8_t(0xE0u|request.slot);registration.stack18=0x04000000u;
                             registration.stack1c=0x00800000u;registration.stack20=0;
                             registration.target=&session.e008_hit_targets()[request.record];registration.mask_80098798=0xffu;
+                            registration.owners_800be478=g_children.proxy_owner_pointers();
+                            (void)l3::source_hit_proxy_register_800341bc(g_children.hit_proxy_bank(),registration);
+                            g_children.publish_proxy_owner_points();
+                        }
+                        // S10 tanks: 0x800341BC at 0x80113968 (radius 200, a3 0x8000, stack10 = +1,
+                        // stack18 0x04880000, stack1c 0x00800000, stack20 0).
+                        for(const auto& request:session.st05_tank_proxy_requests()){
+                            l3::SourceHitProxyRegistration registration;
+                            const auto& p=request.point;
+                            registration.pointed_words={{uint32_t(uint16_t(p[0]))|(uint32_t(uint16_t(p[1]))<<16),uint32_t(uint16_t(p[2]))}};
+                            registration.a1=200;registration.a2=0;registration.a3=0x8000;
+                            registration.stack10=uint8_t(0x20u|request.slot);registration.stack18=0x04880000u;
+                            registration.stack1c=0x00800000u;registration.stack20=0;
+                            registration.target=&session.st05_tank_hit_targets()[request.slot];registration.mask_80098798=0xffu;
                             registration.owners_800be478=g_children.proxy_owner_pointers();
                             (void)l3::source_hit_proxy_register_800341bc(g_children.hit_proxy_bank(),registration);
                             g_children.publish_proxy_owner_points();

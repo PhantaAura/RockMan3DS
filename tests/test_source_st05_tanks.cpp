@@ -64,6 +64,19 @@ int main() {
         for (int i = 0; i < 6; ++i) (void)step_st05_tank(k, *d, in);
         CHECK(k.behaviour_09 == 1 && k.anim_ac == 4);   // flag 0x20 clear -> behaviour 1
     }
+    // The key: dropped (behaviour 3) to the ground, rises 60 ticks, bobs; the player close -> sound 5, 0x611.
+    {
+        St05Key k; St05KeyInputs in; in.pos = {{100, -500, 100}}; in.player = {{2000, 0, 2000}};
+        (void)step_st05_key(k, in); CHECK(k.behaviour_09 == 1 && !k.drawn);
+        k.behaviour_09 = 3; k.sub_0a = 0;
+        auto s = step_st05_key(k, in); CHECK(s.y_set == -550 && k.drawn);
+        in.ground = true; s = step_st05_key(k, in); CHECK(k.behaviour_09 == 0);
+        in.ground = false; int rises = 0;
+        for (int f = 0; f < 70; ++f) { s = step_st05_key(k, in); if (s.y_set && *s.y_set == in.pos[1] - 2) ++rises; }
+        CHECK(rises == 60 && k.sub_0a == 2);
+        in.player = {{110, -400, 110}}; s = step_st05_key(k, in); CHECK(s.sound_8001a008 == 5 && k.behaviour_09 == 4);
+        s = step_st05_key(k, in); CHECK(s.flag_set == 0x611 && s.release);
+    }
     if (failures) { std::printf("%d failures\n", failures); return 1; }
     std::printf("source_st05_tanks: ok\n");
     return 0;

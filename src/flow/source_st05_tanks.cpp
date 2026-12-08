@@ -1,4 +1,5 @@
 #include "legends3ds/source_st05_tanks.h"
+#include <cstdlib>
 
 namespace l3 {
 namespace {
@@ -355,4 +356,57 @@ St05TankStep step_st05_tank(St05Tank& t, const St05TankData& d, const St05TankIn
     return out;
 }
 
+} // namespace l3
+
+namespace l3 {
+St05KeyStep step_st05_key(St05Key& k, const St05KeyInputs& in) noexcept {
+    St05KeyStep out;
+    if (k.state_08 == 0) { k.state_08 = 1; k.behaviour_09 = 1; k.sub_0a = 0; k.drawn = true; }   // 0x80122A9C
+    k.y = in.pos[1];
+    switch (k.behaviour_09) {
+    case 0:   // 0x80122C54
+        if (k.sub_0a == 0) { k.count_c0 = 60; k.drawn = true; k.sub_0a = 1; }
+        if (k.sub_0a == 1) {
+            if (--k.count_c0 >= 0) { out.y_set = int16_t(k.y - 2); break; }
+            k.vel[1] = 16; k.sub_0a = 2; k.base_y = k.y; k.bob_c4 = 0;
+        }
+        if (k.sub_0a == 2) {
+            if (k.bob_c4 == 64) k.bob_c4 = 0;
+            k.heading = uint16_t((k.heading + 32) & 0xFFF);
+            out.y_set = int16_t(k.base_y + ((int32_t(k.vel[1]) * in.sin_800bbcf8) >> 12));
+            k.bob_c4 = int16_t((k.bob_c4 + 1) & 63);
+        }
+        break;
+    case 1: k.drawn = false; break;   // 0x80122E60
+    case 5: k.drawn = true; break;    // 0x80122E74
+    case 2:   // 0x80122E88
+        if (k.sub_0a == 0) { k.sub_0a = 1; k.spin_66 = 1024; k.drawn = true; }
+        for (size_t c = 0; c < 3; ++c) k.vel[c] = int16_t(k.vel[c] + k.acc[c]);
+        out.move = std::array<int32_t,3>{{int32_t(k.vel[0]) << 8, int32_t(k.vel[1]) << 8, int32_t(k.vel[2]) << 8}};
+        if (in.ground) {
+            if (k.spin_66 == 0) { k.done_bc1 = true; break; }
+            k.acc[0] = k.acc[2] = 0; k.vel[0] = int16_t(k.vel[0] >> 1); k.vel[2] = int16_t(k.vel[2] >> 1);
+            k.heading = uint16_t((k.heading + k.spin_66) & 0xFFF); k.proxy_bc2 = true; k.spin_66 = int16_t(k.spin_66 - 32);
+        }
+        break;
+    case 3:   // 0x80122FE4
+        if (k.sub_0a == 0) { k.sub_0a = 1; k.vel[1] = -50; k.acc[1] = 4; k.drawn = true; }
+        if (k.sub_0a == 1) {
+            out.y_set = int16_t(k.y + k.vel[1]); k.vel[1] = int16_t(k.vel[1] + k.acc[1]);
+            if (in.ground) { k.sub_0a = 2; k.done_bc1 = true; }
+        }
+        break;
+    case 4:   // 0x80123094
+        if (k.sub_0a == 0) { out.release = true; out.flag_set = 0x611; ++k.sub_0a; }
+        return out;
+    default: break;
+    }
+    if (k.behaviour_09 == 0) {   // 0x80122DD4: the pickup test
+        const int32_t dy = std::abs(int32_t(in.pos[1]) - in.player[1]);
+        const int32_t dx = in.pos[0] - in.player[0], dz = in.pos[2] - in.player[2];
+        if (dy < 128 && dx * dx + dz * dz < 1024) { out.sound_8001a008 = 5; k.behaviour_09 = 4; k.sub_0a = 0; }
+    }
+    if (k.done_bc1) { k.behaviour_09 = 0; k.sub_0a = 0; k.done_bc1 = false; }   // 0x80122BF8
+    return out;
+}
 } // namespace l3

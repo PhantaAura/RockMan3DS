@@ -44,6 +44,7 @@
 #include "legends3ds/source_st03_s9.h"
 #include "legends3ds/source_st05_s9.h"
 #include "legends3ds/source_st05_s10.h"
+#include "legends3ds/source_st05_tanks.h"
 #include "legends3ds/source_st06_s8b.h"
 #include "legends3ds/source_stage_load.h"
 #include "legends3ds/source_tutorial_triggers.h"
@@ -581,6 +582,12 @@ public:
     // hit-proxy bank each frame from e008_proxy_requests().
     const std::vector<SourceE008Object>& e008_objects() const { return e008_objects_; }
     std::array<SourceHitProxyTarget,2>& e008_hit_targets() { return e008_hit_targets_; }
+    // S10 tanks: 0x800341BC (radius 200, a3 0x8000, 0x04880000 / 0x00800000) on their seat point each frame.
+    struct TankProxyRequest { std::array<int16_t,3> point{}; size_t slot = 0; };
+    const std::vector<TankProxyRequest>& st05_tank_proxy_requests() const { return st05_tank_proxy_requests_; }
+    std::array<SourceHitProxyTarget,kSt03ObjectSlots>& st05_tank_hit_targets() { return st05_tank_hit_targets_; }
+    void bind_st05_tank_data(St05TankData d) noexcept { st05_tank_data_=std::move(d); }
+    const std::array<std::optional<St05Tank>,kSt03ObjectSlots>& st05_tanks() const noexcept { return st05_tanks_; }
     struct E008ProxyRequest { std::array<int16_t,3> point{}; uint8_t record = 0; uint8_t slot = 0; };
     const std::vector<E008ProxyRequest>& e008_proxy_requests() const { return e008_proxy_requests_; }
     // Player +0x184 (0x800B5334): the object 0x800411DC picked, as an index
@@ -977,6 +984,12 @@ private:
     std::optional<St05Event6Profile> st05_event6_profile_;
     St05Event6 st05_event6_{};
     void update_st05_event6(const RuntimeInputFrame& in);
+    // S10 tanks (source_st05_tanks.h).
+    std::optional<St05TankData> st05_tank_data_;
+    std::array<std::optional<St05Tank>,kSt03ObjectSlots> st05_tanks_{};
+    std::array<SourceHitProxyTarget,kSt03ObjectSlots> st05_tank_hit_targets_{};
+    std::vector<TankProxyRequest> st05_tank_proxy_requests_;
+    void update_st05_tank(size_t i);
     void apply_st05_s8d_tick(size_t i,const St05S8dTick& x);
     void update_st05_event5(const RuntimeInputFrame& in);
     std::array<St06Controller,3> st06_controllers_{};

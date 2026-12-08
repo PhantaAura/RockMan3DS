@@ -93,7 +93,46 @@ struct St05TankStep {
     bool reset_key_pass = false;           // 0x80138078 = 0, 0x80138080 = 8 (0x80116380, split)
     St05TankRiderWrite rider;
 };
+// Life +0x6E = 0x80098844[class] +10 + index, * 32: class 0x1C's entry 0x8008F3BC holds 24 / 28 / 58
+// (EXE data, read from oracle RAM m3_30).
+constexpr std::array<int16_t,3> kSt05TankLife{{768, 896, 1856}};
 St05TankStep init_st05_tank_801139ec(St05Tank& t, uint8_t byte_03, uint8_t byte_0c, const St05TankData& d) noexcept;
 St05TankStep step_st05_tank(St05Tank& t, const St05TankData& d, const St05TankInputs& in) noexcept;
 
+} // namespace l3
+
+namespace l3 {
+// ---- The key (item pool 0x8009CF88; family row 0x8012DB60 -> 0x801228EC) ----
+// Init 0x80122A9C: drawn, +8 = 1, +9 = 1 (hidden). Behaviours 0x80132190:
+// 0 on the ground: rise 60 ticks at 2, then bob (sin 0x800BBCF8, amplitude 16)
+//   and spin +32; the player within 32 (xz) and 128 (y) -> sound 5, behaviour 4.
+// 1 hide (+0 &= ~2), 5 show (+0 |= 2).
+// 2 thrown: velocity += acceleration, position += velocity << 8; on the ground
+//   (0x8004B414 bit 0x1000) bounce (velocity / 2, spin +0x66, +0x66 -= 32) until
+//   +0x66 is 0 -> done.
+// 3 dropped: vy = -50, gravity 4; on the ground -> done.
+// 4 0x80123094: release (0x800318D8) and flag 0x611 (event 0x0E scene 2).
+// Done (+0xBC bit 1) -> behaviour 0.
+struct St05Key {
+    uint8_t state_08 = 0, behaviour_09 = 1, sub_0a = 0;
+    bool drawn = false, done_bc1 = false, proxy_bc2 = false;
+    int16_t count_c0 = 0, bob_c4 = 0, base_y = 0, spin_66 = 0;
+    int16_t y = 0; int32_t fixed_y = 0;
+    std::array<int16_t,3> vel{}, acc{};
+    uint16_t heading = 0;
+};
+struct St05KeyInputs {
+    std::array<int16_t,3> pos{};           // +0x14
+    std::array<int16_t,3> player{};
+    bool ground = false;                   // 0x8004B414 & 0x1000
+    int16_t sin_800bbcf8 = 0;              // the table entry at +0xC4 (the runtime's rsin of cnt * 64)
+};
+struct St05KeyStep {
+    std::optional<int16_t> y_set;          // +0x16 (and +0x20 = y << 16)
+    std::optional<std::array<int32_t,3>> move;   // +0x1C.. += vel << 8 (b2)
+    std::optional<uint16_t> sound_8001a008;
+    std::optional<uint16_t> flag_set;
+    bool release = false;
+};
+St05KeyStep step_st05_key(St05Key& k, const St05KeyInputs& in) noexcept;
 } // namespace l3
