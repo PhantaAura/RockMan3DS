@@ -6,9 +6,10 @@
 // +3 = 0 (state 1). Ported so far: the init, the floor zones, the drop-in
 // (state 3), the state-1 frame, the hit handler 0x8011DA0C, the chooser
 // 0x8011D1E0 with its helpers (0x8011D580 zone pick, 0x8011D6F8 attack pick,
-// 0x8011D0E8 turn, EXE 0x80030418 facing test) and behaviours 0..5. The mech
+// 0x8011D0E8 turn, EXE 0x80030418 facing test), behaviours 0..8 and the shot
+// set-ups 0x8011C9B0 / 0x8011CE1C / 0x8011CC64 (as requests). The mech
 // owns +0x14 (short) and +0x1C (16.16) and moves itself (0x8002FEA4).
-// Behaviours 6..11 are not ported yet. Original addresses are identity tokens.
+// Behaviours 9..11 are not ported yet. Original addresses are identity tokens.
 #include "legends3ds/reference_tables.h"
 #include "legends3ds/source_angle.h"
 #include <array>
@@ -46,6 +47,8 @@ struct St05Mech {
     int16_t fwd_44 = 0;              // +0x44 (forward speed)
     uint8_t air_74 = 0;              // +0x74 (airborne)
     uint8_t arm_a_52a = 0, arm_b_52b = 0;   // +0x52A / +0x52B (behaviour 6's volley counters)
+    uint8_t shots_529 = 0;           // +0x529 (behaviour 6: last sub before 255)
+    int16_t timer_526 = 0;           // +0x526 (0x8011C9B0 a3 = << 9)
     uint8_t state_08 = 0, behaviour_09 = 0, sub_0a = 0, entered_0b = 0, variant_03 = 0;
     uint16_t flags_440 = 0;          // +0x440 (init 414)
     int16_t count_444 = 0;           // +0x444
@@ -70,14 +73,30 @@ struct St05MechInputs {
     uint16_t rand_442 = 0;           // +0x442 = 0x8007FE50() at the top of the tick
     bool anim_done = false;          // +0xA7 == -1
     uint8_t anim_frame_a4 = 0;       // +0xA4
+    int16_t player_3aa = 0;          // player +0x3AA (0x8011C9B0's aim height)
+    // 0x8011CC64's stop test on the new wave point: 0x80049C54 finds an object and either 0x80037BB4 ->
+    // 0x80037738(obj, 400), or the floor 0x80048EA4 < -128. Null = never blocked.
+    bool (*wave_blocked)(void* ctx, const std::array<int16_t,3>& point) = nullptr;
+    void* wave_ctx = nullptr;
     const ReferenceTables* refs = nullptr;        // RotMatrixY trig (0x80030418)
     const SourceAngleSteps* angle_steps = nullptr;   // 0x80031198
+};
+// 0x8011C9B0 / 0x8011CE1C: an item-pool shot (0x80031518, +0 = 3, +2 = 1: item class 1 0x801204C4).
+struct St05MechShot {
+    std::array<int16_t,3> start{}, aim{};   // shot +0x14 (fixed = << 16); aim = mech / player +0xC4
+    uint8_t type_0f = 0;             // shot +0x0F
+    bool launch_934 = false;         // 0x80030934(shot, player, a2, a3); else 0x80030EE8(shot, player +0xC4, a2)
+    int16_t a2 = 0; int32_t a3 = 0;
+    uint16_t sound = 0;              // 0x8001A050(n, mech +0x14)
+    std::optional<uint8_t> muzzle;   // 0x8011D044(shot, n)
 };
 struct St05MechStep {
     std::optional<uint8_t> anim_request;          // +0xAC changed (or +0xAD forced to 0)
     std::optional<uint16_t> part_colour;          // +0x186 + 8 k (14 parts) = 8456 (else 16912 a tick)
     bool anim_restart = false;       // +0xAD = 0
     std::optional<uint16_t> sound;                // 0x8001A050(n, +0x14)
+    std::optional<St05MechShot> shot;
+    std::optional<std::array<int16_t,3>> wave;    // 0x8011CC64: effect (pool 0x80031618, class 7) here
     bool gauge = false;              // 0x8005D4C0 (the boss gauge) while +0x520 < 6145
     bool dust_cf8c = false;          // 0x8011CF8C (landing; every other tick of a jump / turn)
     bool quake = false;              // 0x800398F8(30, 1024, 10240, +0x14) on a hop's landing
@@ -109,6 +128,12 @@ bool st05_mech_pick_zone_8011d580(St05Mech& m, uint16_t rand_442) noexcept;
 uint32_t st05_mech_turn_8011d0e8(St05Mech& m, const St05MechInputs& in, int16_t cone, uint16_t step, St05MechStep& out) noexcept;
 // 0x8011D6F8: an attack by distance, or a walk to +0x52E facing the player.
 void st05_mech_pick_attack_8011d6f8(St05Mech& m, const St05MechInputs& in, St05MechStep& out) noexcept;
+// 0x8011C9B0 (gun, +0x528 picks type / pace), 0x8011CE1C (mortar around the player), 0x8011CC64 (ground wave
+// at pos + rsin / rcos(heading + 2048) * (sub + 4) >> 6; clears +0x440 bit 0x40 when it is past the player by
+// 512 after sub 61, or when wave_blocked says so).
+void st05_mech_gun_8011c9b0(const St05Mech& m, const St05MechInputs& in, St05MechStep& out) noexcept;
+void st05_mech_mortar_8011ce1c(const St05MechInputs& in, St05MechStep& out) noexcept;
+void st05_mech_wave_8011cc64(St05Mech& m, const St05MechInputs& in, St05MechStep& out) noexcept;
 // 0x8011D1E0: the chooser, run when a behaviour sets +0x440 bit 1.
 void st05_mech_chooser_8011d1e0(St05Mech& m, const St05MechInputs& in, St05MechStep& out) noexcept;
 St05MechStep step_st05_mech(St05Mech& m, const St05MechInputs& in) noexcept;

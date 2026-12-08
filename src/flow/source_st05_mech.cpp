@@ -324,6 +324,127 @@ void behaviour5_8011b8f8(St05Mech& m, const St05MechInputs& in, St05MechStep& ou
 }
 } // namespace
 
+namespace {
+struct SinCos { int32_t s = 0, c = 0; };
+SinCos sincos(const St05MechInputs& in, St05MechStep& out, int32_t angle) noexcept {
+    if (!in.refs || !in.refs->scalar_quarter_known) { out.missing_tables = true; return {}; }
+    return {reference_rsin_8007a060(*in.refs, angle), reference_rcos_8007a12c(*in.refs, angle)};
+}
+uint32_t isqrt(uint32_t v) noexcept {   // CANDIDATE: 0x8007A578 as an exact integer sqrt (see source_target_e008.h)
+    uint32_t r = 0, b = 1u << 30;
+    while (b > v) b >>= 2;
+    while (b) { if (v >= r + b) { v -= r + b; r = (r >> 1) + b; } else r >>= 1; b >>= 2; }
+    return r;
+}
+uint32_t dist3_800302e4(const std::array<int16_t,3>& a, const std::array<int16_t,3>& b) noexcept {
+    uint32_t sum = 0;
+    for (size_t k = 0; k < 3; ++k) { const int32_t d = int16_t(uint16_t(b[k] - a[k])); sum += uint32_t(d * d); }
+    return isqrt(sum);
+}
+} // namespace
+
+void st05_mech_gun_8011c9b0(const St05Mech& m, const St05MechInputs& in, St05MechStep& out) noexcept {
+    St05MechShot sh;
+    const uint8_t mode = m.step_528;
+    sh.type_0f = mode & 1u;
+    int32_t spread = 0;
+    if (!sh.type_0f) spread = (mode & 2u) ? int32_t(in.rand_442 & 127u) - 64 : int32_t(in.rand_442 & 31u) - 16;
+    const auto sc = sincos(in, out, int32_t(int16_t(m.heading)) + int16_t(spread) + 2048);
+    sh.aim[0] = int16_t(uint16_t(m.pos_14[0]) + uint16_t(uint32_t(sc.s * int32_t(in.dist_520)) >> 12));
+    sh.aim[1] = int16_t(uint16_t(in.player_3aa) + (sh.type_0f ? 80u : 0u));
+    sh.aim[2] = int16_t(uint16_t(m.pos_14[2]) + uint16_t(uint32_t(sc.c * int32_t(in.dist_520)) >> 12));
+    if (sh.type_0f) sh.start = {{int16_t(in.body_180[0] + ((sc.s * 3) >> 5)), int16_t(in.body_180[1] - 60), int16_t(in.body_180[2] + ((sc.c * 3) >> 5))}};
+    else sh.start = {{int16_t(in.body_180[0] + (sc.s >> 4)), int16_t(in.body_180[1] + 256), int16_t(in.body_180[2] + (sc.c >> 4))}};
+    if (sh.type_0f) { sh.launch_934 = true; sh.a2 = (mode & 2u) ? 120 : 40; sh.a3 = int32_t(m.timer_526) << 9; sh.sound = 206; }
+    else { sh.a2 = (mode & 2u) ? 128 : 96; sh.sound = 227; }
+    sh.muzzle = sh.type_0f;
+    out.shot = sh;
+}
+
+void st05_mech_mortar_8011ce1c(const St05MechInputs& in, St05MechStep& out) noexcept {
+    St05MechShot sh;
+    sh.type_0f = 1;
+    const auto sc = sincos(in, out, int32_t(in.rand_442 & 4095u));
+    const int32_t r = int32_t((uint32_t(in.rand_442) << 18) >> 22) + 128;
+    sh.aim = {{int16_t(in.player[0] + ((sc.s * r) >> 12)), in.player[1], int16_t(in.player[2] + ((sc.c * r) >> 12))}};
+    sh.start = {{in.body_180[0], int16_t(in.body_180[1] - 260), in.body_180[2]}};
+    sh.launch_934 = true; sh.a2 = 50; sh.a3 = 0; sh.sound = 206;
+    out.shot = sh;
+}
+
+void st05_mech_wave_8011cc64(St05Mech& m, const St05MechInputs& in, St05MechStep& out) noexcept {
+    const auto sc = sincos(in, out, int32_t(int16_t(m.heading)) + 2048);
+    const int32_t k = int32_t(m.sub_0a) + 4;
+    const std::array<int16_t,3> pt{{int16_t(uint16_t(m.pos_14[0]) + uint16_t((sc.s * k) >> 6)), int16_t(-1),
+                                    int16_t(uint16_t(m.pos_14[2]) + uint16_t((sc.c * k) >> 6))}};
+    out.wave = pt;
+    if (in.dist_520 + 512u < dist3_800302e4(m.pos_14, pt) && m.sub_0a >= 61) m.flags_440 = uint16_t(m.flags_440 & ~0x40u);
+    if (in.wave_blocked && in.wave_blocked(in.wave_ctx, pt)) m.flags_440 = uint16_t(m.flags_440 & ~0x40u);
+}
+
+namespace {
+// 0x8011BCF4: gun volleys. +0x528 picks the arm and pace (0 / 2 bullets, 1 / 3 missiles; 2 fires every tick).
+void behaviour6_8011bcf4(St05Mech& m, const St05MechInputs& in, St05MechStep& out) noexcept {
+    if (!m.entered_0b) {
+        m.entered_0b = 1;
+        m.anim_ac = m.sub_0a == 0 ? 64 : (m.sub_0a == 255 ? 66 : 65);
+    } else if (m.sub_0a == 0) {
+        if (in.anim_done) {
+            m.sub_0a = 1; m.entered_0b = 0;
+            if (in.rand_442 & 1u) {
+                if (m.arm_a_52a == 3 || (m.flags_440 & 0x400u)) { m.step_528 = 2; m.shots_529 = 32; } else { m.step_528 = 0; m.shots_529 = 8; }
+                m.arm_a_52a = uint8_t((m.arm_a_52a + 1) & 3);
+            } else {
+                if (m.arm_b_52b == 3 || (m.flags_440 & 0x400u)) { m.step_528 = 3; m.shots_529 = 8; } else { m.step_528 = 1; m.shots_529 = 4; }
+                m.arm_b_52b = uint8_t((m.arm_b_52b + 1) & 3);
+            }
+        }
+    } else if (m.sub_0a == 255) {
+        if (in.anim_done) m.flags_440 |= 1u;
+    } else if (m.step_528 == 2 || in.anim_done) {
+        m.timer_526 = 0;
+        st05_mech_gun_8011c9b0(m, in, out);
+        m.sub_0a = m.sub_0a < m.shots_529 ? uint8_t(m.sub_0a + 1) : uint8_t(255);
+        m.entered_0b = 0; out.anim_restart = true;   // +0xAD = 255
+    }
+    (void)st05_mech_turn_8011d0e8(m, in, 2, (m.flags_440 & 0x400u) ? 24 : 8, out);
+}
+
+// 0x8011BF0C: the ground wave, a step every second tick until 0x8011CC64 clears +0x440 bit 0x40.
+void behaviour7_8011bf0c(St05Mech& m, const St05MechInputs& in, St05MechStep& out) noexcept {
+    if (!m.entered_0b) {
+        m.entered_0b = 1;
+        if (m.sub_0a == 0) m.anim_ac = 8;
+        else if (m.sub_0a == 1) { out.sound = 207; m.anim_ac = 9; }
+        else m.anim_ac = m.sub_0a == 255 ? 10 : 9;
+    } else if (m.sub_0a == 0) {
+        if (in.anim_done) { m.sub_0a = 1; m.entered_0b = 0; m.count_444 = 0; m.flags_440 |= 0x40u; }
+    } else if (m.sub_0a == 255) {
+        if (in.anim_done) m.flags_440 |= 1u;
+    } else {
+        ++m.sub_0a;
+        m.count_444 = int16_t(m.count_444 + 1);
+        if ((m.count_444 & 1) == 0) {
+            st05_mech_wave_8011cc64(m, in, out);
+            if (!(m.flags_440 & 0x40u)) { m.sub_0a = 255; m.entered_0b = 0; }
+        }
+    }
+    (void)st05_mech_turn_8011d0e8(m, in, 2, (m.flags_440 & 0x400u) ? 6 : 2, out);
+}
+
+// 0x8011C09C: mortar rounds every 4th tick for 60 ticks after animation frame 16.
+void behaviour8_8011c09c(St05Mech& m, const St05MechInputs& in, St05MechStep& out) noexcept {
+    if (!m.entered_0b) { m.entered_0b = 1; m.anim_ac = 67; }
+    else if (m.sub_0a == 0) { if (in.anim_frame_a4 == 16) { m.sub_0a = 1; m.count_444 = 0; } }
+    else if (m.sub_0a == 1) {
+        m.count_444 = int16_t(m.count_444 + 1);
+        if ((m.count_444 & 3) == 0) st05_mech_mortar_8011ce1c(in, out);
+        if (m.count_444 >= 61) m.flags_440 |= 1u;
+    }
+    (void)st05_mech_turn_8011d0e8(m, in, 2, (m.flags_440 & 0x400u) ? 16 : 4, out);
+}
+} // namespace
+
 St05MechStep step_st05_mech(St05Mech& m, const St05MechInputs& in) noexcept {
     St05MechStep out;
     const uint8_t anim_before = m.anim_ac;
@@ -339,6 +460,9 @@ St05MechStep step_st05_mech(St05Mech& m, const St05MechInputs& in) noexcept {
         case 2: case 4: break;   // 0x8011B52C / 0x8011B8F0: jr ra
         case 3: behaviour3_8011b534(m, in, out); break;
         case 5: behaviour5_8011b8f8(m, in, out); break;
+        case 6: behaviour6_8011bcf4(m, in, out); break;
+        case 7: behaviour7_8011bf0c(m, in, out); break;
+        case 8: behaviour8_8011c09c(m, in, out); break;
         default: out.behaviour_unported = true; break;
         }
         if (m.flags_440 & 1) {   // 0x8011B020; +0x0A is cleared as a halfword (+0x0B too)

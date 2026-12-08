@@ -20,6 +20,9 @@ static ReferenceTables trig() {   // synthetic sin / cos (tests only; the real t
         const double a = double(i) * 6.283185307179586 / 4096.0;
         r.trig[i] = {int16_t(std::lround(std::sin(a) * 4096.0)), int16_t(std::lround(std::cos(a) * 4096.0))};
     }
+    for (size_t i = 0; i < r.scalar_quarter.size(); ++i)
+        r.scalar_quarter[i] = int16_t(std::lround(std::sin(double(i) * 6.283185307179586 / 4096.0) * 4096.0));
+    r.scalar_quarter_known = true;
     return r;
 }
 
@@ -129,6 +132,63 @@ int main() {
         CHECK(landed && h.pos_14[0] == 6912 && h.pos_14[1] == -1 && h.sub_0a == 3 && h.anim_ac == 19 && o.sound && *o.sound == 202);
         CHECK(h.fixed_1c[0] == (6912 << 16) && h.head_from_4fe == 3072 && h.heading == 3072 && h.mech_zone == 2);
         hi.anim_done = true; o = step_st05_mech(h, hi); CHECK(o.chooser && h.behaviour_09 == 1 && h.count_444 == 30);
+    }
+    // Behaviour 6: rand bit 0 picks arm A (+0x52A: 8 bullets, mode 0) or B (+0x52B: 4 missiles, mode 1).
+    {
+        St05MechInputs gi; gi.refs = &refs; gi.angle_steps = &ang; gi.player = {{1024, 0, 4000}}; gi.dist_520 = 4448;
+        gi.body_180 = {{1024, -900, 8448}}; gi.player_point = {{1024, -300, 4000}}; gi.player_3aa = -400;
+        St05Mech g; (void)init_st05_mech_8011adb4(g, 0, 0, 64, home, gi.player); g.behaviour_09 = 6; g.heading = 2048;
+        (void)step_st05_mech(g, gi); CHECK(g.anim_ac == 64);
+        gi.anim_done = true; gi.rand_442 = 1; (void)step_st05_mech(g, gi);
+        CHECK(g.sub_0a == 1 && g.step_528 == 0 && g.shots_529 == 8 && g.arm_a_52a == 1);
+        gi.anim_done = false; (void)step_st05_mech(g, gi); CHECK(g.anim_ac == 65);
+        int shots = 0; St05MechStep o;
+        for (int k = 0; k < 40 && g.sub_0a != 255; ++k) {
+            gi.anim_done = (k % 3) == 2; o = step_st05_mech(g, gi);
+            if (o.shot) { ++shots; CHECK(o.shot->type_0f == 0 && !o.shot->launch_934 && o.shot->a2 == 96 && o.shot->sound == 227); }
+        }
+        CHECK(shots == 8 && g.sub_0a == 255);
+        // heading ~2048 faces +z (angle 4096 + spread): the aim is about +0x520 along +z from the mech.
+        CHECK(o.shot && o.shot->aim[1] == -400 && o.shot->start[1] == -900 + 256 && o.shot->aim[2] > 8448 + 4000);
+        gi.anim_done = false; (void)step_st05_mech(g, gi); CHECK(g.anim_ac == 66);   // sub 255's first tick
+        gi.anim_done = true; o = step_st05_mech(g, gi); CHECK(o.chooser && g.behaviour_09 == 1 && g.count_444 == 15);
+        // Phase 2 (0x400): arm B gives 8 missiles (mode 3), type 1 launches through 0x80030934 with a2 120.
+        g.behaviour_09 = 6; g.sub_0a = 0; g.entered_0b = 1; g.flags_440 |= 0x400u; gi.rand_442 = 0; gi.anim_done = true;
+        (void)step_st05_mech(g, gi); CHECK(g.step_528 == 3 && g.shots_529 == 8 && g.arm_b_52b == 1);
+        (void)step_st05_mech(g, gi); o = step_st05_mech(g, gi);
+        CHECK(o.shot && o.shot->type_0f == 1 && o.shot->launch_934 && o.shot->a2 == 120 && o.shot->sound == 206 && o.shot->aim[1] == -320);
+    }
+    // Behaviour 7: wave points every 2nd tick, moving out (sub + 4) * 64; stopped by wave_blocked.
+    {
+        struct Ctx { int calls = 0, block_at = 3; } ctx;
+        St05MechInputs wi; wi.refs = &refs; wi.angle_steps = &ang; wi.player = {{1024, 0, 2000}}; wi.dist_520 = 6448;
+        wi.wave_ctx = &ctx; wi.wave_blocked = [](void* c, const std::array<int16_t,3>&) { auto& x = *static_cast<Ctx*>(c); return ++x.calls >= x.block_at; };
+        St05Mech w; (void)init_st05_mech_8011adb4(w, 0, 0, 64, home, wi.player); w.behaviour_09 = 7; w.heading = 2048;
+        (void)step_st05_mech(w, wi); CHECK(w.anim_ac == 8);
+        wi.anim_done = true; (void)step_st05_mech(w, wi); wi.anim_done = false;
+        CHECK(w.sub_0a == 1 && (w.flags_440 & 0x40u));
+        auto o = step_st05_mech(w, wi); CHECK(o.sound && *o.sound == 207);
+        std::array<int16_t,3> last{}; int waves = 0;
+        for (int k = 0; k < 20 && w.sub_0a != 255; ++k) { o = step_st05_mech(w, wi); if (o.wave) { ++waves; CHECK((*o.wave)[2] > (waves > 1 ? last[2] : 8448)); last = *o.wave; } }
+        CHECK(waves == 3 && w.sub_0a == 255 && !(w.flags_440 & 0x40u) && last[1] == -1);
+    }
+    // Behaviour 8: waits for animation frame 16, then a mortar round every 4th tick; ends after 61 ticks.
+    {
+        St05MechInputs mi; mi.refs = &refs; mi.angle_steps = &ang; mi.player = {{1024, -1, 3000}}; mi.dist_520 = 5448;
+        mi.body_180 = {{1024, -1200, 8448}};
+        St05Mech b; (void)init_st05_mech_8011adb4(b, 0, 0, 64, home, mi.player); b.behaviour_09 = 8;
+        (void)step_st05_mech(b, mi); CHECK(b.anim_ac == 67);
+        (void)step_st05_mech(b, mi); CHECK(b.sub_0a == 0);
+        mi.anim_frame_a4 = 16; (void)step_st05_mech(b, mi); CHECK(b.sub_0a == 1);
+        int rounds = 0; St05MechStep o;
+        for (int k = 0; k < 61; ++k) {
+            mi.rand_442 = uint16_t(k * 997); o = step_st05_mech(b, mi);
+            if (o.shot) {
+                ++rounds; const int dx = o.shot->aim[0] - 1024, dz = o.shot->aim[2] - 3000;
+                CHECK(o.shot->launch_934 && o.shot->a2 == 50 && o.shot->start[1] == -1460 && dx * dx + dz * dz <= 1160 * 1160);
+            }
+        }
+        CHECK(rounds == 15 && o.chooser && b.behaviour_09 == 1 && b.count_444 == 90);
     }
     // Chooser 5 / 6..8 / 10.
     {
