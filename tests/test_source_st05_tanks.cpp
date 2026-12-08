@@ -77,6 +77,17 @@ int main() {
         in.player = {{110, -400, 110}}; s = step_st05_key(k, in); CHECK(s.sound_8001a008 == 5 && k.behaviour_09 == 4);
         s = step_st05_key(k, in); CHECK(s.flag_set == 0x611 && s.release);
     }
+    // Rider: index 1 rides; the tank's wreck (behaviour 2) drops the key it holds after 60 ticks.
+    {
+        St05Rider r; (void)init_st05_rider_80111cec(r, 1, false); CHECK(r.state_08 == 1 && r.behaviour_09 == 1);
+        St05Rider r2; (void)init_st05_rider_80111cec(r2, 2, false); CHECK(r2.behaviour_09 == 3);
+        r.byte_0f |= 0x40;
+        for (int i = 0; i < 40; ++i) (void)step_st05_rider(r, 1024);
+        CHECK(r.heading == 1024 && r.behaviour_09 == 1);
+        r.behaviour_09 = 2; r.sub_0a = 0; bool ejected = false, dropped = false;
+        for (int i = 0; i < 70 && !dropped; ++i) { const auto s = step_st05_rider(r, 2048); ejected |= s.eject_second; dropped |= s.drop_key; }
+        CHECK(ejected && dropped && r.gone);
+    }
     if (failures) { std::printf("%d failures\n", failures); return 1; }
     std::printf("source_st05_tanks: ok\n");
     return 0;

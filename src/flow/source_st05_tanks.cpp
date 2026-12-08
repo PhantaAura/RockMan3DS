@@ -410,3 +410,46 @@ St05KeyStep step_st05_key(St05Key& k, const St05KeyInputs& in) noexcept {
     return out;
 }
 } // namespace l3
+
+namespace l3 {
+St05RiderStep init_st05_rider_80111cec(St05Rider& r, uint8_t index, bool tank_0f_bit4) noexcept {
+    St05RiderStep out;
+    r = {}; r.index_03 = uint8_t(index & 31);
+    if (tank_0f_bit4) { r.state_08 = 5; r.behaviour_09 = 4; }
+    else { r.state_08 = 1; r.behaviour_09 = r.index_03 == 2 ? 3 : 1; }
+    out.anim_request = 0;
+    return out;
+}
+St05RiderStep step_st05_rider(St05Rider& r, uint16_t tank_heading) noexcept {
+    St05RiderStep out;
+    if (r.gone) return out;
+    switch (r.behaviour_09) {
+    case 0:   // 0x80112264 -> 0x80112284
+    case 1:   // 0x80112284 (the turn to the tank's seat via 0x8002FFC4 is reduced to its end state)
+        if (r.sub_0a == 0) { r.sub_0a = 1; out.anim_request = 0; r.count_04 = 32; }
+        if (r.sub_0a == 1) { if (--r.count_04 >= 0) break; r.sub_0a = 2; r.heading = tank_heading; }
+        if (r.block_100 || (r.byte_0f & 1) || (r.byte_0e & 1)) r.done = true;
+        break;
+    case 2:   // 0x80112444
+        if (r.sub_0a == 0) { r.sub_0a = 1; out.anim_request = 10; r.count_04 = 60; r.heading = tank_heading; }
+        if (r.count_04 == 43) { out.eject_second = true; out.sound_at = 228; }
+        if (--r.count_04 >= 0) break;
+        if (r.byte_0f & 0x40) out.drop_key = true;
+        out.explode = true; r.byte_0f = 0; r.gone = true; out.release = true;
+        return out;
+    default: break;   // 3..8: not ported (CANDIDATE)
+    }
+    if (r.done) {   // 0x80100434
+        const bool alert = (r.byte_0e & 1) || r.block_100 || (r.byte_0f & 1);
+        switch (r.behaviour_09) {
+        case 0: case 6: case 8: r.behaviour_09 = alert ? 6 : 0; break;
+        case 1: case 3: r.behaviour_09 = alert ? 3 : 1; break;
+        case 7: r.behaviour_09 = alert ? 6 : 0; break;   // + 0x80138078 = 0, 0x80138080 = 240
+        default: break;
+        }
+        r.byte_0f = uint8_t(r.byte_0f & ~1u); r.sub_0a = 0; r.done = false;
+        if (r.behaviour_09 >= 3) r.behaviour_09 = 1;   // CANDIDATE: 3 / 6 are not ported, keep riding
+    }
+    return out;
+}
+} // namespace l3

@@ -136,3 +136,33 @@ struct St05KeyStep {
 };
 St05KeyStep step_st05_key(St05Key& k, const St05KeyInputs& in) noexcept;
 } // namespace l3
+
+namespace l3 {
+// ---- The riders: class 0x1A v0 0x80111898 (states 0x80131380) -------------
+// Init 0x80111CEC: +8 = 5 / +9 = 4 when the tank's +0x0F has bit 4, else +8 = 1
+// with +9 = 3 for index 2, 1 otherwise. Tick 0x80111F80: behaviour[+9]
+// (0x80131398) then, when done, the next one by 0x80100434. Ported here:
+// 0 (0x80112264, runs 1), 1 (0x80112284: sit facing the tank's heading; done on
+// a hit / alert), 2 (0x80112444: the tank wrecked: animation 10, at tick 43 the
+// second object is thrown out (sound 228), at 0 the key drops at the rider when
+// +0x0F has bit 0x40, explosion, gone). Not ported (CANDIDATE: the rider stays
+// in 1): 3 / 6 (0x801126CC / 0x80112B58, aim and throw), 4 / 5, and the key
+// pass 7 / 8 (0x80113100 / 0x801132AC with the thrown second object).
+struct St05Rider {
+    uint8_t state_08 = 0, behaviour_09 = 1, sub_0a = 0, index_03 = 0;
+    uint8_t byte_0e = 0, byte_0f = 0;      // +0x0F bit 0x40: holds the key; bit 1: hit
+    int16_t count_04 = 0;
+    uint16_t heading = 0;
+    bool block_100 = false;                // +0x328 bit 0x100 (0x800364B0's result)
+    bool done = false, gone = false;
+};
+struct St05RiderStep {
+    std::optional<uint8_t> anim_request;
+    std::optional<uint16_t> sound_at;      // 0x8001A050(n, +0x14)
+    bool eject_second = false;             // tick 43: the second object flies out (0x8002FEA4 -768 / -1024)
+    bool drop_key = false;                 // the key: +9 = 3 at the rider's position
+    bool explode = false, release = false;
+};
+St05RiderStep init_st05_rider_80111cec(St05Rider& r, uint8_t index, bool tank_0f_bit4) noexcept;
+St05RiderStep step_st05_rider(St05Rider& r, uint16_t tank_heading) noexcept;
+} // namespace l3

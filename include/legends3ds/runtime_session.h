@@ -588,6 +588,7 @@ public:
     std::array<SourceHitProxyTarget,kSt03ObjectSlots>& st05_tank_hit_targets() { return st05_tank_hit_targets_; }
     void bind_st05_tank_data(St05TankData d) noexcept { st05_tank_data_=std::move(d); }
     const std::array<std::optional<St05Tank>,kSt03ObjectSlots>& st05_tanks() const noexcept { return st05_tanks_; }
+    bool st05_key_live() const noexcept { return st05_key_&&st05_key_->live; }
     struct E008ProxyRequest { std::array<int16_t,3> point{}; uint8_t record = 0; uint8_t slot = 0; };
     const std::vector<E008ProxyRequest>& e008_proxy_requests() const { return e008_proxy_requests_; }
     // Player +0x184 (0x800B5334): the object 0x800411DC picked, as an index
@@ -990,6 +991,12 @@ private:
     std::array<SourceHitProxyTarget,kSt03ObjectSlots> st05_tank_hit_targets_{};
     std::vector<TankProxyRequest> st05_tank_proxy_requests_;
     void update_st05_tank(size_t i);
+    // Riders (class 0x1A) and the key (0x801228EC) as logical companions of the tanks (CANDIDATE: not drawn).
+    struct St05RiderRuntime { St05Rider r; std::array<int16_t,3> pos{}; uint16_t tank_heading = 0; bool tank_live = true; };
+    std::array<std::optional<St05RiderRuntime>,kSt03ObjectSlots> st05_riders_{};
+    struct St05KeyRuntime { St05Key k; std::array<int16_t,3> pos{}; int16_t floor_y = -1; bool live = false; };
+    std::optional<St05KeyRuntime> st05_key_;
+    void update_st05_riders_and_key();
     void apply_st05_s8d_tick(size_t i,const St05S8dTick& x);
     void update_st05_event5(const RuntimeInputFrame& in);
     std::array<St06Controller,3> st06_controllers_{};
