@@ -154,6 +154,6 @@ uint8_t st03_npc_fidget_request(uint8_t object_class, uint16_t rand) noexcept;
 // the generic NPC issues (0, 1, 8, 9; those the bank has), within `cap`.
 // `extra`: further requests an object issues (ST09's trapped man: 20, 21, 2).
 St02ActorModel decode_st03_npc_model(const EbdDirectory& ebd, uint8_t object_class, size_t cap,
-                                     const std::vector<uint8_t>& extra = {}) noexcept;
+                                     const std::vector<uint8_t>& extra = {}, uint8_t family = 0x20) noexcept;
 
 } // namespace l3

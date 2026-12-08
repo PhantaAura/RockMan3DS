@@ -100,6 +100,35 @@ EXTRA_STAGES={
                      '8010C9DC:80'],
        # Classes whose variant 0 (1F800058 table 0x8010A570) is the generic NPC 0x8010215C.
        'generic_npc':(0x8010A570,0x8010215C)},
+    # Stage 5 (Uptown, S8). Area 0 has ten story variants (ST05_00..00J); ST05_00
+    # (EBD 00A) stands in until the oracle names the S8 one (CANDIDATE). Area 3
+    # has no container.
+    5:{'container':'ST05.BIN','areas':('ST05_00.BIN','ST05_01.BIN','ST05_02.BIN',None,'ST05_04.BIN'),
+       'ebd':{0:r'..\EMBIN\ST05_00A.EBD',1:r'..\EMBIN\ST05_01a.EBD',2:r'..\EMBIN\ST05_02.EBD',4:r'..\EMBIN\ST05_04.EBD'},
+       # Event 0x0C (12): Tron briefs the Servbots (handler 0x80105220); event 5 (S8d:
+       # Mega Man stops the dog, handler 0x80101420).
+       'events':(12,5),
+       # Area 0's story variant B (ST05_00B.BIN: EBD 00B with the dog, class 0x2A, and Tron
+       # behind the pole, family 0x40 class 9). The oracle saves show it once flag 2 is set
+       # (m3_21 / m3_24 / m3_25); cooked as ebd/area_00b.l3ebd and materials/actor_area_00b.l3mc
+       # (uploads: the base area container, then B's; CANDIDATE order).
+       'area_variants':{0:(('b','ST05_00B.BIN',r'..\EMBIN\ST05_00B.EBD'),)},
+       # Stage init 0x80106B28: 0x8001E4C4(0x801309B4, 0x801309BC + 8 * 0x800C1B62); flag 1 -> row 13, flag 2 -> row 12.
+       'door_locks':(0x801309B4,14,((1,13),(2,12))),
+       # 0x80105C18's set table (28 sets) and records, ST05's generic NPC tables (ST03's bytes).
+       'stage_data':['80130668:224','8012F464:3360','8013106C:112','80131128:64','80131194:112'],
+       # Classes whose variant 0 (1F800058 table 0x8012D9C4) is the generic NPC 0x8010D400.
+       'generic_npc':(0x8012D9C4,0x8010D400)},
+    # Stage 6 (City Hall plaza, S8b). Area 0 has story variants (ST06_00..00D); ST06_00
+    # (EBD 00A) stands in (CANDIDATE). Areas 1 and 4 carry ST06_02d.EBD; area 5 has no container.
+    6:{'container':'ST06.BIN','areas':('ST06_00.BIN','ST06_01.BIN','ST06_02.BIN','ST06_03.BIN','ST06_04.BIN',None),
+       'ebd':{0:r'..\EMBIN\ST06_00A.EBD',1:r'..\EMBIN\ST06_02d.EBD',2:r'..\EMBIN\ST06_02a.EBD',3:r'..\EMBIN\ST06_03.EBD',4:r'..\EMBIN\ST06_02d.EBD'},
+       # Events 0x0D (13, the plaza: 0x80101A60) and 0x0B (11, City Hall: 0x801012CC).
+       'events':(13,11,98),
+       # Stage init: 0x8001E4C4(0x801226A4, 0x801226AC + 8 * 0x800C1B62); flag 1 -> row 13, flag 2 -> row 12.
+       'door_locks':(0x801226A4,14,((1,13),(2,12))),
+       'stage_data':['80123194:64','801228AC:2180','80124E7C:112','80124F38:64','80124FA4:112'],
+       'generic_npc':(0x80121BD8,0x80109348)},
     # Stage 9 (the first ruin, S5): nine areas; the S5 scenes (oracle saves
     # m3_09..m3_11) all run in area 0 on ST09_00.BIN (4 KiB at 0x8016C000).
     # The other areas' containers are not identified yet (map data only).
@@ -754,6 +783,14 @@ def _cook_extra_stage(dat:Path,tools:Path,td:Path,runtime:Path,out:Path,manifest
             mp.write_bytes(cp.read_bytes()[m.payload_start:m.payload_start+m.size])
             (sout/'messages').mkdir(exist_ok=True)
             run(tools,'l3cook_msg',mp,sout/'messages'/f'area_{area_index:02d}.l3msg')
+    for area_index,variants in spec.get('area_variants',{}).items():
+        for suffix,cname,ebd in variants:
+            cp=dat/cname
+            matches=[r for r in iter_resources(cp) if r.internal==ebd]
+            if len(matches)!=1 or matches[0].typ!=0: raise RuntimeError(f'{cname}: expected one type-0 {ebd}')
+            r=matches[0]; ep=work/f'ebd_{area_index:02d}{suffix}.bin'
+            ep.write_bytes(cp.read_bytes()[r.payload_start:r.payload_start+r.size])
+            run(tools,'l3cook_ebd',ep,hex(r.load),sout/'ebd'/f'area_{area_index:02d}{suffix}.l3ebd')
     if 'support_msg' in spec:
         sp=dat/spec['support_msg']
         msgs=[m for m in iter_resources(sp) if m.internal.lower().startswith('..\\mess\\') and m.internal.lower().endswith('.msg')]
@@ -797,6 +834,11 @@ def _cook_extra_stage(dat:Path,tools:Path,td:Path,runtime:Path,out:Path,manifest
             budget=['--page-budget',str(max(0,32-used))] if used else []
             run(tools,'l3cook_actor_material_cache',sout/'ebd'/f'area_{area_index:02d}.l3ebd',
                 mout/f'actor_area_{area_index:02d}.l3mc',dat/'EXIT_SUP.BIN',*upload_prefix,area_container,*budget)
+        for area_index,variants in spec.get('area_variants',{}).items():
+            for suffix,cname,_ in variants:
+                run(tools,'l3cook_actor_material_cache',sout/'ebd'/f'area_{area_index:02d}{suffix}.l3ebd',
+                    mout/f'actor_area_{area_index:02d}{suffix}.l3mc',dat/'EXIT_SUP.BIN',*upload_prefix,
+                    dat/spec['areas'][area_index],dat/cname)
     manifest.setdefault('stages',{})[f'st{number:02x}']={'format':1,'status':'SOURCE_BACKED_PARTIAL',
         'areas':len(spec['areas']),'path':str(sout.relative_to(out)),
         'flow':'l3cook_st00_flow --stage (overlay area setup tables)',

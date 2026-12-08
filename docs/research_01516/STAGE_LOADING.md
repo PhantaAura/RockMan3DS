@@ -970,3 +970,226 @@ Open (CANDIDATE):
   0x80039820) is not applied; the follow camera stays.
 - 0x8010207C(2), (3) is reported, not run.
 - Kid sounds play without position.
+
+## S8 starting point (2026-12-05, static; not ported yet)
+Plan, in story order:
+- S8a: stage 5 arrival and event 0x0C (0x5, 0x38C).
+- S8b: stage 6 plaza, the guard's talk (0x605) and event 0x0D in City Hall
+  (0x2, 0x38B, 0x38D; clears 0x7E1).
+- S8c: leaving City Hall (ST0F area 2) -> event 0x62, Paprika the dog
+  (0x47, 0x3E2), then the gate locks.
+- S8d: the Tron/dog trigger in stage 5 (0x80106CCC, 0x801016F0; 0x640 /
+  0x641 / 0x642) -> event 5 (0x1, 0x47F).
+Area-setup tables (same pattern as ST03's 0x80100524; for st00_flow.cpp):
+| stage | objects | aux (door list) | blob (40 B/area) | selector | seed | resource | areas |
+|---|---|---|---|---|---|---|---|
+| 05 | 0x8012DFB8 | 0x8012E1F4 | 0x8012E208 | 0x8012E438 | 0x8012E2D0 | 0x8012DCFC | 5 |
+| 06 | 0x801220A0 | 0x80122208 | 0x80122220 | 0x801224F0 | 0x80122310 | 0x80121EE4 | 6 |
+| 0F | 0x80104B24 | 0x80104C54 | 0x80104C64 | 0x80104D14 | 0x80104D04 | UNKNOWN (no 0x80022FD4 call) | 4 |
+Area counts come from the table spans (aux words; blob 40 bytes each, ending
+at the seed table).
+Containers:
+- ST05: area 0 = ST05_00..00J (ten story variants: EBD 00A, B, C, D, E (E/F),
+  G, H, I, J; msg st05_00 / fe / ff / fd); area 1 = ST05_01 (+01C); area 2 =
+  ST05_02; area 4 = ST05_04; area 3 has no container.
+- ST06: 00..00D, 01 (+01B), 02 (+02C, 02D), 03, 04.
+- ST0F: 00, 02 (+B..D), 03.
+Event 0x0C: handler 0x80105220, timelines 0x80130184 / 0x80130224, cameras
+0x80130194 / 0x801302AC (cook_cutscene --event 12 --stage 5).
+Open: which area-0 variant loads at m3_16. Read 0x8016C100 (the EBD at
+0x8016C000) in the oracle and match the 16 bytes:
+- 00A e0180100943a1880
+- 00B e0190200344c1880
+- 00C e0190100982d1780
+- 00D 2010000074331880
+- 00E e0180200f07c1880
+- 00G 6004060064511880
+- 00H / 00I 6004020084801880
+- 00J e0180500a0c91880
+The first oracle try (2026-12-05) died on the starvation watchdog: load
+average 33-49.
+
+### S8a in Azahar (2026-12-05)
+Run8a: build pass-20261205-144939 (dc1e75e, RNG profile included), route
+stage5_s8a.txt (diagnostic ST05 area 0 boot at the arrival spawn
+(5632,-1,-1536), S7's flags plus 0x20).
+- Stage 5 loads: four message banks (area 3 has none), field profile and
+  event 12 bound.
+- Area 0's update starts event 0x0C. The player stands at (5654,-1,-1408).
+  Messages 15..18 play. The temp flags 0x607 / 0x608 / 0x609 / 0x606 are set
+  and consumed by the controllers. Flag 0x5 and 0x38C are set at frame 1390
+  (= M3_ROADMAP S8's 0x5, 0x38C), then set 1 spawns.
+Not compared with an oracle trace yet: the temp-flag timing needs one (the
+oracle could not run under load on 2026-12-05).
+Still open:
+- Tron (class 0x28 v1) and the Servbots' (class 0 v5) behaviours and their
+  drawing; their 0x619..0x61C signals are never set, so controllers 1 and 3
+  never release their objects.
+- The area-0 container variant (ST05_00 is CANDIDATE).
+- Area enter sets only 0x1FF (CANDIDATE).
+
+### Event 0x0C oracle trace and actors (2026-12-05; the last oracle run before the user's stop order)
+Oracle from m3_15 through the Uptown gate (stage 4 door, dest 0x0005):
+- The area-0 EBD in memory is ST05_00A (0x8016C100 = e0180100943a1880):
+  the port's choice is VERIFIED.
+- The stage load clears stage 4's temp flags (0x609..0x60F).
+- Event 0x0C starts from 0x80106DB0 (area 0's update).
+- Messages 15, 16, 17, 18. Block 16's own 0x9A sets 0x607 / 0x608 / 0x609;
+  block 18's sets 0x606. The controllers consume them.
+- 0x60E (state 8).
+- A Servbot reaches its point: 0x61C (0x8010C194), then controller 3 sets
+  0x61E (0x80105BD8).
+- 0x5 and 0x38C at the end (0x80105674).
+Azahar run8b (pass-20261205-205137, before the actors drew): 0x607 / 0x608 /
+0x609 pulses, 0x60E, 0x606, 0x5, 0x38C. That matches, except 0x61E: the
+Azahar event ends at frame 1390 against the oracle's 2422 (messages advance
+faster), so no Servbot reaches its point in time. CANDIDATE: timing-dependent
+in the original too.
+Actors (c11dc14):
+- Tron 0x80117344, actions 0x8013183C: idle; gesture loop with request 17
+  and a random 16..47-frame pause; turn to (5500,-1,-100); walk to
+  (1659,-1,-315) with sound 273.
+- Servbots 0x8010BBC0, actions 0x80130B08: blinking idle (+0x110 9/10);
+  request 19; walk to 0x80130B24[+3] at speed 128 and set 0x61A + n;
+  request 33 with sound 218.
+- main.cpp now draws and traces stage 5's field objects (they were not drawn
+  before), plus an st05_actors trace.
+Open: an Azahar run with the actors drawn. It waits on a stale lock
+(render-r3).
+
+### S8a with the actors drawn (Azahar run8d, 2026-12-06)
+Build pass-20261205-210136 (c11dc14 + the stage-5 draw/trace commit), route stage5_s8a.
+- Set 0's four objects are live and drawn (drawn=4).
+- Tron (slot 0): action 1, the gesture loop (request 17 / 0 with random
+  pauses), then action 0 when controller 0 takes 0x606.
+- The Servbots blink (action 0, phases 1/2). Their controllers switch them to
+  action 1 (request 19) on 0x607 / 0x608 / 0x609. Servbot 1 then takes
+  action 2 and walks off ((5210,-984) -> (4510,-1240) by frame 1140,
+  heading for (-6083,-781)).
+- Flags: 0x607 / 0x608 / 0x609 pulses, 0x60E, 0x606, then 0x5 and 0x38C
+  (frame 1491). Set 1 replaces set 0.
+As in run8b, the event ends before a Servbot reaches its point, so 0x61A..0x61C
+/ 0x61D / 0x61E are not set (CANDIDATE: timing-dependent; the oracle set
+0x61C / 0x61E with slower message advances).
+Still open: the Servbot face byte +0x110 is not drawn; sounds play without
+position; Tron's actions 2 and 3 are not reached in this event.
+
+### S8b map (2026-12-06, static R3_ST06; stage 6 groundwork in cde5da5)
+Stage 6 data:
+- Flow 0x80100600: six areas (area 5 has no container).
+- Door locks: list 0x801226A4, rows from 0x801226AC; flag 1 -> row 13,
+  flag 2 -> row 12.
+- Class table 0x80121BD8; generic NPC 0x80109348.
+- Set table 0x80123194: 8 sets, records 0x801228AC..0x80123130.
+- Generic-NPC tables (ST03's bytes): 0x80124E7C / 0x80124F38 / 0x80124FA4.
+- Area-enter table 0x80122650; area updates through block 0x800989F8.
+- Area containers:
+  - 0: ST06_00 (A; B..D are variants, CANDIDATE 00)
+  - 1: ST06_01 (EBD 02d)
+  - 2: ST06_02 (02a)
+  - 3: ST06_03
+  - 4: ST06_04 (02d)
+Area 0 update 0x80100804 (byte +4):
+- 0: flag 0x47 -> set 1, state 255. Else flag 2 -> event 0x62 and flag
+  0x47, state 255. Else set 0 (a0 = 2 >> 3 after 0x8001DA58), state 1.
+- 1: slot 3 (0x8012BE94) +3 = 1, +4 = 3, +8 = +0x0C = 0; slot 4
+  (0x8012BE98) +4 = 3, +3 = 0. These are the two door guards (class 0x24
+  at (726,-769,2222) / (274,-769,2222)) switched to variant 3. Then state 2.
+- 2: flag 0x605 -> event 0x0D (scene 0, 0x800C4C4C = 0), state 3.
+Guard v3 (0x80111EA8; states 0x80125368 = init 0x80111EE4 / tick
+0x8011201C / release):
+- Init: +0x348 = 2 (talk on), scale 538, request 0.
+- Tick: rand into +0x34A. While +0x348 & 2, 0x80112488: player +0x184 ==
+  self -> flag 0x605, +0x184 = 0. Then action +9 (0x80125374); 0x80032304 /
+  0x80032538 / 0x8003346C; candidate 0x80051B68(work, 3, -1); shadow.
+- Actions:
+  - 0: request 0.
+  - 1: once the window flag 0x00200000 is up -> request 8; anim end ->
+    request 0 (back to phase 1).
+  - 2: request 0, +0x64 = 32, turn the head (+0x352) toward 0x801253AC;
+    done -> flag 0x609.
+  - 3: request 1, speed 44, turn step 0x801253A2[+0x0D * 8]; walk to
+    0x8012539C[+0x0D * 8] (sound 215); within 0x801253B4[+0x0D] (squared)
+    -> request 0, speed 0, flag 0x608.
+Event 0x0D (0x80101A60; scene 0x80101AF4, eight controller slots 0x8012B990):
+- 0: ready -> camera 0x80123140, timeline 0x80123130; message 10; clear
+  0x607 / 0x608 / 0x609 / 0x604; controllers 0x801023F4, then 0x80102388
+  kinds 0..2.
+- 1: window closed -> 0x608.
+- 2: 0x604 -> clear it, fade 0x80017C30(10).
+- 3: fade done (0x80098A72 == 0) -> stop the controllers, release
+  (0x80102238), then the stage loader request: stage 6 area 1 (0x800C356E
+  = 6, 0x356F = 1, 0x356C = 2, 0x3571 = 255, 0x3570 = 2). 0x800A395C = 1,
+  0x80042314, event off (0x38D).
+Event 0x0B (0x801012CC; spawns 0x8012271C / 0x80122730, the Mayor and
+Barrell; timelines 0x80122744 / 0x80122754) runs in City Hall and sets 0x2
+and 0x38B; 0x7E1 is cleared (M3_ROADMAP S8). Not read yet. The controllers
+0x80102388 kinds 0..2 are not read yet either.
+
+### S8b in Azahar (run9a, 2026-12-06)
+Build pass-20261206-145617 (fe066df), route stage6_s8b (diagnostic ST06 area 0
+boot in front of door guard 3, S8a's flags plus 0x5 / 0x38C).
+- A tap at frame 248: the guard's talk sets 0x605. Area 0 starts event 0x0D:
+  line 10, and the player walks to (600,-769,2100).
+- 0x607 pulse. The guard walks twice (two 0x608 pulses). Line 11 clears
+  0x7E1 (its own 0x9B). 0x604, then 0x38D (frame 760).
+- The area cut to stage 6 area 1 (City Hall). The area load reapplies the
+  door locks (0x7E1 set again), 0x1FF, then area 1 sets flag 2 and starts
+  event 0x0B: lines 12..18 (the trace shows 13, 14, 17, 18 at its sample
+  points). 0x38B at frame 2863.
+Checked against the oracle save m3_18_st06_cityhall_barrell (RAM read from the
+.pst, no oracle run): flags 0x2, 0x5, 0x38B, 0x38D, 0x605 set, 0x47 clear,
+and 0x7E1 set (re-locked by the City Hall load as in the port). Stage 6 area 1.
+Open (CANDIDATE):
+- Event 0x0B's camera programs (pointer table 0x80122894) are not cooked;
+  event 0x0D's camera runs.
+- Fades are not waited on.
+- The Mayor's and Barrell's own callbacks (class 0x25 / 0x14 v0x0B) are not
+  ported; the talker gets request 8.
+
+### S8c (event 0x62) and the S8d map (2026-12-06)
+S8c (d1656c7):
+- Area 0's flag-2 path starts event 0x62 (0x801081B0) and sets 0x47.
+- The event spawns 0x801248E4 x4: Tron 0x28 v2 at (-1622,-769,527), the dog
+  0x2A v1 at (-1722,-769,527), and the two door guards.
+- Timeline 0x80124934: two holds, then 220 ticks with byte 1 = 2.
+- Player script 0x80107F24: target (518,-769,2319); e9 == 1 -> line 19;
+  0x8001D648(0x70003); 10 frames -> next record.
+- Tron 0x80113EA0 / the dog 0x801142A8: line 18 + sound 367 (Tron only);
+  run 512 for 160 frames; next record (Tron); on e9 == 2, line 20 (Tron) and
+  the second spot (490,-1,-4977 / -4877), run 320 for 222 frames, then
+  release.
+- State 11 releases the guards and sets 0x800989FC = 0, so the next area-0
+  pass spawns set 1 (0x47).
+Oracle saves read from the .pst (no oracle run):
+- m3_20_st06_tron_dog (plaza): 0x2, 0x47, 0x3E2 set; 0x605 cleared; locks:
+  only 0x7E5 (row 12 for flag 2).
+- m3_21_st05_gates_locked (stage 5): 0x7E1 / 2 / 3 / 5 / 8 locked = ST05 row
+  12 for flag 2, which the port's door-lock override already applies.
+S8d (stage 5, flag 2 set, flag 1 clear; not ported):
+- Area 0's update (0x80106CCC state 0) calls 0x801016F0, then waits in
+  state 1 for 0x641 or 0x642 -> event 5 (0x80101420; timelines 0x8012E740 /
+  0x8012E790, cameras 0x8012E4DC / 0x8012E60C), flag 1, door locks
+  (0x8001E4C4), release objects 1 / 2.
+- 0x801016F0 allocates two objects directly:
+  - Tron: 0x80031498, a second pool at 0x800C3580 (three entries), class 9
+    +4 = 5, at (1836,-1,5215). Her callback comes from that pool's own
+    class dispatch (not the family-0x20 row: class 9's v5 entry is 0). Read
+    next.
+  - The dog: 0x80031418 (the 0x8009F108 pool), class 0x2A v0 = 0x801178EC,
+    at (2028,-1,5215).
+- Talk to Tron first (0x640), then the dog. Its sequence (table 0x801318D8,
+  ten steps 0x80117FC4..0x8011A7C8; step 5 0x80118640) sets 0x641.
+
+### S8c in Azahar (run10a, 2026-12-07)
+Build pass-20261206-220234 (d1656c7), route stage6_s8c (diagnostic plaza boot
+at (518,-769,2319) with S8b's end flags).
+- Area 0's flag-2 path: 0x47 (frame 3), event 0x62.
+- Tron's line 18 and run, then the player's line 19 (frame 368, record 1).
+- The timeline ends (record 3), state 11, 0x3E2 (frame 690).
+These match oracle save m3_20 (0x2, 0x47, 0x3E2). Event 0x62's camera is the
+cooked 0x80124824.
+S8d note: Tron behind the pole lives in the family-0x40 pool (0x800C3580,
+1444-byte entries; loop 0x80017094 through hook 0x1F80005C = ST05 0x8012DB04).
+Class 9 v5 = 0x8011DDF8 (about 700 instructions). The dog 0x2A v0 = 0x801178EC
+with its sequence table 0x801318D8.

@@ -39,6 +39,9 @@
 #include "legends3ds/source_st09.h"
 #include "legends3ds/source_st03_s6.h"
 #include "legends3ds/source_st04_s7.h"
+#include "legends3ds/source_st05_s8.h"
+#include "legends3ds/source_st05_s8d.h"
+#include "legends3ds/source_st06_s8b.h"
 #include "legends3ds/source_stage_load.h"
 #include "legends3ds/source_tutorial_triggers.h"
 #include "legends3ds/source_gate_e007.h"
@@ -364,6 +367,17 @@ public:
     const std::array<std::optional<St03S6Actor>,kSt03ObjectSlots>& st03_s6_actors() const noexcept { return st03_s6_actors_; }
     const std::array<std::optional<St04Kid>,kSt03ObjectSlots>& st04_kids() const noexcept { return st04_kids_; }
     uint8_t st04_area0_state() const noexcept { return st04_area0_state_; }
+    void bind_st05_event12_profile(St05Event12Profile p) noexcept { st05_event12_profile_=std::move(p); }
+    void bind_st06_event_profile(St06EventProfile p) noexcept { st06_event_profile_=std::move(p); }
+    void bind_st05_event5_profile(St05Event5Profile p) noexcept { st05_event5_profile_=std::move(p); }
+    // A story variant of a map area's EBD (ST05 area 0 = ST05_00B.EBD after flag 2): every
+    // location on that map area, and the active one, takes it. Returns the locations changed.
+    size_t replace_map_area_ebd(size_t map_area,const EbdDirectory& ebd);
+    const std::array<std::optional<St05Dog>,kSt03ObjectSlots>& st05_dogs() const noexcept { return st05_dogs_; }
+    const std::array<std::optional<St05PoleTron>,kSt03ObjectSlots>& st05_pole_trons() const noexcept { return st05_pole_trons_; }
+    bool st05_event_busy() const noexcept { return st05_event_busy_; }
+    const std::array<St05Controller,4>& st05_controllers() const noexcept { return st05_controllers_; }
+    const std::array<std::optional<St05Actor>,kSt03ObjectSlots>& st05_actors() const noexcept { return st05_actors_; }
     void bind_stage_door_locks(StageDoorLocks locks) noexcept { stage_door_locks_=std::move(locks); stage_door_locks_applied_=false; }
     const St03Event8& st03_event8() const noexcept { return st03_event8_; }
     const St03Event8Step& st03_event8_step() const noexcept { return st03_event8_step_; }
@@ -923,7 +937,33 @@ private:
     void spawn_st03_record(const St03ObjectRecord& r,int index=-1);   // index: the pool entry (default: the record slot)
     std::array<std::optional<St04Kid>,kSt03ObjectSlots> st04_kids_{};   // S7 (0x8001EB98 spawns)
     uint8_t st04_area0_byte05_=0;
-    uint16_t st03_pressed_psx_mask_=0;   // 0x80100594's byte +5 (1 = not sneaking)
+    uint16_t st03_pressed_psx_mask_=0;
+    std::optional<St05Event12Profile> st05_event12_profile_;   // S8a
+    std::array<St05Controller,4> st05_controllers_{};          // 0x80137E18 slots 0..3
+    uint8_t st05_area0_state_=0;
+    std::array<std::optional<St05Actor>,kSt03ObjectSlots> st05_actors_{};   // event 0x0C's Tron / Servbots
+    std::optional<St06EventProfile> st06_event_profile_;       // S8b
+    std::array<std::optional<St06Guard>,kSt03ObjectSlots> st06_guards_{};
+    std::array<std::optional<St06Chaser>,kSt03ObjectSlots> st06_chasers_{};   // event 0x62's Tron / dog
+    void update_st06_chaser(size_t i);
+    // S8d (source_st05_s8d.h): Tron behind the pole, the dog, event 5.
+    std::optional<St05Event5Profile> st05_event5_profile_;
+    std::array<std::optional<St05PoleTron>,kSt03ObjectSlots> st05_pole_trons_{};
+    std::array<std::optional<St05Dog>,kSt03ObjectSlots> st05_dogs_{};
+    std::optional<size_t> st05_tron_slot_, st05_dog_slot_;
+    bool st05_event_busy_=false;   // 0x800C4C48 = 1 / 0x800C4C49 = 255 (the actors' handlerless event)
+    void spawn_st05_tron_dog();    // 0x801016F0
+    void update_st05_pole_tron(size_t i);
+    void update_st05_dog(size_t i);
+    void apply_st05_s8d_tick(size_t i,const St05S8dTick& x);
+    void update_st05_event5(const RuntimeInputFrame& in);
+    std::array<St06Controller,3> st06_controllers_{};
+    uint8_t st06_area_state_=0;                                 // 0x80100804 / 0x80100924 byte +4
+    std::optional<uint8_t> st06_talker_;                        // event 0x0B +0x0A
+    void update_st06_event(const RuntimeInputFrame& in);
+    void update_st06_guard(size_t i);
+    void update_st05_actor(size_t i);                               // 0x80106CCC byte +4
+    void update_st05_event12(const RuntimeInputFrame& in);   // 0x80100594's byte +5 (1 = not sneaking)
     void update_st04_kid(size_t i);
     void update_st03_s6_actor(size_t i);
     void update_st03_s6_event(const RuntimeInputFrame& in);

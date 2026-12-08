@@ -95,6 +95,17 @@ constexpr StageFlowAddresses kSt09Flow{9, 9, 0x8011D488u, 0x8011DAACu, 0x8011DAD
 // 0x8010C3A4, objects 0x8010C468, aux 0x8010C4D8, blob 0x8010C4E8, selector
 // 0x8010C788, seed 0x8010C588. One area (ST0C.BIN carries its own EBD and
 // message file; CANDIDATE row count).
+// Stage 5 (Uptown) 0x801008F4 / 0x80100ABC (base 0x80130000): resource
+// 0x8012DCFC, objects 0x8012DFB8, aux 0x8012E1F4 (five pointers), blob
+// 0x8012E208, selector 0x8012E438, seed 0x8012E2D0. Five areas (area 3 has no
+// container).
+constexpr StageFlowAddresses kSt05Flow{5, 5, 0x8012DFB8u, 0x8012E1F4u, 0x8012E208u,
+    0x8012E438u, 0x8012E2D0u, 0x8012DCFCu};
+// Stage 6 (City Hall plaza) 0x80100600 (base 0x80120000): resource 0x80121EE4,
+// objects 0x801220A0, aux 0x80122208 (six pointers), blob 0x80122220, selector
+// 0x801224F0, seed 0x80122310. Six areas (area 5 has no container).
+constexpr StageFlowAddresses kSt06Flow{6, 6, 0x801220A0u, 0x80122208u, 0x80122220u,
+    0x801224F0u, 0x80122310u, 0x80121EE4u};
 constexpr StageFlowAddresses kSt0CFlow{0x0C, 1, 0x8010C468u, 0x8010C4D8u, 0x8010C4E8u,
     0x8010C788u, 0x8010C588u, 0x8010C3A4u};
 }
@@ -105,6 +116,8 @@ const StageFlowAddresses* stage_flow_addresses_us(uint8_t stage) noexcept {
     case 2: return &kSt02Flow;
     case 3: return &kSt03Flow;
     case 4: return &kSt04Flow;
+    case 5: return &kSt05Flow;
+    case 6: return &kSt06Flow;
     case 9: return &kSt09Flow;
     case 0x0C: return &kSt0CFlow;
     default: return nullptr;

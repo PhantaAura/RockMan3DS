@@ -57,7 +57,11 @@ int main() {
             st02->resource_ptr_table == 0x801068E0u && st02->selector_table == 0x80106C18u, "ST02 table (0x801000B0)");
     require(stage_flow_addresses_us(3) && stage_flow_addresses_us(3)->area_count == 9 && stage_flow_addresses_us(3)->aux_ptr_table == 0x80114B7Cu,
             "ST03 table (0x80100524)");
-    require(!stage_flow_addresses_us(1) && !stage_flow_addresses_us(5), "untraced stages have no table");
+    require(stage_flow_addresses_us(5) && stage_flow_addresses_us(5)->area_count == 5 && stage_flow_addresses_us(5)->aux_ptr_table == 0x8012E1F4u,
+            "ST05 table (0x80100ABC)");
+    require(stage_flow_addresses_us(6) && stage_flow_addresses_us(6)->area_count == 6 && stage_flow_addresses_us(6)->aux_ptr_table == 0x80122208u,
+            "ST06 table (0x80100600)");
+    require(!stage_flow_addresses_us(1) && !stage_flow_addresses_us(7), "untraced stages have no table");
     require(stage_flow_addresses_us(4) && stage_flow_addresses_us(4)->area_count == 6 && stage_flow_addresses_us(0x0C)->area_count == 1 && stage_flow_addresses_us(9)->area_count == 9, "ST04 (six areas), ST09 (nine) and ST0C (one) traced");
 
     // Parse -> cook -> load keeps four areas and each area's rows.
