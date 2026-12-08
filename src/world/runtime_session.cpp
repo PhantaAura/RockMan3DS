@@ -2530,7 +2530,7 @@ void RuntimeSession::release_st03_objects() noexcept {
     for(auto& o:st03_objects_)o={};
     st03_object_current_.fill(nullptr);st03_object_ticks_={};st09_trapped_={};st09_trapped_ticks_={};st03_s6_actors_={};st04_kids_={};st05_actors_={};st06_guards_={};st06_chasers_={};
     st05_pole_trons_={};st05_dogs_={};st03_roll_v2_={};st04_roll_v1_={};st05_roll_v3_={};st05_tanks_={};st05_tank_hit_targets_={};st05_tank_proxy_requests_.clear();st05_riders_={};st05_key_.reset();st05_key_pass_={};st05_shooter_=0;st05_bullets_.clear();st05_tron_slot_.reset();st05_dog_slot_.reset();st05_event_busy_=false;
-    st05_mech_.reset();st05_mech_slot_.reset();st05_mech_hit_targets_={};st05_mech_proxy_requests_.clear();
+    st05_mech_.reset();st05_mech_slot_.reset();st05_mech_hit_targets_={};st05_mech_proxy_requests_.clear();st05_mech_shots_.clear();
 }
 void RuntimeSession::spawn_st03_object_set(uint8_t n){
     // 0x80103AB0(n): 0x8001EAE8 for each record of set n into its slot.
@@ -3298,6 +3298,29 @@ void RuntimeSession::update_st05_dog(size_t i){
     if(reference_tables_){in.rsin=reference_rsin_8007a060(*reference_tables_,in.heading_to_player);in.rcos=reference_rcos_8007a12c(*reference_tables_,in.heading_to_player);}
     apply_st05_s8d_tick(i,step_st05_dog(d,in));
 }
+void RuntimeSession::update_st05_mech_shots(){
+    // S11: item class 1 (0x801204C4) for each mech shot. Its 0x800341BC proxy (radius +0x98, a3 0xA000,
+    // 0x08000000 | +0x0E, stack20 128) is resolved here against the player point like the rider
+    // bullets: a swept test against radius + the player's 32 (CANDIDATE), delivered through
+    // deliver_player_hit_target; the item sees the hit next tick (+0xBC & 0x02000000). 0x80049C24 (the
+    // wall test) is not run (CANDIDATE: walls do not stop shots; the floor does, y >= 0).
+    const std::array<int32_t,3> pp{{rds16w(player_,0x14),int32_t(rds16w(player_,0x16))-86,rds16w(player_,0x18)}};
+    for(auto& r:st05_mech_shots_){
+        const std::array<int32_t,3> a{{r.s.pos_14[0],r.s.pos_14[1],r.s.pos_14[2]}};
+        const auto t=step_st05_item_shot(r.s,r.hit?0x02000000u:0u,false);
+        r.hit=false;
+        if(!r.s.live||!t.proxy)continue;
+        const std::array<int32_t,3> e{{r.s.pos_14[0],r.s.pos_14[1],r.s.pos_14[2]}};
+        double u=0;{double num=0,den=0;for(size_t c=0;c<3;++c){num+=double(pp[c]-a[c])*(e[c]-a[c]);den+=double(e[c]-a[c])*(e[c]-a[c]);}if(den>0)u=std::clamp(num/den,0.0,1.0);}
+        double d2=0;for(size_t c=0;c<3;++c){const double q=a[c]+u*(e[c]-a[c])-pp[c];d2+=q*q;}
+        const double rr=double(r.s.radius_98)+32.0;
+        if(d2<=rr*rr&&player_hit_proxy_admitted()){
+            deliver_player_hit_target(0x08000000u|uint32_t(uint8_t(r.s.damage_0e)),0xA000u,r.s.pos_14,0);
+            r.hit=true;
+        }
+    }
+    st05_mech_shots_.erase(std::remove_if(st05_mech_shots_.begin(),st05_mech_shots_.end(),[](const St05MechShotRuntime& r){return !r.s.live;}),st05_mech_shots_.end());
+}
 void RuntimeSession::update_st05_bullets(){
     // 0x80126D98 for rider bullets: move by the velocity, a swept hit (0x8003430C, radius 32,
     // packet 0x08000005) on the player, released on a hit or at the end of its life (CANDIDATE: 60).
@@ -3368,6 +3391,7 @@ void RuntimeSession::update_st05_riders_and_key(){
     }
     if(alert_all)for(auto& rr:st05_riders_)if(rr&&!rr->r.gone)rr->r.byte_0f|=1u;   // 0x8011274C: riders 0..2 +0x0F |= 1
     update_st05_bullets();
+    update_st05_mech_shots();
     if(st05_key_&&st05_key_->live){
         auto& key=*st05_key_;
         St05KeyInputs in;in.pos=key.pos;
@@ -3517,7 +3541,10 @@ void RuntimeSession::update_st05_mech(size_t i){
     const auto s=step_st05_mech(m,in);
     o.w.raw_14=m.pos_14;o.w.fixed_1c=m.fixed_1c;o.w.rot_54[1]=uint16_t(m.heading&0xFFF);
     if(s.sound)queue_object_sound(*s.sound,m.pos_14);
-    if(s.shot)queue_object_sound(s.shot->sound,m.pos_14);   // CANDIDATE: the item-class-1 shot itself is not spawned yet
+    if(s.shot){   // 0x80031518 + the launch (source_st05_mech_shot.h); the item's first update is next tick
+        queue_object_sound(s.shot->sound,m.pos_14);
+        if(st05_mech_shots_.size()<32)st05_mech_shots_.push_back({make_st05_mech_shot(*s.shot),false});   // CANDIDATE cap (item pool 0x8009CF88)
+    }
     if(s.defeated_660)set_story_flag(0x660,true);   // 0x8001DA8C(1632): area 1 state 4 takes it from here (outside 1.0)
     if(s.released){o={};st05_mech_.reset();st05_mech_slot_.reset();st03_object_current_[i]=nullptr;return;}   // 0x8003187C
     // 0x8011D830 while +0x440 bit 8: parts 3 / 6 / 9 / 12, then 2 / 5 / 8 / 11, then part 0 pushed 128 ahead.

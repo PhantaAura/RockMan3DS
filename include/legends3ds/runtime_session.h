@@ -46,6 +46,7 @@
 #include "legends3ds/source_st05_s10.h"
 #include "legends3ds/source_st05_tanks.h"
 #include "legends3ds/source_st05_mech.h"
+#include "legends3ds/source_st05_mech_shot.h"
 #include "legends3ds/source_st06_s8b.h"
 #include "legends3ds/source_stage_load.h"
 #include "legends3ds/source_tutorial_triggers.h"
@@ -594,6 +595,7 @@ public:
     const std::vector<MechProxyRequest>& st05_mech_proxy_requests() const { return st05_mech_proxy_requests_; }
     std::array<SourceHitProxyTarget,9>& st05_mech_hit_targets() { return st05_mech_hit_targets_; }
     const std::optional<St05Mech>& st05_mech() const noexcept { return st05_mech_; }
+    size_t st05_mech_shot_count() const noexcept { return st05_mech_shots_.size(); }
     std::optional<size_t> st05_mech_slot() const noexcept { return st05_mech_slot_; }
     // Area 1 loads ST05_01C (EBD 01c: the mech, family 0x40 class 0, and Tron, class 9) once event 6
     // has ended (0x386) and the fight is not won (0x660). CANDIDATE rule; the loader's variant table is
@@ -1011,6 +1013,10 @@ private:
     bool st05_mech_pending_=false;   // event 6 ended: allocate on the next object update (after the EBD swap)
     std::array<SourceHitProxyTarget,9> st05_mech_hit_targets_{};
     std::vector<MechProxyRequest> st05_mech_proxy_requests_;
+    // The mech's shots (item class 1) and whether each hit last tick (+0xBC & 0x02000000).
+    struct St05MechShotRuntime { St05ItemShot s; bool hit = false; };
+    std::vector<St05MechShotRuntime> st05_mech_shots_;
+    void update_st05_mech_shots();
     // Riders (class 0x1A) and the key (0x801228EC) as logical companions of the tanks (CANDIDATE: not drawn).
     struct St05RiderRuntime { St05Rider r; std::array<int16_t,3> pos{}; uint16_t tank_heading = 0; bool tank_live = true; };
     std::array<std::optional<St05RiderRuntime>,kSt03ObjectSlots> st05_riders_{};
