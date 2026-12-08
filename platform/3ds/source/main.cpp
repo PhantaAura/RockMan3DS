@@ -2538,6 +2538,15 @@ void psx_begin_frame() {
     g_psx_vertices = 0;
     g_psx_stats = {};
 }
+// Empty the packet queue between two OT draws of one frame. The vertex index
+// keeps going: the GPU reads the earlier draws' vertices only when the frame
+// is submitted, so restarting at 0 (psx_begin_frame) would let later packets
+// overwrite them (the stage BG layers drew the scene's vertices: black sky).
+void psx_clear_queue() {
+    g_psx_prims.clear();
+    g_psx_ot.clear_r(kPsxOtBuckets);
+    g_psx_stats = {};
+}
 
 // CLUT | TPAGE -> uploaded page. A CLUT k rows past a terrain page's own CLUT
 // is that page's depth-ramp palette k (L3CR fitted scale, CANDIDATE). Player
@@ -8202,7 +8211,7 @@ int main() {
                     C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_ALL);
                     g_psx_xy_from_gte=xy;
                     const auto bg_unresolved=g_psx_stats.unresolved,bg_packets_drawn=g_psx_stats.packets;
-                    {const auto keep=g_psx_last_stats;psx_begin_frame();g_psx_last_stats=keep;}
+                    psx_clear_queue();   // the BG vertices stay valid until the frame is submitted
                     if(session.frame_counter()%120u==0u)
                         hardware_test_trace("# stage_bg,frame=%lu,packets=%lu,drawn=%lu,unresolved=%lu,updated=%u,camera_held=%u,x=%d,y=%d,acc=%ld,source=80022FD4+80023144",
                             (unsigned long)session.frame_counter(),(unsigned long)bg_packets.size(),(unsigned long)bg_packets_drawn,(unsigned long)bg_unresolved,
