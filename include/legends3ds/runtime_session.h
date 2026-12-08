@@ -41,6 +41,7 @@
 #include "legends3ds/source_st04_s7.h"
 #include "legends3ds/source_st05_s8.h"
 #include "legends3ds/source_st05_s8d.h"
+#include "legends3ds/source_st03_s9.h"
 #include "legends3ds/source_st06_s8b.h"
 #include "legends3ds/source_stage_load.h"
 #include "legends3ds/source_tutorial_triggers.h"
@@ -374,6 +375,7 @@ public:
     // location on that map area, and the active one, takes it. Returns the locations changed.
     size_t replace_map_area_ebd(size_t map_area,const EbdDirectory& ebd);
     const std::array<std::optional<St05Dog>,kSt03ObjectSlots>& st05_dogs() const noexcept { return st05_dogs_; }
+    const std::array<std::optional<St03RollV2>,kSt03ObjectSlots>& st03_roll_v2() const noexcept { return st03_roll_v2_; }
     const std::array<std::optional<St05PoleTron>,kSt03ObjectSlots>& st05_pole_trons() const noexcept { return st05_pole_trons_; }
     bool st05_event_busy() const noexcept { return st05_event_busy_; }
     const std::array<St05Controller,4>& st05_controllers() const noexcept { return st05_controllers_; }
@@ -955,6 +957,9 @@ private:
     void spawn_st05_tron_dog();    // 0x801016F0
     void update_st05_pole_tron(size_t i);
     void update_st05_dog(size_t i);
+    // S9 (source_st03_s9.h): Roll, class 5 v2, in ST03 area 2's sets 12..15.
+    std::array<std::optional<St03RollV2>,kSt03ObjectSlots> st03_roll_v2_{};
+    void update_st03_roll_v2(size_t i);
     void apply_st05_s8d_tick(size_t i,const St05S8dTick& x);
     void update_st05_event5(const RuntimeInputFrame& in);
     std::array<St06Controller,3> st06_controllers_{};
