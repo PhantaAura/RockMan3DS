@@ -1254,3 +1254,102 @@ update_st05_pole_tron / _dog / _event5).
   x sign against the oracle).
 - Fixed on the way (89329c3): the dog and event 5 called 0x80042238 every
   tick; its +0xBD 0x40 zeroed the pad, so no talk ever started.
+
+## S9: the attack begins (2026-12-07; static R3_ST03 / R3_ST04 / R3_ST05)
+Oracle saves (flag diffs, MSB-first bit order):
+- m3_25 -> m3_26 (ST03 area 2): +0x17, +0x7E4, +0x7E8; -0x640, -0x641, -0x7C2,
+  -0x7E2, -0x7E3, -0x7E5.
+- m3_26 -> m3_27 (Roll's talk): +0x6, +0xB.
+- m3_27 -> m3_28 (ST04 area 0): +0xF, +0x609..0x60D, +0x7E3, +0x7E5, +0x7E6; -0x7E8.
+- m3_28 -> m3_29 (ST05 area 1): +0x9, +0x38E, +0x607, +0x608, +0x7E1, +0x7E2,
+  +0x7E8; -0x60A, -0x60C.
+Flag 22 is clear on this route (scene 3 takes its non-22 paths).
+
+### ST03 area 2 (ported, 5692d69)
+- Update 0x80100BF8 state 0: flags 1 and 2 -> event 8 scene 3 (0x800C4C4C = 3),
+  state 2; flag 0x17 -> set 12, state 2; flag 6 -> set 16, state 255.
+- State 2 (0x80100DD0): flag 6 -> 255; 0x604 -> clear it, event 8 scene 4.
+- Event 8 scene table 0x80115370: scene 3 = 0x80103578 (states 0x801000D4),
+  scene 4 = 0x80102DBC (states 0x8010008C).
+- Scene 3: message 94 (Servbot "Aye-aye, Miss Tron! Up and away!"), set 11,
+  timeline 0x801162EC, camera 0x8011630C (0x8011639C with flag 22), player walk
+  to (5899,-1,24223) heading 465 (flag 22: (7388,-1,20544) 1436); at countdown
+  5 the next record and set 11's slot 0 +9 = 3; at the timeline end message 71
+  (Roll "Oh, MegaMan!!"), set 12, Roll / slot 1 headings 1895 / 1831 (3000 /
+  2048); the player turns toward Roll (0x80031BEC from +0x438, step 32); flag
+  0x17. Skip: targets (5648,-1,23933) 4047 (flag 22: (7130,-1,20733) 789).
+- Set 12 slot 0 is Roll, class 5 v2 with +3 = 4 (behaviour 5, 0x8010ACFC): the
+  talk sets 0x604 (one tick after the target is taken) and turns her toward the
+  player at |delta| / 8.
+- Scene 4 (18 states): focus camera on Roll (320, yaw Roll->player, pitch -48),
+  message 95 ("Where's Gramps!?"), camera 0x8011644C / timeline 0x8011642C,
+  walk to (6333,-1,20521) 3560, set 13, sound 336, ships (+9 = 2 on slots 1..3;
+  family 0x60 class 0x0C, not ported), 0x609 -> Roll, message 53 ("There goes
+  one!"), set 14, 360-tick countdown with the 0x801164E4 {count, sound} table
+  (36 positional sounds 208 / 161 / 164), message 54 at 150 ("They're
+  attacking the city!"), 0x607 from Roll (set 14, behaviour 3 turn to
+  (5784,19396)), message 55, set 15, Roll runs to (6145,24474) (behaviour 4)
+  -> 0x607, message 57 ("Roll!"), then flags 6, 0xB, set 16.
+- Roll class 5 variant table 0x801142F0: v2 = 0x8010A594; +3 -> behaviour
+  (table 0x8010024C): 0 -> 0, 1 -> 2, 2 -> 3, 3 -> 4, 4 -> 5.
+
+### ST04 area 0 (ported, b89f744)
+- Flag 6 -> set 3 (0x80101E68, table 0x8010C010). Slot 1 is Roll, class 5 v1:
+  the shared v1 column 0x80104B6C (states 0x8010C974). Init 0x80104BA8 sets
+  flag 0xF (the source of m3_28's +0xF), animation 2; behaviour 0
+  (0x80104E28) runs at 448 toward (-3580, 2960) and releases her within
+  sqrt(2048).
+- 0x609..0x60D come from area 0's first pass with flag 12; the door bits from
+  row 13 (flag 2; door list 7,1,2,5,4,3,6).
+- Open: the north gate's way to stage 5 area 1. Area memory
+  0x80160000..0x801AFFFF is identical in m3_15 and m3_28 (no variant swap).
+
+### ST05 area 1 (ported: scene 1 e6bbd28, scene 2 e712506)
+- Update 0x80106E38 state 0: 0x8003AC9C(0x80048C60(0x80130A3C), 0x000B0E00);
+  flag 89 -> state 5; flag 9 -> 3; else event 0x0E with 0x800C4C4C = 1, door row
+  0x80130A2C (list 0x801309B4), 0x80107CEC, state 1. State 1: 0x611 -> event
+  0x0E scene 2, state 2. States 2..5 are S10 (0x620 -> 0x621 + event 6;
+  0x660 -> flag 89 + event 7; 0x80105C18(6) + row 0x80130A34).
+- Event 0x0E handler 0x80103A58: scenes 0x8012F458 = {0x801052D8, 0x80103B10,
+  0x801038C4}, then up to eight tasks at 0x80137E18 (12 bytes: +0 active, +4
+  function; 0x8010602C(slot, n) installs task n from 0x80130638, 0x80106074
+  stops one, 0x80106098 clears all).
+- Scene 1 (0x80103B10, states 0x801000CC): 0: camera 0x801302AC, timeline
+  0x80130224, 0x80105C18(3), tasks 4..7 on slots 0..3; 1: subphase 2 -> flag
+  0x60C; 2: 0x60F -> sound 3, stop slots 0..3, task 8 on slot 0, clear 0x60F,
+  0x80105D08, 0x80105C18(4), next record; 3: record byte 1 == 9 -> flag 0x607;
+  4: 0x60F -> clear, countdown 30; 5: player targets (1016,-1,7587) heading
+  2048, +0x448 = 0, 0x80105F2C(3/4/5), 0x80105D08, 0x80106098; 6:
+  0x80105C18(5); 7: message 4, event off, player release, flag 9. Skip in
+  states 2..4 -> state 5.
+- Tasks: 4 = 0x80104774, 5 = 0x80104BD0, 6 = 0x80104E08, 7 = 0x80104FFC,
+  8 = 0x80103E68 (scene 2's: 9..11 = 0x80104000 / 0x80104250 / 0x801044F4).
+  The cooked event14.l3cs has timelines 0x80130184 / 0x80130224 and cameras
+  0x80130194 / 0x801302AC.
+- Ported (e6bbd28): tasks 4..11 hand off through temp flags 0x607..0x60F,
+  0x619, 0x61D, 0x61F (0x61F from Roll class 5 v3 behaviour 2, 0x80110154).
+  Class rows are per-class pointers (0x8012D9C4): class 5 -> 0x8012D8E4 (v3 =
+  0x8010FE10, behaviours 0x8013132C), class 0x24 -> 0x8012D964 (v2 = 0x801169F0).
+  Host run: lines 7, 6, 9, 8, 10, 11, 12, 13, 22, 23, 24, 25, 14, 15, 0..3, 4;
+  temp flags left = m3_29's (0x607, 0x608, 0x609, 0x60B, 0x60D; the stage load
+  clears 0x600.., m3_27 has none). Area 1's messages: ..\mess\st05_01.msg.
+- Scene 2 (0x801038C4, e712506): hold the player, +0x448 = 53, clear 0x60A,
+  message 40 (a non-text card), then 0x620 and 0x52D.
+
+## S10: the Servbot tanks (2026-12-08; static R3_ST05; partly ported)
+- 0x611 (scene 2's trigger) is set at 0x80123094 (sub 0: 0x800318D8, flag
+  0x611), behaviour 6 of the table at 0x80132188 (0x80122BA4 .. 0x80123124).
+- Tanks: set 4 slots 3..5 (class 0x1C, +3 = 0x80..0x82) with Servbots class 0
+  (+3 = 0x30) in slots 0..2; set 5 (S10) slots 0..2 class 0x1C +3 = 0x20..0x22.
+  Class 0x1C v0 = 0x801137AC (states 0x801313DC: 0x801139EC, 0x80113E6C,
+  0x801145D0, -, 0x801144D4, 0x801143D8), about 3200 instructions / 30
+  functions up to 0x801169F0. Not ported yet.
+- Area 1 states 2..5 and event 6 ported (5afb7b4): 0x620 -> 0x621 + event 6
+  (0x801017C4: record 0x8012E7FC, timeline 0x8012EE28 / camera 0x8012E874; fade;
+  records 0x8012E7E8 / E810 / E824 / E838 / E84C / E860 (family 0x40 class 0
+  v0 / v1 and class 9 v6, 0xE0 class 0x0F, three 0x20 class 0x0C v6), timeline
+  0x8012EE38 / camera 0x8012E8E8 (23 records, own callbacks); end: area request
+  0x801028D0(1) = stage 5 area 1 at (1024,-1,7136) heading 2048, camera
+  0x8012EDE0, large actor 0x80031498 at (1024,-1,8448) (S11's mech), sound 6;
+  0x386). State 4 waits 0x660 -> flag 89 + event 7 (after the first Tron fight,
+  outside 1.0: not ported).
