@@ -2504,7 +2504,7 @@ void RuntimeSession::update_source_st02_event4_actors(const SourcePostWinProfile
 void RuntimeSession::release_st03_objects() noexcept {
     for(auto& o:st03_objects_)o={};
     st03_object_current_.fill(nullptr);st03_object_ticks_={};st09_trapped_={};st09_trapped_ticks_={};st03_s6_actors_={};st04_kids_={};st05_actors_={};st06_guards_={};st06_chasers_={};
-    st05_pole_trons_={};st05_dogs_={};st03_roll_v2_={};st05_tron_slot_.reset();st05_dog_slot_.reset();st05_event_busy_=false;
+    st05_pole_trons_={};st05_dogs_={};st03_roll_v2_={};st04_roll_v1_={};st05_tron_slot_.reset();st05_dog_slot_.reset();st05_event_busy_=false;
 }
 void RuntimeSession::spawn_st03_object_set(uint8_t n){
     // 0x80103AB0(n): 0x8001EAE8 for each record of set n into its slot.
@@ -2527,7 +2527,8 @@ void RuntimeSession::spawn_st03_record(const St03ObjectRecord& r,int index){
         const bool trapped=stage_==9&&r.family==0x20&&r.object_class==0x13&&r.subtype==1;
         st09_trapped_[slot].reset();st09_trapped_ticks_[slot]={};
         // S6: Roll at the car (5 v6), Roll and the officer of event 0x61 (5 v7, 0x24 v5).
-        st03_s6_actors_[slot].reset();st04_kids_[slot].reset();st05_actors_[slot].reset();st06_guards_[slot].reset();st06_chasers_[slot].reset();st05_pole_trons_[slot].reset();st05_dogs_[slot].reset();st03_roll_v2_[slot].reset();
+        st03_s6_actors_[slot].reset();st04_kids_[slot].reset();st05_actors_[slot].reset();st06_guards_[slot].reset();st06_chasers_[slot].reset();st05_pole_trons_[slot].reset();st05_dogs_[slot].reset();st03_roll_v2_[slot].reset();st04_roll_v1_[slot].reset();
+        if(stage_==4&&r.family==0x20&&r.object_class==5&&r.subtype==1){st04_roll_v1_[slot]=St04RollV1{};st03_objects_[slot].w.flags_00|=2u;}   // S9: 0x80104B6C
         // S9: Roll class 5 v2 (0x8010A594) in ST03's sets 12..15; record byte 4 is her +3.
         if(stage_==3&&r.family==0x20&&r.object_class==5&&r.subtype==2){St03RollV2 rv;rv.variant_03=r.byte_04;st03_roll_v2_[slot]=rv;st03_objects_[slot].w.flags_00|=2u;}
         // S8a: event 0x0C's Tron (class 0x28 v1) and Servbots (class 0 v5).
@@ -2597,6 +2598,7 @@ void RuntimeSession::update_st03_objects(SourceRngService* rng){
         if(o.w.live&&st05_pole_trons_[i]){update_st05_pole_tron(i);continue;}
         if(o.w.live&&st05_dogs_[i]){update_st05_dog(i);continue;}
         if(o.w.live&&st03_roll_v2_[i]){update_st03_roll_v2(i);continue;}
+        if(o.w.live&&st04_roll_v1_[i]){update_st04_roll_v1(i);continue;}
         if(!o.w.live||!(o.generic||o.scene_v1||o.car))continue;
         St03NpcInputs in;
         in.player_x=rds16w(player_,0x14);in.player_z=rds16w(player_,0x18);
@@ -2814,6 +2816,47 @@ void RuntimeSession::update_st03_roll_v2(size_t i){
     if(k.sound_8001a008)(void)enqueue_source_audio_8001a008(source_audio_queue_,*k.sound_8001a008,0,0);   // 0x8001A008(267, 0, 0)
     t.checkable=k.talk_registered;   // 0x80051B68(work, 1, -1, 0)
     if(k.anim_request)t.anim_request=k.anim_request;   // the start frame (+3 = 2: 29) is not applied (CANDIDATE)
+    t.anim_advance=!t.anim_request;
+    const auto& bank=st03_object_models_[i].bank;
+    if(t.anim_request){
+        o.w.pose_ac=*t.anim_request;
+        st03_object_current_[i]=bank?find_actor_animation_request(*bank,*t.anim_request):nullptr;
+        if(st03_object_current_[i]&&actor_sequence_reset(st03_object_cursor_[i],st03_object_current_[i]->sequence.records.data(),
+            st03_object_current_[i]->sequence.records.size())!=ActorSequenceStatus::SourceBackedPartial)st03_object_current_[i]=nullptr;
+    }
+    else if(st03_object_current_[i]){
+        const auto& rr=st03_object_current_[i]->sequence.records;
+        if(actor_sequence_step(st03_object_cursor_[i],rr.data(),rr.size()).status!=ActorSequenceStatus::SourceBackedPartial)
+            st03_object_current_[i]=nullptr;
+    }
+}
+void RuntimeSession::update_st04_roll_v1(size_t i){
+    // S9: ST04 Roll class 5 v1 (0x80104B6C, source_st03_s9.h).
+    auto& o=st03_objects_[i];auto& r=*st04_roll_v1_[i];auto& t=st03_object_ticks_[i];
+    St04RollV1Inputs in;
+    in.anim_a6_1=st03_object_cursor_[i].opaque_a6==1;
+    {const auto h=source_heading_80031198(o.w.raw_14[0],o.w.raw_14[2],kSt04RollGate[0],kSt04RollGate[1],actor_angle_steps_);
+     in.turn_to_gate=h?class20_03_turn_step(uint16_t(*h),o.w.rot_54[1],32):0;}
+    if(reference_tables_){
+        const int16_t speed=r.speed_44?r.speed_44:448;
+        const auto d=reference_player_motion_delta(*reference_tables_,uint16_t((o.w.rot_54[1]+uint16_t(in.turn_to_gate))&0xFFFu),speed,0,0);
+        const int32_t nx=reference_fixed_to_short_80030150(int32_t(uint32_t(o.w.fixed_1c[0])+uint32_t(d.dx_fixed)))-kSt04RollGate[0];
+        const int32_t nz=reference_fixed_to_short_80030150(int32_t(uint32_t(o.w.fixed_1c[2])+uint32_t(d.dz_fixed)))-kSt04RollGate[1];
+        in.dist2_gate=nx*nx+nz*nz;
+    }
+    const auto k=step_st04_roll_v1(r,in);
+    if(k.flag_set)set_story_flag(*k.flag_set,true);
+    if(k.heading_add)o.w.rot_54[1]=uint16_t((o.w.rot_54[1]+uint16_t(*k.heading_add))&0xFFFu);
+    if(k.walk&&reference_tables_){
+        const auto d=reference_player_motion_delta(*reference_tables_,o.w.rot_54[1],*k.walk,0,0);
+        const std::array<int32_t,3> dv{{d.dx_fixed,d.dy_fixed,d.dz_fixed}};
+        for(size_t c=0;c<3;++c){o.w.fixed_1c[c]=int32_t(uint32_t(o.w.fixed_1c[c])+uint32_t(dv[c]));o.w.raw_14[c]=reference_fixed_to_short_80030150(o.w.fixed_1c[c]);}
+    }
+    if(k.sound_8001a008)(void)enqueue_source_audio_8001a008(source_audio_queue_,*k.sound_8001a008,0,0);
+    if(k.message&&!dialogue_.active)try{if(map_area_index_<message_banks_->size())start_source_tutorial_dialogue({uint16_t(map_area_index_),*k.message});}catch(const std::exception&){}
+    if(k.released){o={};st04_roll_v1_[i].reset();st03_object_current_[i]=nullptr;return;}   // 0x80031824
+    t.checkable=true;   // 0x80051B68(work, 1, -1, 0x01000000)
+    if(k.anim_request)t.anim_request=k.anim_request;
     t.anim_advance=!t.anim_request;
     const auto& bank=st03_object_models_[i].bank;
     if(t.anim_request){

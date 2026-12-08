@@ -66,4 +66,34 @@ struct St03RollV2Tick {
 };
 St03RollV2Tick step_st03_roll_v2(St03RollV2& r, const St03RollV2Inputs& in) noexcept;
 
+// ---- ST04: Roll, class 5 variant 1 (0x80104B6C; states 0x8010C974) ---------
+// Set 3 (ST04 area 0 with flag 6) has her at (-3598,-1,8022). Init 0x80104BA8
+// draws her, aims +0x368 + 0x0C at (-3580, 2960) (the north gate), +8 = 1,
+// +9 = 0 and sets flag 0xF; state 1 (0x80104CB8) runs behaviour[+9]
+// (0x8010C980) and releases her (0x80031824) once +0x368 bit 0 is set.
+// Behaviour 0 (0x80104E28): sub 0: 0x80063BC8(+0x14, 2, 0, +0x0C) (an effect,
+// reported), speed +0x44 = 448; then each tick turn toward the point at 32,
+// walk +0x44, and set bit 0 within sqrt(2048). Footsteps 274 on +0xA6 == 1.
+// With player +0x71 negative (untraced) she opens message 0 once.
+// The variant-1 column is shared by most ST04 classes (rows 0x8010A528..);
+// only class 5 is routed here (CANDIDATE for the others).
+constexpr std::array<int16_t,2> kSt04RollGate{{-3580, 2960}};   // 0x80104C40 / 0x80104C48
+struct St04RollV1 { uint8_t state_08 = 0, behaviour_09 = 0, sub_0a = 0; int16_t speed_44 = 0; bool done = false, message_shown = false; };
+struct St04RollV1Inputs {
+    int16_t turn_to_gate = 0;          // 0x80031BEC(self, gate, +0x56, 32)
+    int32_t dist2_gate = 0x7FFFFFFF;   // after this tick's walk
+    bool anim_a6_1 = false;
+    bool player_71_negative = false;   // player +0x71 < 0 (CANDIDATE: false in the runtime)
+};
+struct St04RollV1Tick {
+    std::optional<uint16_t> flag_set;
+    std::optional<uint8_t> anim_request;   // init: 0x800322A8(self, 2, 0) (the run)
+    bool effect_80063bc8 = false;
+    std::optional<int16_t> heading_add, walk;
+    std::optional<uint16_t> sound_8001a008;
+    std::optional<uint8_t> message;
+    bool released = false;             // 0x80031824
+};
+St04RollV1Tick step_st04_roll_v1(St04RollV1& r, const St04RollV1Inputs& in) noexcept;
+
 } // namespace l3

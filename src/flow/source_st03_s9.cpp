@@ -109,4 +109,22 @@ St03RollV2Tick step_st03_roll_v2(St03RollV2& r, const St03RollV2Inputs& in) noex
     return out;
 }
 
+
+St04RollV1Tick step_st04_roll_v1(St04RollV1& r, const St04RollV1Inputs& in) noexcept {
+    St04RollV1Tick out;
+    if (r.state_08 == 0) { r.state_08 = 1; r.behaviour_09 = 0; r.sub_0a = 0; out.flag_set = 15; out.anim_request = 2; }   // 0x80104BA8, then state 1
+    if (r.state_08 != 1) return out;
+    if (r.behaviour_09 == 0) {   // 0x80104E28
+        if (r.sub_0a == 0) { ++r.sub_0a; r.speed_44 = 448; out.effect_80063bc8 = true; }
+        if (r.sub_0a == 1) {
+            out.heading_add = in.turn_to_gate; out.walk = r.speed_44;
+            if (in.dist2_gate < 2048) r.done = true;   // +0x368 |= 1
+        }
+        if (in.anim_a6_1) out.sound_8001a008 = 274;
+        if (in.player_71_negative && !r.message_shown) { r.message_shown = true; out.message = 0; }
+    }
+    if (r.done) { out.released = true; r.state_08 = 2; }   // 0x80104D64: bit 0 -> 0x80031824
+    return out;
+}
+
 } // namespace l3
