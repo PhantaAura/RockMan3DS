@@ -3601,7 +3601,9 @@ void RuntimeSession::update_st05_event6(const RuntimeInputFrame& in){
         set_story_flag(uint16_t(0x380u+6u),true);   // 0x8001D9F0: 0x386
         // 0x801028D0(1): stage 5 area 1 again at (1024,-1,7136) heading 2048 (CANDIDATE: a same-area
         // transition stands in for the loader).
-        if(st.area_request)(void)transition_to_area(*st.area_request,{kSt05Event6Arrival[0],kSt05Event6Arrival[1],kSt05Event6Arrival[2]},2048);
+        // The original reload clears the object pools (tanks, riders, key, bullets); the same-area
+        // transition here does not, so release them first (CANDIDATE stand-in for the loader).
+        if(st.area_request){release_st03_objects();(void)transition_to_area(*st.area_request,{kSt05Event6Arrival[0],kSt05Event6Arrival[1],kSt05Event6Arrival[2]},2048);}
         // State 6 step 2: 0x80031498 allocates the mech (large actor, family 0x40 class 0 v0) at
         // kSt05MechPos. It is created on the next object update, after main swaps in EBD 01c.
         if(st.create_mech)st05_mech_pending_=true;
