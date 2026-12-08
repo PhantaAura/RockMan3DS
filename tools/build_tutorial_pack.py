@@ -826,7 +826,19 @@ def _cook_extra_stage(dat:Path,tools:Path,td:Path,runtime:Path,out:Path,manifest
                     (sout/'bg').mkdir(exist_ok=True)
                     (sout/'bg'/f'area_{area_index:02d}.l3bg').write_bytes(bg_pkg)
                     bgw=work/f'bg_words_{area_index:02d}.txt'; bgw.write_text(''.join(f'{w:08x}\n' for w in bg_words))
-                    run(tools,'l3cook_word_materials',mout/f'bg_area_{area_index:02d}.l3mc',bgw,*upload_prefix,area_container)
+                    try: run(tools,'l3cook_word_materials',mout/f'bg_area_{area_index:02d}.l3mc',bgw,*upload_prefix,area_container)
+                    except subprocess.CalledProcessError:
+                        # CANDIDATE: an area whose own container lacks a sky page (ST06 area 3:
+                        # tpage 0x1E) shows what an earlier area left in VRAM; area 0's
+                        # container stands in for it. Still unresolved: no sky for the area.
+                        first=spec['areas'][0]
+                        try:
+                            if area_index==0 or first is None: raise subprocess.CalledProcessError(1,'bg')
+                            run(tools,'l3cook_word_materials',mout/f'bg_area_{area_index:02d}.l3mc',bgw,*upload_prefix,dat/first,area_container)
+                        except subprocess.CalledProcessError:
+                            print(f'bg: stage {number:02x} area {area_index}: sky pages unresolved, background skipped (CANDIDATE)')
+                            (sout/'bg'/f'area_{area_index:02d}.l3bg').unlink(missing_ok=True)
+                            (mout/f'bg_area_{area_index:02d}.l3mc').unlink(missing_ok=True)
             # Actor pages share the area's 32 GPU texture pages (kAreaTextureLimit)
             # with terrain, player and background pages; uploaded after the first
             # two and before the background (rebuild_actor_materials).
