@@ -11,16 +11,18 @@ repository.
 |---|---|---|
 | M1 | Title → tutorial → boss defeat → post-win → stage 2, death/continue working | Ported; boss won from a diagnostic start only. Death → continue bug and the uninterrupted normal-start run are open. |
 | M2 | Title and opening | Done |
-| M3 | Tutorial end → first Tron fight (story steps S1–S11) | S1–S4 verified in Azahar; S5 (first ruin) in progress; S6–S11 not ported |
+| M3 | Tutorial end → first Tron fight (story steps S1–S11) | S1–S7 merged and verified in Azahar (flags match the oracle); S8 in its Azahar check; S9–S10 being ported; S11 not started |
 
 Shared systems on main: doors and door locks, area and cross-stage loading,
 NPC talk, Data's menu with the original memory-card save screen, collision
 with the original contact-list rule and sloped diagonals (verification pending
 merge), the shop message commands (not yet checked in Azahar).
 
-Known gaps: invisible enemies/attacks and some grey (untextured) characters,
-landscape textures, tutorial camera framing, Buster→normal arm swap after the
-tutorial, tutorial boss arms. Performance: about 24–30 FPS in Azahar; no real
+Fixed since 2026-12-04: enemy attacks drawn, grey NPCs textured, arm swap per
+area, sky layers, ST03 path, tutorial boss arms, tutorial C0 palettes on area
+change. Known gaps: darker atmosphere (actor shading still a diagnostic white),
+ST03 sky still black, tutorial camera framing, C0 palettes only on a new game,
+Reaverbot detection. Performance: about 24–30 FPS in Azahar; no real
 Old 3DS measurement yet.
 
 ## Start here

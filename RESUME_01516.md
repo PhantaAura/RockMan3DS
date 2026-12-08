@@ -1,4 +1,4 @@
-# Resume — 0.0.15.16 (current handoff, 2026-11-21)
+# Resume — 0.0.15.16 (current handoff, 2026-12-07)
 
 One page. The full log of this checkpoint is in
 [docs/archive/resume/RESUME_01516_log.md](docs/archive/resume/RESUME_01516_log.md).
@@ -47,6 +47,18 @@ One page. The full log of this checkpoint is in
   event 0x61 (Citizen's Card): the Azahar flags match the oracle 11/11, in order
   (STAGE_LOADING.md "S6 slice ready"). S7 slice ready (2026-12-04): the kids' secret meeting; Azahar flags match the oracle 7/7
   (STAGE_LOADING.md "S7 slice ready"). Next: S8 (Uptown, event 0x0C).
+
+## 2026-12-07 status
+- main 99eca69: S5–S7, collision, player moves (R2 look, L+R, side roll),
+  render batch (attacks, arm set, sky layers, ST03 path, grey NPCs, boss
+  arms, tutorial C0 palettes).
+- S8 (claude/adoring-lamarr-ffdeb2): Tron talk fix 89329c3; Azahar runs
+  run11a/run11b pending. S9 (ST03/ST04/ST05 event 0x0E) and S10 start pushed
+  on the same branch, not merged.
+- Render (claude/c0-any-start): C0 palettes on Continue/autoplay starts;
+  then darker atmosphere (port actor shading), ST03 sky.
+- Shared systems (claude/tutorial-boss-4a9127): Reaverbot detection, M1
+  death/continue, uninterrupted run; resumes after the Dec 11 limit reset.
 
 ## Open, in order
 1. M1 release: death/continue bug (player keeps playing at 0 HP, invisible);
