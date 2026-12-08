@@ -950,6 +950,8 @@ private:
     // S9 (source_st03_s9.h): Roll, class 5 v2, in ST03 area 2's sets 12..15.
     std::array<std::optional<St03RollV2>,kSt03ObjectSlots> st03_roll_v2_{};
     void update_st03_roll_v2(size_t i);
+    std::array<std::optional<St04RollV1>,kSt03ObjectSlots> st04_roll_v1_{};   // S9: ST04 set 3's Roll (flag 0xF)
+    void update_st04_roll_v1(size_t i);
     void apply_st05_s8d_tick(size_t i,const St05S8dTick& x);
     void update_st05_event5(const RuntimeInputFrame& in);
     std::array<St06Controller,3> st06_controllers_{};

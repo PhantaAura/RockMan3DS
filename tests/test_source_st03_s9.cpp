@@ -108,6 +108,13 @@ int main() {
         CHECK(sounds == 36);   // 0x801164E4 up to the entry at 130 (the 0 entry never matches)
         CHECK(flags.size() >= 2 && flags[flags.size() - 2] == 6 && flags.back() == 11);
     }
+    // ST04 Roll v1: 0xF on spawn, the effect and speed 448, then released at the gate.
+    {
+        St04RollV1 r; St04RollV1Inputs in; in.dist2_gate = 100000;
+        auto t = step_st04_roll_v1(r, in); CHECK(t.flag_set == 15 && t.anim_request == 2 && t.effect_80063bc8 && t.walk == 448 && !t.released);
+        in.turn_to_gate = -32; t = step_st04_roll_v1(r, in); CHECK(!t.flag_set && t.heading_add == -32 && t.walk == 448);
+        in.dist2_gate = 1000; t = step_st04_roll_v1(r, in); CHECK(t.released);
+    }
     if (failures) { std::printf("%d failures\n", failures); return 1; }
     std::printf("source_st03_s9: ok\n");
     return 0;
