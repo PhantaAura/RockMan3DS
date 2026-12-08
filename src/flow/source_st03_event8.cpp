@@ -12,6 +12,15 @@ constexpr std::array<int16_t,3> kPoliceTarget{{-2496, -1, 5065}};  // 0xF6400000
 constexpr uint32_t kInspectorTimeline = 0x801161D0u, kInspectorCamera = 0x801161F8u;
 constexpr std::array<int16_t,3> kInspectorWalk{{-2924, -1, 1164}};   // 0xF4940000, 0xFFFF0000, 0x048C0000
 constexpr std::array<int16_t,3> kInspectorEnd{{-2601, -1, 1108}};    // 0xF5D70000, 0xFFFF0000, 0x04540000
+// S9: scene 3 (0x80103578) and scene 4 (0x80102DBC).
+constexpr uint32_t kServbotTimeline = 0x801162ECu, kServbotCamera = 0x8011630Cu, kServbotCamera22 = 0x8011639Cu;
+constexpr uint32_t kAttackTimeline = 0x8011642Cu, kAttackCamera = 0x8011644Cu;
+// 0x801164E4: scene 4 state 10's {countdown, sound} pairs for 0x8001A050 (the ships' fire).
+constexpr std::array<std::array<int16_t,2>,37> kAttackSounds{{
+    {{211,208}},{{209,208}},{{207,208}},{{205,208}},{{203,208}},{{201,208}},{{200,161}},{{198,208}},{{196,208}},{{194,161}},
+    {{192,208}},{{190,161}},{{182,208}},{{180,208}},{{178,208}},{{176,208}},{{174,208}},{{172,208}},{{170,161}},{{167,208}},
+    {{165,208}},{{163,208}},{{162,161}},{{153,208}},{{151,208}},{{149,208}},{{147,208}},{{145,208}},{{143,208}},{{141,208}},
+    {{139,208}},{{137,208}},{{135,208}},{{133,208}},{{131,208}},{{130,164}},{{0,184}}}};
 
 uint32_t header(const St03Event8& ev) noexcept {
     return ev.timeline && ev.record < ev.timeline->records.size() ? ev.timeline->records[ev.record][0] : 0xFFu;
@@ -274,6 +283,191 @@ void scene2(St03Event8& ev, const St03Event8Profile& p, const St03Event8Inputs& 
     }
 }
 
+void more_flag(St03Event8Step& out, uint16_t f) noexcept {
+    if (!out.flag_set) { out.flag_set = f; return; }
+    if (out.more_flag_count < out.more_flags.size()) out.more_flags[out.more_flag_count++] = f;
+}
+void walk_to(St03Event8Step& out, std::array<int16_t,3> p, uint16_t heading, bool walk = true) noexcept {
+    St03PlayerTarget t; t.position = p; t.walk = walk; t.heading = heading; out.player = t;
+}
+// Scene 3 (0x80103578, states 0x801000D4): the Servbot takes the car (S9).
+// s3 is *(0x8011CB30) read on entry (set 11's slot 0 after state 0).
+void scene3(St03Event8& ev, const St03Event8Profile& p, const St03Event8Inputs& in, St03Event8Step& out) noexcept {
+    bool open = in.message_open;
+    const auto headings = [&] {   // after set 12: Roll and slot 1 face 3000 / 2048 (flag 22) or 1895 / 1831
+        out.objects[0].heading_56 = uint16_t(in.flag_22 ? 3000 : 1895);
+        out.objects[1].heading_56 = uint16_t(in.flag_22 ? 2048 : 1831);
+    };
+    switch (ev.state) {
+    case 0:   // 0x801035D4
+        if (!in.player_ready) break;
+        out.spawn_set = 11;
+        begin(ev, out, p.servbot, in.flag_22 ? p.servbot_camera_22 : p.servbot_camera);
+        ++ev.state; message(out, open, 94);
+        [[fallthrough]];   // 0x80103650 returns into state 1's code
+    case 1:   // 0x80103658
+        if (in.flag_22) { walk_to(out, {{7388, -1, 20544}}, 1436); ev.countdown = 10; }   // 0x1CDC0000, 0x50400000
+        else { walk_to(out, {{5899, -1, 24223}}, 465); ev.countdown = 12; }              // 0x170B0000, 0x5E9F0000
+        ++ev.state;
+        break;
+    case 2:   // 0x80103700: on subphase 2, then state 3's code in the same tick
+        if (!in.subphase_2) break;
+        ++ev.state;
+        [[fallthrough]];
+    case 3:   // 0x8010372C
+        out.player_anim_448 = 1; out.player_8002ff34 = true;
+        if (ev.countdown == 5) { next_record_8001f158(ev); out.objects[0].state_09 = 3; out.objects[0].clear_0a_0b = true; }
+        if (--ev.countdown != 0) break;
+        out.player_anim_448 = 48; ++ev.state;
+        break;
+    case 4:   // 0x8010378C
+        if (!at_end(ev)) break;
+        message(out, open, 71); out.release_set = true; out.spawn_set = 12; headings();
+        out.flag_8009395c = true; ev.countdown = 30; ++ev.state;
+        break;
+    case 5:   // 0x80103814
+        if (--ev.countdown != 0) break;
+        out.player_anim_448 = 13; ++ev.state;
+        break;
+    case 6:   // 0x8010383C
+        out.player_heading_add = in.turn_to_roll;
+        if (in.turn_to_roll != 0) break;
+        out.player_anim_448 = 49; ev.countdown = 30; ++ev.state;
+        break;
+    case 7:   // 0x8010388C
+        if (ev.countdown != 0 && --ev.countdown != 0) break;
+        if (open) break;
+        out.player_release = true; ev.active = false; out.ended = true; out.flag_set = 23;
+        break;
+    default: break;
+    }
+    // 0x801038D0: the record callback for states 1..4.
+    if (ev.active && ev.state >= 1 && ev.state < 5 && !at_end(ev) && ev.timeline->records[ev.record][1] == kRecordCallback) {
+        if (ev.camera_program) step_source_camera_program_8001ec0c(ev.camera, *ev.camera_program, ev.counters);
+        step_source_timeline_8001f070(ev.counters, ev.record, *ev.timeline);
+    }
+    if (ev.active && ev.state >= 1 && ev.state < 7 && in.start_pressed) {   // 0x80103910: the skip
+        if (ev.state < 5) out.flag_8009395c = true;
+        out.skipped = true; ev.state = 7; ev.countdown = 0;
+        if (in.flag_22) walk_to(out, {{7130, -1, 20733}}, 789);   // 0x1BDA0000, 0x50FD0000
+        else walk_to(out, {{5648, -1, 23933}}, 4047);             // 0x16100000, 0x5D7D0000
+        out.release_set = true; out.spawn_set = 12; headings();
+    }
+}
+// Scene 4 (0x80102DBC, states 0x8010008C): Roll asks after Gramps, the ships,
+// "They're attacking the city!", Roll runs off (S9). Roll (class 5 v2, sets
+// 13 / 14 / 15) answers the temp flag 0x609 and sets 0x607 (source_st03_s9.h).
+void scene4(St03Event8& ev, const St03Event8Profile& p, const St03Event8Inputs& in, St03Event8Step& out) noexcept {
+    bool open = in.message_open;
+    const auto behaviour2 = [&](size_t slot) { out.objects[slot].state_09 = 2; out.objects[slot].clear_0a_0b = true; };
+    const auto clear_flag = [&](uint16_t f) { if (out.flag_clear_count < out.flag_clears.size()) out.flag_clears[out.flag_clear_count++] = f; };
+    const auto finish = [&] { out.release_set = true; more_flag(out, 6); more_flag(out, 11); out.spawn_set = 16; };
+    switch (ev.state) {
+    case 0: {   // 0x80102E00: the focus camera on Roll, the player hidden
+        St03Event8Step::CameraFocus f;
+        f.point = {in.roll[0], int16_t(in.roll[1] - 128), in.roll[2]};
+        f.distance = 320; f.yaw = in.heading_roll_to_player; f.a3_add = -48;
+        out.camera_focus = f; out.player_hide = true; ++ev.state;
+        break;
+    }
+    case 1:     // 0x80102E90
+        if (in.camera_busy) break;
+        ++ev.state; message(out, open, 95);
+        break;
+    case 2:     // 0x80102EC0
+        if (open || !in.player_ready) break;
+        out.camera_restore_80039e50 = true;
+        begin(ev, out, p.attack, p.attack_camera);
+        walk_to(out, {{6333, -1, 20521}}, 3560);   // 0x18BD0000, 0x50290000
+        out.player_show = true; out.release_set = true; out.spawn_set = 13; ++ev.state;
+        break;
+    case 3:     // 0x80102F9C
+        out.sound_8001a008 = 336; behaviour2(1); ev.countdown = 90; ++ev.state;
+        [[fallthrough]];   // into state 4's code (0x80102FD4)
+    case 4:     // 0x80102FD4
+        if (--ev.countdown >= 0) break;
+        out.sound_8001a008 = 336; ev.countdown = 40; ++ev.state;
+        break;
+    case 5:     // 0x80103008
+        if (--ev.countdown >= 0) break;
+        behaviour2(2); out.flag_set = 0x609; ev.countdown = 20; ++ev.state;
+        break;
+    case 6:     // 0x80103048
+        if (--ev.countdown >= 0) break;
+        message(out, open, 53); ++ev.state;
+        break;
+    case 7:     // 0x80103070 (sound 336 is started twice)
+        if (open) break;
+        walk_to(out, {{6178, -1, 20348}}, 2482, false);   // 0x18220000, 0x4F7C0000: targets only
+        out.player_hide = true; next_record_8001f158(ev);
+        out.sound_8001a008 = 336; out.release_set = true; out.spawn_set = 14; ++ev.state;
+        break;
+    case 8:     // 0x801030F8
+        behaviour2(1); behaviour2(2); behaviour2(3); ev.countdown = 20; ++ev.state;
+        break;
+    case 9:     // 0x80103144
+        if (--ev.countdown >= 0) break;
+        out.flag_set = 0x609; ev.countdown = 360; ev.byte_07 = 0; ++ev.state;   // 0x8011CA80 = 0x801164E4
+        break;
+    case 10: {  // 0x8010318C
+        if (ev.countdown != 0) {
+            --ev.countdown;
+            if (ev.countdown != 0 && ev.byte_07 < kAttackSounds.size() && ev.countdown == kAttackSounds[ev.byte_07][0]) {
+                out.sound_at_player = uint16_t(kAttackSounds[ev.byte_07][1]); ++ev.byte_07;
+            }
+        }
+        if (ev.countdown == 150) { message(out, open, 54); more_flag(out, 0x609); out.sound_8001a008 = 21; }
+        if (ev.countdown >= 91 || open) break;
+        ++ev.state; more_flag(out, 0x609);
+        break;
+    }
+    case 11:    // 0x8010325C
+        if (!in.flag_607) break;
+        clear_flag(0x607); message(out, open, 55); ++ev.state;
+        break;
+    case 12:    // 0x80103288
+        if (open) break;
+        next_record_8001f158(ev); out.release_set = true; out.spawn_set = 15;
+        ev.countdown = 30; ++ev.state; out.player_show = true;
+        break;
+    case 13:    // 0x801032E0
+        if (--ev.countdown >= 0) break;
+        out.flag_set = 0x609; ev.countdown = 20; ++ev.state;
+        break;
+    case 14:    // 0x8010330C
+        if (--ev.countdown >= 0) break;
+        out.player_anim_448 = 1; ev.countdown = 12; ++ev.state;
+        break;
+    case 15:    // 0x80103338: turn toward Roll (step 80) while 0x8002FF34 runs
+        out.player_heading_add = in.turn_to_roll; out.player_8002ff34 = true;
+        if (--ev.countdown >= 0) break;
+        message(out, open, 57); out.player_anim_448 = 50; out.player_heading_442 = 2048; ++ev.state;
+        break;
+    case 16:    // 0x801033C4
+        if (!in.flag_607) break;
+        clear_flag(0x607); out.player_release = true; ev.active = false; out.ended = true;
+        out.flag_8009395c = true;   // 0x800A395C = 1, then 0x80039820
+        finish();
+        break;
+    case 17:    // 0x80103404 (skipped before the walk)
+        if (!in.flag_607) break;
+        clear_flag(0x607); out.camera_restore_80039e50 = true; out.player_release = true;
+        ev.active = false; out.ended = true; finish();
+        break;
+    default: break;
+    }
+    // 0x80103450: the record callback for states 3..15.
+    if (ev.active && ev.state >= 3 && ev.state <= 15 && !at_end(ev) && ev.timeline->records[ev.record][1] == kRecordCallback) {
+        if (ev.camera_program) step_source_camera_program_8001ec0c(ev.camera, *ev.camera_program, ev.counters);
+        step_source_timeline_8001f070(ev.counters, ev.record, *ev.timeline);
+    }
+    if (ev.active && ev.state < 16 && in.start_pressed) {   // 0x80103490: the skip
+        more_flag(out, 0x607); out.skipped = true;
+        ev.state = ev.state < 2 ? 17 : 16;
+        walk_to(out, {{6274, -1, 20746}}, 2048);   // 0x18820000, 0x510A0000
+    }
+}
+
 } // namespace
 
 bool bind_st03_event8_profile(const SourceScenePackage& package, St03Event8Profile& out) {
@@ -292,6 +486,11 @@ bool bind_st03_event8_profile(const SourceScenePackage& package, St03Event8Profi
     const auto* it = package.timeline(kInspectorTimeline);
     const auto* ic = package.camera(kInspectorCamera);
     if (it && ic && !it->records.empty()) { out.inspector = *it; out.inspector_camera = *ic; out.inspector_loaded = true; }
+    const auto* st = package.timeline(kServbotTimeline);
+    const auto* sc = package.camera(kServbotCamera); const auto* sc22 = package.camera(kServbotCamera22);
+    if (st && sc && sc22 && !st->records.empty()) { out.servbot = *st; out.servbot_camera = *sc; out.servbot_camera_22 = *sc22; out.servbot_loaded = true; }
+    const auto* at = package.timeline(kAttackTimeline); const auto* ac = package.camera(kAttackCamera);
+    if (at && ac && !at->records.empty()) { out.attack = *at; out.attack_camera = *ac; out.attack_loaded = true; }
     for (uint8_t n = 0; n < out.object_sets.size(); ++n) out.object_sets[n] = st03_object_set(package, n);
     if (const auto* t = package.data_at(kSt03NpcIdleTimers); t && t->bytes.size() >= 64) {
         for (size_t i = 0; i < 64; ++i) out.idle_timers[i] = t->bytes[i];
@@ -324,12 +523,15 @@ St03Event8Step step_st03_event8(St03Event8& ev, const St03Event8Profile& profile
     St03Event8Step out;
     if (!ev.active) return out;
     ++ev.ticks;
-    if (!profile.loaded || (ev.scene == 1 && !profile.police_loaded) || (ev.scene == 2 && !profile.inspector_loaded) || ev.scene > 2) {
+    if (!profile.loaded || (ev.scene == 1 && !profile.police_loaded) || (ev.scene == 2 && !profile.inspector_loaded) ||
+        (ev.scene == 3 && !profile.servbot_loaded) || (ev.scene == 4 && !profile.attack_loaded) || ev.scene > 4) {
         out.unsupported_scene = true; return out;
     }
     if (ev.scene == 0) scene0(ev, profile, in, out);
     else if (ev.scene == 1) scene1(ev, profile, in, out);
-    else scene2(ev, profile, in, out);
+    else if (ev.scene == 2) scene2(ev, profile, in, out);
+    else if (ev.scene == 3) scene3(ev, profile, in, out);
+    else scene4(ev, profile, in, out);
     return out;
 }
 

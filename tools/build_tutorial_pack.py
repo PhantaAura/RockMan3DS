@@ -84,6 +84,8 @@ EXTRA_STAGES={
        'event_extra':{8:['80116578:184','80115384:100','801154B0:560','801158E8:1360','80116E68:64','80116DAC:112','80116ED4:112','80117274:88','801152E4:128'],
                       # S6: event 0x60 (Roll at the car, record 0x80116754) and 0x61 (spawns 0x801167E8 / 0x801167FC).
                       96:['80116754:20']},
+       # S9: event 8 scene 3 picks camera 0x8011639C (flag 22) or 0x8011630C at a branch join.
+       'event_cameras':{8:['8011639C']},
        # Roll's workshop (main phase 5): SUPPORT.BIN's message file, cooked as messages/support.l3msg.
        'support_msg':'SUPPORT.BIN'},
     # Stage 4 (Apple Market, S4): area 0 the town (ST04_00.BIN; B..F are story
@@ -748,7 +750,8 @@ def _cook_extra_stage(dat:Path,tools:Path,td:Path,runtime:Path,out:Path,manifest
         subprocess.run([sys.executable,str(Path(__file__).resolve().parent/'cook_cutscene.py'),
             '--exe',str(dat.parent.parent/'ROCK_NEO.EXE'),'--overlay',str(work/'overlay'),
             '--event',str(event),'--stage',str(number),'--out',str(sout/f'event{event}.l3cs'),
-            *[a for x in spec.get('event_extra',{}).get(event,()) for a in ('--extra',x)]],check=True,stdout=subprocess.DEVNULL)
+            *[a for x in spec.get('event_extra',{}).get(event,()) for a in ('--extra',x)],
+            *[a for x in spec.get('event_cameras',{}).get(event,()) for a in ('--camera',x)]],check=True,stdout=subprocess.DEVNULL)
     for area_index,cname in enumerate(spec['areas']):
         if cname is None: continue
         cp=dat/cname
