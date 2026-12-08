@@ -20,6 +20,8 @@
 # The screen must be unlocked (Azahar stalls behind the lock screen).
 # BOOTMIN: minutes to wait for the first trace line; under heavy load the
 # game has taken 16 minutes to boot (run58, load average ~60).
+# zsh only (nested ${${..}} expansion, setopt): re-exec if started with bash/sh.
+[ -n "${ZSH_VERSION:-}" ] || exec zsh "$0" "$@"
 set -u
 setopt nullglob
 
