@@ -1,0 +1,70 @@
+// S10 tanks (source_st05_tanks.h) on synthetic path data shaped like
+// 0x80131448: the init modes by +3, the mission tank's hold-fire hp and the
+// split (0x605 + message 5 + 0x610), the intro tank's death (behaviour 8),
+// the brake / pause behaviours and the node chooser.
+#include "legends3ds/source_st05_tanks.h"
+#include <cstdio>
+
+using namespace l3;
+
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
+
+int main() {
+    std::vector<uint8_t> raw(920, 0);
+    auto put16 = [&](size_t o, int16_t v) { raw[o] = uint8_t(v); raw[o + 1] = uint8_t(uint16_t(v) >> 8); };
+    for (size_t p = 0; p < 3; ++p) for (size_t n = 0; n < 14; ++n) {
+        const size_t o = p * 280 + n * 20; put16(o, int16_t(n)); put16(o + 4, int16_t(1024 * int(n))); put16(o + 6, 0);
+        put16(o + 8, 1024); put16(o + 10, 1024); for (size_t k = 0; k < 4; ++k) raw[o + 12 + k] = 0xFF;
+        raw[o + 12 + 1] = uint8_t(n + 1 < 14 ? n + 1 : 0xFF);   // link east
+        raw[o + 12 + 3] = uint8_t(n > 0 ? n - 1 : 0xFF);         // link west
+    }
+    const size_t t = 0x348;
+    const int16_t maxs[3] = {608, 512, 416};
+    for (size_t i = 0; i < 3; ++i) { put16(t + 12 + 2 * i, maxs[i]); put16(t + 20 + 2 * i, 32); put16(t + 28 + 2 * i, 24); }
+    const uint8_t cur[3] = {6, 0, 5}, dir[3] = {3, 1, 0}, prev[3] = {3, 3, 3}, first[3] = {6, 0, 9};
+    for (size_t i = 0; i < 3; ++i) { raw[t + 36 + i] = cur[i]; raw[t + 39 + i] = dir[i]; raw[t + 42 + i] = prev[i]; raw[t + 56 + i] = first[i]; }
+    const auto d = load_st05_tank_data(raw);
+    CHECK(d && d->max_speed[0] == 608 && d->start_cur[2] == 5 && d->first_behaviour[2] == 9 && d->paths[0][3].links[1] == 4);
+    if (!d) return 1;
+
+    St05Tank a; (void)init_st05_tank_801139ec(a, 0x20, 0x01, *d); CHECK(a.state_08 == 6 && a.index_03 == 0 && a.heading_56 == 512 && a.blk.hp_54 == 320);
+    St05Tank b; (void)init_st05_tank_801139ec(b, 0x82, 0, *d); CHECK(b.state_08 == 5 && b.index_03 == 2);
+    St05Tank c; (void)init_st05_tank_801139ec(c, 0x41, 0, *d); CHECK(c.state_08 == 4 && (c.blk.flags & kTankBlkNoPath) && c.speed_44 == 0);
+
+    // Mission tank: 300 damage holds, the next 30 splits (0x605, message 5, 0x610), state 1 / behaviour 5.
+    {
+        St05TankInputs in; in.damage_31c = 0x08000000u | 300u;
+        auto s = step_st05_tank(a, *d, in); CHECK(s.flags_set.empty() && s.sound_at == 160 && s.flash && a.state_08 == 6);
+        in.damage_31c = 0x08000000u | 30u;
+        s = step_st05_tank(a, *d, in);
+        CHECK(s.flags_set.size() == 2 && s.flags_set[0] == 0x605 && s.flags_set[1] == 0x610 && s.message == 5 && s.gauge);
+        CHECK(a.state_08 == 1 && a.behaviour_09 == 5);
+        // A second split with 0x610 set: 0x605 only, no message.
+        St05Tank a2; (void)init_st05_tank_801139ec(a2, 0x21, 0, *d);
+        in.damage_31c = 0x08000000u | 400u; in.flag_610 = true;
+        s = step_st05_tank(a2, *d, in); CHECK(s.flags_set.size() == 1 && !s.message && a2.state_08 == 1);
+        // An untyped hit: sound 163 only.
+        St05Tank a3; (void)init_st05_tank_801139ec(a3, 0x22, 0, *d);
+        in.damage_31c = 50; s = step_st05_tank(a3, *d, in); CHECK(s.sound_at == 163 && a3.blk.hp_54 == 320);
+    }
+    // Intro / state-1 tank: life to 0 -> behaviour 8, the wreck after 60 ticks.
+    {
+        St05Tank k; (void)init_st05_tank_801139ec(k, 0x00, 0, *d); k.life_6e = 64;
+        St05TankInputs in; in.damage_31c = 0x08000000u | 64u;
+        auto s = step_st05_tank(k, *d, in); CHECK(k.behaviour_09 == 8 && s.rider.byte_0e_set == 64 && (k.blk.flags & kTankBlkDying));
+        in.damage_31c = 0; bool exploded = false;
+        for (int i = 0; i < 80 && !exploded; ++i) exploded = step_st05_tank(k, *d, in).explode;
+        CHECK(exploded && k.state_08 == 0xFF);
+    }
+    // Behaviour 5 then the next one (state 1 starts with +9 = 5).
+    {
+        St05Tank k; (void)init_st05_tank_801139ec(k, 0x01, 0, *d); St05TankInputs in;
+        CHECK(k.behaviour_09 == 5);
+        for (int i = 0; i < 6; ++i) (void)step_st05_tank(k, *d, in);
+        CHECK(k.behaviour_09 == 1 && k.anim_ac == 4);   // flag 0x20 clear -> behaviour 1
+    }
+    if (failures) { std::printf("%d failures\n", failures); return 1; }
+    std::printf("source_st05_tanks: ok\n");
+    return 0;
+}

@@ -118,7 +118,7 @@ EXTRA_STAGES={
        # Stage init 0x80106B28: 0x8001E4C4(0x801309B4, 0x801309BC + 8 * 0x800C1B62); flag 1 -> row 13, flag 2 -> row 12.
        'door_locks':(0x801309B4,14,((1,13),(2,12))),
        # 0x80105C18's set table (28 sets) and records, ST05's generic NPC tables (ST03's bytes).
-       'stage_data':['80130668:224','8012F464:3360','8013106C:112','80131128:64','80131194:112'],
+       'stage_data':['80130668:224','8012F464:3360','8013106C:112','80131128:64','80131194:112','80131448:920'],
        # Classes whose variant 0 (1F800058 table 0x8012D9C4) is the generic NPC 0x8010D400.
        'generic_npc':(0x8012D9C4,0x8010D400)},
     # Stage 6 (City Hall plaza, S8b). Area 0 has story variants (ST06_00..00D); ST06_00

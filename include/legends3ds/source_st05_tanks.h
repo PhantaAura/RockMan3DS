@@ -1,0 +1,99 @@
+#pragma once
+// S10: the Servbot tanks in ST05 area 1 (docs/research_01516/STAGE_LOADING.md,
+// "S10"). Class 0x1C v0 = 0x801137AC (states 0x801313DC, behaviours
+// 0x801313F8). Set 4 slots 3..5 hold the intro tanks (+3 = 0x80..0x82,
+// state 5), set 5 slots 0..2 the mission tanks (+3 = 0x20..0x22, state 6).
+// The work block +0x308.. is St05Tank::blk. Each tank rides a Servbot (class
+// 0x1A, created by the init) and tank 2 creates the key (0x80031518). This
+// header is the tank's own logic; the riders, the key object, the hit
+// registration (0x800341BC) and drawing are the runtime's (reported).
+// Original addresses are identity tokens.
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+namespace l3 {
+
+// 0x80131448 / 0x80131560 / 0x80131678 (0x80131790[index]): 14 nodes of 20 bytes.
+struct St05TankNode { int16_t id = -1, pad = 0, x = 0, z = 0, w = 0, h = 0; std::array<int8_t,4> links{{-1, -1, -1, -1}}; uint8_t b16 = 0, b17 = 0, b18 = 0, b19 = 0; };
+struct St05TankData {
+    bool loaded = false;
+    std::array<std::array<St05TankNode,14>,3> paths{};
+    std::array<int16_t,3> max_speed{{608, 512, 416}};   // 0x8013179C
+    std::array<int16_t,3> accel{{32, 32, 32}};          // 0x801317A4
+    std::array<int16_t,3> turn{{24, 24, 24}};           // 0x801317AC
+    std::array<uint8_t,3> start_cur{{6, 0, 5}};         // 0x801317B4: +0x38 = path[start_cur]
+    std::array<uint8_t,3> start_dir{{3, 1, 0}};         // 0x801317B7: +0x4A
+    std::array<uint8_t,3> start_prev{{3, 3, 3}};        // 0x801317BA: +0x3C = path[start_prev]
+    std::array<uint8_t,6> pairs{{0, 1, 0, 2, 1, 2}};    // 0x801317C0: rider pairs for the key pass
+    std::array<uint8_t,3> first_behaviour{{6, 0, 9}};   // 0x801317C8 (+9 = 1 done -> this)
+};
+// Cooked bytes 0x80131448..0x801317E0 (920).
+std::optional<St05TankData> load_st05_tank_data(const std::vector<uint8_t>& bytes) noexcept;
+
+constexpr uint16_t kTankBlkDone = 0x0001, kTankBlkHit = 0x0002, kTankBlkDying = 0x0004, kTankBlkFloor = 0x0010,
+                   kTankBlkFire = 0x0020, kTankBlkTurnBack = 0x0040, kTankBlkReverse = 0x0100, kTankBlkNoPath = 0x0200;
+
+struct St05TankBlock {          // work + 0x308
+    uint16_t flags = 0;         // +0
+    uint16_t rand_02 = 0;       // +2 (0x8007FE50 each tick)
+    int16_t count_04 = 0;       // +4
+    int16_t count_08 = 0;       // +8
+    int16_t count_0a = 0;       // +0x0A (decremented every tick)
+    uint8_t cur_node = 0, prev_node = 0;   // +0x38 / +0x3C as node indices
+    int16_t target_x = 0, target_z = 0;    // +0x40 / +0x44
+    uint8_t b48 = 0;            // +0x48
+    int8_t prev_id_49 = 3;      // +0x49
+    int8_t dir_4a = 0, dir_4b = 0;   // +0x4A / +0x4B
+    uint16_t blocked_50 = 0;    // +0x50
+    int16_t count_52 = 0;       // +0x52 (decremented every tick)
+    int32_t hp_54 = 320;        // +0x54 (= +0x35C): hold-fire hp of the mission tanks
+};
+struct St05Tank {
+    uint8_t state_08 = 0, behaviour_09 = 0, sub_0a = 0, sub_0b = 0, index_03 = 0, byte_0c = 0;
+    int16_t speed_44 = 0, accel_4c = 0, turn_66 = 0;
+    uint16_t heading_56 = 0;
+    int16_t life_6e = 0;
+    uint8_t anim_ac = 0;
+    St05TankBlock blk;
+};
+// Rider writes (the tank reaches into its Servbot, work +0x33C).
+struct St05TankRiderWrite {
+    uint8_t byte_0e_or = 0, byte_0e_and = 0xFF, byte_0f_or = 0;
+    std::optional<uint8_t> byte_0e_set, state_08, behaviour_09, partner_0d;
+};
+struct St05TankInputs {
+    int16_t x = 0, z = 0;                  // +0x14 / +0x18
+    int16_t player_x = 0, player_z = 0;
+    uint16_t rand = 0;                     // 0x8007FE50
+    uint32_t damage_31c = 0;               // the hit word
+    bool anim_ended = false;               // +0xA7 < 0
+    bool floor = true;                     // 0x8003648C(+0x32C) (block bit 0x10)
+    bool flag_605 = false, flag_610 = false;
+    uint32_t player_dist2_80 = 0;          // +0x80
+    uint8_t rider_0e = 0, rider_0f = 0;    // the rider's +0x0E / +0x0F
+    uint32_t rider_0c = 0;                 // the rider's +0x0C word
+    int16_t turn_to_target = 0;            // 0x80031BEC(+0x14, target, +0x56 (+2048 reversing), step)
+    int16_t turn_to_target_2048 = 0;       // same, step 2048
+    uint16_t heading_to_target = 0;        // 0x80031198(+0x14, target)
+    uint16_t heading_to_player = 0;        // 0x80031198(+0x14, player)
+};
+struct St05TankStep {
+    std::optional<int16_t> walk;           // 0x8002FEA4(work, n, 0, 0)
+    std::optional<uint8_t> anim_request;   // +0xAC changes -> 0x80032304
+    std::optional<uint16_t> sound_at;      // 0x8001A050(n, +0x14)
+    std::vector<uint16_t> flags_set;       // 0x605, then 0x610 (0x80116380)
+    std::optional<uint8_t> message;        // 0x80053A08(4, 5)
+    bool gauge = false;                    // 0x8005D620(work, 0, 0x801317CC[i], 96, 0x801317D0[i])
+    bool flash = false;                    // +0x15E = 32767
+    bool explode = false;                  // b8: 0x80031618 (effect 5 / 0x80 / 0x42) + 0x80047148
+    bool release_self = false;             // 0x80031824
+    bool release_key = false;              // state 2: 0x800318D8(key) when the rider held it
+    bool reset_key_pass = false;           // 0x80138078 = 0, 0x80138080 = 8 (0x80116380, split)
+    St05TankRiderWrite rider;
+};
+St05TankStep init_st05_tank_801139ec(St05Tank& t, uint8_t byte_03, uint8_t byte_0c, const St05TankData& d) noexcept;
+St05TankStep step_st05_tank(St05Tank& t, const St05TankData& d, const St05TankInputs& in) noexcept;
+
+} // namespace l3
