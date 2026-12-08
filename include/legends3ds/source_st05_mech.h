@@ -104,7 +104,8 @@ struct St05MechStep {
     std::optional<uint16_t> sound;                // 0x8001A050(n, +0x14)
     std::optional<St05MechShot> shot;
     std::optional<std::array<int16_t,3>> wave;    // 0x8011CC64: effect (pool 0x80031618, class 7) here
-    bool gauge = false;              // 0x8005D4C0 (the boss gauge) while +0x520 < 6145
+    bool gauge = false;              // 0x8005D4C0 while +0x520 < 6145: 0x800BBD84 = 1 (the alert byte actor
+                                     // detection also raises), not the gauge; the name is kept
     bool dust_cf8c = false;          // 0x8011CF8C (landing; every other tick of a jump / turn)
     bool quake = false;              // 0x800398F8(30, 1024, 10240, +0x14) on a hop's landing
     bool defeated_660 = false;       // behaviour 11: 0x8001DA8C(1632) (story flag 0x660) + 0x8001B33C

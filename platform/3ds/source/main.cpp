@@ -8667,6 +8667,12 @@ int main() {
             }
             auto ui_status=session.bottom_screen_model();
             g_hud_target.update(actors,session.map_area_index(),ui_status);
+            // S11: the mech's +6E / +B0 (4096) on the target gauge for the whole fight (CANDIDATE, like the
+            // Area 3 boss: which actor fills the HUD slot at 0x800BBDC0 is not recovered).
+            if(const auto& mech=session.st05_mech();mech&&mech->state_08==1){
+                ui_status.target_visible=true;ui_status.target_hp_max=uint16_t(int(l3::St05MechClass{}.life8)<<6);
+                ui_status.target_hp=uint16_t(std::clamp<int>(mech->life_6e,0,ui_status.target_hp_max));
+            }
             ui_status.hud_anim=uint8_t(session.frame_counter()%12u);
             mockup_hud_draw(ui_state,ui_status,ui_map,&g_runtime_diag);
             gfxScreenSwapBuffers(GFX_BOTTOM,false);
