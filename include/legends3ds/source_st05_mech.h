@@ -6,10 +6,10 @@
 // +3 = 0 (state 1). Ported so far: the init, the floor zones, the drop-in
 // (state 3), the state-1 frame, the hit handler 0x8011DA0C, the chooser
 // 0x8011D1E0 with its helpers (0x8011D580 zone pick, 0x8011D6F8 attack pick,
-// 0x8011D0E8 turn, EXE 0x80030418 facing test), behaviours 0..8 and the shot
+// 0x8011D0E8 turn, EXE 0x80030418 facing test), behaviours 0..11 and the shot
 // set-ups 0x8011C9B0 / 0x8011CE1C / 0x8011CC64 (as requests). The mech
 // owns +0x14 (short) and +0x1C (16.16) and moves itself (0x8002FEA4).
-// Behaviours 9..11 are not ported yet. Original addresses are identity tokens.
+// Not wired into the runtime yet. Original addresses are identity tokens.
 #include "legends3ds/reference_tables.h"
 #include "legends3ds/source_angle.h"
 #include <array>
@@ -49,6 +49,9 @@ struct St05Mech {
     uint8_t arm_a_52a = 0, arm_b_52b = 0;   // +0x52A / +0x52B (behaviour 6's volley counters)
     uint8_t shots_529 = 0;           // +0x529 (behaviour 6: last sub before 255)
     int16_t timer_526 = 0;           // +0x526 (0x8011C9B0 a3 = << 9)
+    int16_t spin_52 = 0;             // +0x52 (behaviour 9's spin rate)
+    std::array<int16_t,3> prev_pos_2c{};    // +0x2C (copied from +0x14 at the top of the tick)
+    std::array<int32_t,3> prev_fixed_34{};  // +0x34 (from +0x1C)
     uint8_t state_08 = 0, behaviour_09 = 0, sub_0a = 0, entered_0b = 0, variant_03 = 0;
     uint16_t flags_440 = 0;          // +0x440 (init 414)
     int16_t count_444 = 0;           // +0x444
@@ -74,10 +77,14 @@ struct St05MechInputs {
     bool anim_done = false;          // +0xA7 == -1
     uint8_t anim_frame_a4 = 0;       // +0xA4
     int16_t player_3aa = 0;          // player +0x3AA (0x8011C9B0's aim height)
-    // 0x8011CC64's stop test on the new wave point: 0x80049C54 finds an object and either 0x80037BB4 ->
-    // 0x80037738(obj, 400), or the floor 0x80048EA4 < -128. Null = never blocked.
+    int16_t player_life_6e = 0;      // 0x800B521E (behaviour 11 sets flag 0x660 only while >= 0)
+    // World queries (ctx = world_ctx). 0x8011CC64's stop test on the new wave point: 0x80049C54 finds an
+    // object and either 0x80037BB4 -> 0x80037738(obj, 400), or the floor 0x80048EA4 < -128 (null: never).
     bool (*wave_blocked)(void* ctx, const std::array<int16_t,3>& point) = nullptr;
-    void* wave_ctx = nullptr;
+    // Behaviour 10: 0x8004B414 (walls; may move +0x14 / +0x1C) and 0x80048E6C (floor y; null keeps y).
+    void (*wall_8004b414)(void* ctx, std::array<int16_t,3>& pos, std::array<int32_t,3>& fixed) = nullptr;
+    int16_t (*floor_80048e6c)(void* ctx, const std::array<int16_t,3>& pos) = nullptr;
+    void* world_ctx = nullptr;
     const ReferenceTables* refs = nullptr;        // RotMatrixY trig (0x80030418)
     const SourceAngleSteps* angle_steps = nullptr;   // 0x80031198
 };
@@ -100,6 +107,9 @@ struct St05MechStep {
     bool gauge = false;              // 0x8005D4C0 (the boss gauge) while +0x520 < 6145
     bool dust_cf8c = false;          // 0x8011CF8C (landing; every other tick of a jump / turn)
     bool quake = false;              // 0x800398F8(30, 1024, 10240, +0x14) on a hop's landing
+    bool defeated_660 = false;       // behaviour 11: 0x8001DA8C(1632) (story flag 0x660) + 0x8001B33C
+    std::optional<uint8_t> part_burst;            // behaviour 11: effect (+3 = 2) at part idx, part hidden
+    std::optional<std::array<int16_t,3>> big_blast;   // behaviour 11 sub 3: effect (+3 = 36); 0x80052528(m)
     bool hit_check = false;          // 0x8011DA0C (st05_mech_hit_8011da0c, called by the runtime)
     bool chooser = false;            // 0x8011D1E0 ran
     bool behaviour_unported = false;

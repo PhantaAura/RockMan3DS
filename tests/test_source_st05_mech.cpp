@@ -162,7 +162,7 @@ int main() {
     {
         struct Ctx { int calls = 0, block_at = 3; } ctx;
         St05MechInputs wi; wi.refs = &refs; wi.angle_steps = &ang; wi.player = {{1024, 0, 2000}}; wi.dist_520 = 6448;
-        wi.wave_ctx = &ctx; wi.wave_blocked = [](void* c, const std::array<int16_t,3>&) { auto& x = *static_cast<Ctx*>(c); return ++x.calls >= x.block_at; };
+        wi.world_ctx = &ctx; wi.wave_blocked = [](void* c, const std::array<int16_t,3>&) { auto& x = *static_cast<Ctx*>(c); return ++x.calls >= x.block_at; };
         St05Mech w; (void)init_st05_mech_8011adb4(w, 0, 0, 64, home, wi.player); w.behaviour_09 = 7; w.heading = 2048;
         (void)step_st05_mech(w, wi); CHECK(w.anim_ac == 8);
         wi.anim_done = true; (void)step_st05_mech(w, wi); wi.anim_done = false;
@@ -189,6 +189,56 @@ int main() {
             }
         }
         CHECK(rounds == 15 && o.chooser && b.behaviour_09 == 1 && b.count_444 == 90);
+    }
+    // Behaviour 9: turn (60 ticks), then the spin with bullets (+0x528 = 0: 144 ticks, shots at 48..80).
+    {
+        St05MechInputs si; si.refs = &refs; si.angle_steps = &ang; si.player = {{1024, 0, 6000}}; si.dist_520 = 2448;
+        si.body_180 = {{1024, -900, 8448}}; si.player_point = {{1024, -300, 6000}}; si.rand_442 = 2;   // +0x529 = 2, +0x528 = 0
+        St05Mech n; (void)init_st05_mech_8011adb4(n, 0, 0, 64, home, si.player); n.behaviour_09 = 9; n.heading = 0;
+        (void)step_st05_mech(n, si); CHECK(n.anim_ac == 2);
+        si.anim_done = true; (void)step_st05_mech(n, si); si.anim_done = false;
+        CHECK(n.sub_0a == 1 && n.count_444 == 60 && n.shots_529 == 2 && n.target_zone_52e == 1);
+        auto o = step_st05_mech(n, si); CHECK(o.sound && *o.sound == 204 && n.anim_ac == 3);
+        for (int k = 0; k < 60; ++k) (void)step_st05_mech(n, si);
+        CHECK(n.sub_0a == 2 && n.count_444 == 144 && n.step_528 == 0);
+        int shots = 0; bool sound205 = false;
+        for (int k = 0; k < 150 && n.sub_0a == 2; ++k) {
+            o = step_st05_mech(n, si); if (o.shot) { ++shots; CHECK(o.shot->type_0f == 0); } if (o.sound && *o.sound == 205) sound205 = true;
+        }
+        CHECK(shots == 33 && sound205 && n.sub_0a == 3 && n.spin_52 == 0 && n.fwd_44 == 0);
+        (void)step_st05_mech(n, si); si.anim_done = true; o = step_st05_mech(n, si);
+        CHECK(o.chooser && n.behaviour_09 == 5 && n.to_500[0] == 1024);   // hop back to the own zone's waypoint
+    }
+    // Behaviour 10: 28 ticks; a floor jump over 32 restores the previous position; then the chooser.
+    {
+        struct W { int16_t floor = -1; } world;
+        St05MechInputs ti; ti.refs = &refs; ti.angle_steps = &ang; ti.player = {{1024, 0, 6000}}; ti.dist_520 = 2448;
+        ti.world_ctx = &world; ti.floor_80048e6c = [](void* c, const std::array<int16_t,3>&) { return static_cast<W*>(c)->floor; };
+        St05Mech t; (void)init_st05_mech_8011adb4(t, 0, 0, 64, home, ti.player); t.behaviour_09 = 10; t.target_zone_52e = 1;
+        (void)step_st05_mech(t, ti); CHECK(t.anim_ac == 32 && t.count_444 == 27 && !(t.flags_440 & 4u));
+        world.floor = -200; (void)step_st05_mech(t, ti); CHECK(t.pos_14[1] == -1);   // restored
+        world.floor = -20; (void)step_st05_mech(t, ti); CHECK(t.pos_14[1] == -20 && t.fixed_1c[1] == int32_t(uint32_t(uint16_t(-20)) << 16));
+        St05MechStep o;
+        for (int k = 0; k < 30 && !o.chooser; ++k) o = step_st05_mech(t, ti);
+        CHECK(o.chooser && (t.flags_440 & 4u) && t.behaviour_09 == 1 && t.count_444 == 1);
+    }
+    // Behaviour 11 via the hit handler in zone 1: flag 0x660, 12 part bursts, sink, blast, release.
+    {
+        St05MechInputs di; di.refs = &refs; di.angle_steps = &ang; di.player = {{1024, 0, 6000}}; di.player_life_6e = 10;
+        di.body_180 = {{1024, -1500, 8448}};
+        St05Mech k; (void)init_st05_mech_8011adb4(k, 0, 0, 64, home, di.player); k.behaviour_09 = 9; k.sub_0a = 2; k.entered_0b = 1;
+        std::array<uint32_t,9> w{}; w[1] = 0x08000000u | 5000u;
+        (void)st05_mech_hit_8011da0c(k, w, St05MechClass{}, false);
+        CHECK(k.behaviour_09 == 11 && k.sub_0a == 0 && k.entered_0b == 0);
+        auto o = step_st05_mech(k, di); CHECK(o.defeated_660 && k.sub_0a == 1 && k.pos_14[0] == 1024);
+        int bursts = 0; uint8_t first = 0;
+        for (int f = 0; f < 48; ++f) { o = step_st05_mech(k, di); if (o.part_burst) { if (!bursts) first = *o.part_burst; ++bursts; } }
+        CHECK(bursts == 12 && first == 12 && k.sub_0a == 2);
+        (void)step_st05_mech(k, di); CHECK(k.sub_0a == 2);
+        di.body_180[1] = -50; (void)step_st05_mech(k, di); CHECK(k.sub_0a == 3);
+        o = step_st05_mech(k, di); CHECK(o.big_blast && k.state_08 == 2);
+        o = step_st05_mech(k, di); CHECK(o.released);
+        di.player_life_6e = -1; St05Mech q; q.state_08 = 1; q.behaviour_09 = 11; q.sub_0a = 1; CHECK(!step_st05_mech(q, di).defeated_660);
     }
     // Chooser 5 / 6..8 / 10.
     {

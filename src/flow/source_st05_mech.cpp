@@ -227,14 +227,14 @@ St05MechHit st05_mech_hit_8011da0c(St05Mech& m, const std::array<uint32_t,9>& wo
     if (before == m.life_6e) return out;
     if (m.life_6e <= 0) {
         if (m.mech_zone == 1) {   // only in zone 1
-            m.flags_440 = uint16_t((m.flags_440 | 4u) & ~0x82u); m.behaviour_09 = 11; m.sub_0a = 0;
+            m.flags_440 = uint16_t((m.flags_440 | 4u) & ~0x82u); m.behaviour_09 = 11; m.sub_0a = 0; m.entered_0b = 0;
             return out;
         }
         m.life_6e = 1;
     }
     if (m.flags_440 & 4u) {
         m.stagger_44a = int16_t(m.stagger_44a + weak);
-        if (m.stagger_44a >= int16_t(c.stagger9 * 4)) { m.behaviour_09 = 10; m.sub_0a = 0; m.stagger_44a = 0; }
+        if (m.stagger_44a >= int16_t(c.stagger9 * 4)) { m.behaviour_09 = 10; m.sub_0a = 0; m.entered_0b = 0; m.stagger_44a = 0; }
     }
     if (m.life_6e <= int16_t(c.phase11 << 6)) m.flags_440 |= 0x200u;
     if (m.life_6e <= int16_t(c.phase12 << 6)) m.flags_440 |= 0x400u;
@@ -379,7 +379,7 @@ void st05_mech_wave_8011cc64(St05Mech& m, const St05MechInputs& in, St05MechStep
                                     int16_t(uint16_t(m.pos_14[2]) + uint16_t((sc.c * k) >> 6))}};
     out.wave = pt;
     if (in.dist_520 + 512u < dist3_800302e4(m.pos_14, pt) && m.sub_0a >= 61) m.flags_440 = uint16_t(m.flags_440 & ~0x40u);
-    if (in.wave_blocked && in.wave_blocked(in.wave_ctx, pt)) m.flags_440 = uint16_t(m.flags_440 & ~0x40u);
+    if (in.wave_blocked && in.wave_blocked(in.world_ctx, pt)) m.flags_440 = uint16_t(m.flags_440 & ~0x40u);
 }
 
 namespace {
@@ -445,9 +445,124 @@ void behaviour8_8011c09c(St05Mech& m, const St05MechInputs& in, St05MechStep& ou
 }
 } // namespace
 
+namespace {
+constexpr std::array<uint8_t,12> kSt05MechDeathParts{{12, 9, 6, 3, 11, 8, 5, 2, 10, 7, 4, 1}};   // 0x80131A4C
+
+void end9(St05Mech& m) noexcept { m.fwd_44 = 0; m.spin_52 = 0; m.sub_0a = 3; m.entered_0b = 0; }   // 0x8011C5AC
+
+// 0x8011C198 (subs 0x80100530): close range. Turn (sub 1), then a spin with shots (2) or shots while
+// turning (4); +0x52E is reset to the own zone so the chooser hops back afterwards.
+void behaviour9_8011c198(St05Mech& m, const St05MechInputs& in, St05MechStep& out) noexcept {
+    if (!m.entered_0b) {
+        m.entered_0b = 1;
+        switch (m.sub_0a) {
+        case 0: m.anim_ac = 2; break;
+        case 1: m.anim_ac = 3; out.sound = 204; break;
+        case 3: m.anim_ac = 4; break;
+        default: break;
+        }
+        return;
+    }
+    switch (m.sub_0a) {
+    case 0:   // 0x8011C258
+        if (!in.anim_done) break;
+        m.target_zone_52e = m.mech_zone;
+        if (m.flags_440 & 0x400u) { m.count_444 = 120; m.shots_529 = 0; }
+        else { m.count_444 = 60; m.shots_529 = uint8_t(in.rand_442 & 3u); }
+        m.sub_0a = 1; m.entered_0b = 0;
+        break;
+    case 1: {   // 0x8011C2A8
+        if (m.count_444 & 1) out.dust_cf8c = true;
+        m.count_444 = int16_t(m.count_444 - 1);
+        if (m.count_444 == 0) { m.sub_0a = 2; m.step_528 = uint8_t(in.rand_442 & 1u); m.count_444 = (in.rand_442 & 1u) ? 112 : 144; }
+        const uint32_t bits = st05_mech_turn_8011d0e8(m, in, 2, (m.flags_440 & 0x400u) ? 16 : 8, out);
+        if ((bits & 2u) && m.shots_529 == 0) { m.count_444 = 64; m.step_528 = 0; m.sub_0a = 4; }
+        break;
+    }
+    case 2: {   // 0x8011C35C: the spin
+        if (m.count_444 & 1) out.dust_cf8c = true;
+        if (int16_t(m.count_444) % 10 == 0) out.sound = 205;
+        const int16_t old = m.count_444; m.count_444 = int16_t(m.count_444 - 1);
+        if (old == 0) { end9(m); break; }
+        if (m.step_528) {
+            if (m.spin_52 < 128) m.spin_52 = int16_t(m.spin_52 + 4);
+            else {
+                m.fwd_44 = (m.flags_440 & 0x200u) ? 0 : int16_t(in.rand_442 & 1023u);
+                if (m.count_444 >= 48 && in.dist_520 >= 768) { m.timer_526 = 5; st05_mech_gun_8011c9b0(m, in, out); }
+            }
+        } else {
+            if (m.spin_52 < 64) m.spin_52 = int16_t(m.spin_52 + 2);
+            else {
+                m.fwd_44 = (m.flags_440 & 0x200u) ? 0 : int16_t(in.rand_442 & 511u);
+                if (uint16_t(uint16_t(m.count_444) - 48u) < 33u && in.dist_520 >= 768) st05_mech_gun_8011c9b0(m, in, out);
+            }
+        }
+        m.heading = uint16_t((m.heading + uint16_t(m.spin_52)) & 4095u);
+        st05_mech_move_8002fea4(m, in.refs, m.fwd_44, 0, out);
+        break;
+    }
+    case 3: if (in.anim_done) m.flags_440 |= 1u; break;   // 0x8011C518
+    case 4: {   // 0x8011C53C: shots while turning
+        if (m.count_444 & 1) out.dust_cf8c = true;
+        (void)st05_mech_turn_8011d0e8(m, in, 2, (m.flags_440 & 0x400u) ? 32 : 16, out);
+        const int16_t old = m.count_444; m.count_444 = int16_t(m.count_444 - 1);
+        if (old == 0) { end9(m); break; }
+        if ((m.count_444 & 3) == 0) st05_mech_gun_8011c9b0(m, in, out);
+        break;
+    }
+    default: break;
+    }
+}
+
+// 0x8011C5D8: the stagger (28 ticks); re-arms +0x440 bit 4 and asks the chooser at the end.
+void behaviour10_8011c5d8(St05Mech& m, const St05MechInputs& in, St05MechStep& out) noexcept {
+    if (m.sub_0a == 0) {
+        m.sub_0a = 1; m.anim_ac = 32; m.fwd_44 = 0; m.count_444 = 28; m.word_448 = 0; m.flags_440 = uint16_t(m.flags_440 & ~4u);
+    } else if (m.sub_0a != 1) return;
+    m.count_444 = int16_t(m.count_444 - 1);
+    if (m.count_444 <= 0) m.flags_440 |= 5u;
+    st05_mech_move_8002fea4(m, in.refs, int16_t(m.fwd_44 << 3), 0, out);
+    if (in.wall_8004b414) in.wall_8004b414(in.world_ctx, m.pos_14, m.fixed_1c);
+    const int16_t y = in.floor_80048e6c ? in.floor_80048e6c(in.world_ctx, m.pos_14) : m.pos_14[1];
+    m.pos_14[1] = y; m.fixed_1c[1] = int32_t(uint32_t(uint16_t(y)) << 16);
+    const int32_t dy = int32_t(y) - m.prev_pos_2c[1];
+    if (dy > 32 || dy < -32) { m.pos_14 = m.prev_pos_2c; m.fixed_1c = m.prev_fixed_34; }
+}
+
+// 0x8011C720: the defeat (story flag 0x660; 1.0 ends here). Parts burst one by one, the body sinks,
+// a last blast, then state 2 releases the actor.
+void behaviour11_8011c720(St05Mech& m, const St05MechInputs& in, St05MechStep& out) noexcept {
+    if (in.player_life_6e >= 0) out.defeated_660 = true;
+    switch (m.sub_0a) {
+    case 0: {
+        const auto& w = kSt05MechWaypoints[1];
+        st05_mech_place(m, {{w[0], w[1], w[2]}}); m.sub_0a = 1;
+        break;
+    }
+    case 1:
+        m.anim_ac = 32;
+        if ((m.entered_0b & 3) == 0) out.part_burst = kSt05MechDeathParts[(m.entered_0b >> 2) % kSt05MechDeathParts.size()];
+        m.entered_0b = uint8_t(m.entered_0b + 1);
+        if (m.entered_0b >= 48) { m.entered_0b = 0; m.vy_46 = 0; m.sub_0a = 2; }
+        break;
+    case 2:
+        m.vy_46 = int16_t(m.vy_46 + 128);
+        st05_mech_move_8002fea4(m, in.refs, 0, m.vy_46, out);
+        if (in.body_180[1] >= -100) m.sub_0a = 3;
+        break;
+    case 3:
+        out.big_blast = std::array<int16_t,3>{{m.pos_14[0], int16_t(-1), m.pos_14[2]}};
+        m.state_08 = 2; m.behaviour_09 = 0; m.sub_0a = 0; m.entered_0b = 0;
+        break;
+    default: break;
+    }
+}
+} // namespace
+
 St05MechStep step_st05_mech(St05Mech& m, const St05MechInputs& in) noexcept {
     St05MechStep out;
     const uint8_t anim_before = m.anim_ac;
+    m.prev_pos_2c = m.pos_14; m.prev_fixed_34 = m.fixed_1c;   // 0x8011AA24: +0x2C / +0x34
     switch (m.state_08) {
     case 1:   // 0x8011AFA0
         if (in.dist_520 < 6145) out.gauge = true;
@@ -463,6 +578,9 @@ St05MechStep step_st05_mech(St05Mech& m, const St05MechInputs& in) noexcept {
         case 6: behaviour6_8011bcf4(m, in, out); break;
         case 7: behaviour7_8011bf0c(m, in, out); break;
         case 8: behaviour8_8011c09c(m, in, out); break;
+        case 9: behaviour9_8011c198(m, in, out); break;
+        case 10: behaviour10_8011c5d8(m, in, out); break;
+        case 11: behaviour11_8011c720(m, in, out); break;
         default: out.behaviour_unported = true; break;
         }
         if (m.flags_440 & 1) {   // 0x8011B020; +0x0A is cleared as a halfword (+0x0B too)
