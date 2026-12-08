@@ -6,8 +6,9 @@
 // +3 = 0 (state 1). Ported so far: the init, the floor zones, the drop-in
 // (state 3), the state-1 frame, the hit handler 0x8011DA0C, the chooser
 // 0x8011D1E0 with its helpers (0x8011D580 zone pick, 0x8011D6F8 attack pick,
-// 0x8011D0E8 turn, EXE 0x80030418 facing test) and behaviours 0, 1, 2, 3, 4.
-// Behaviours 5..11 are not ported yet. Original addresses are identity tokens.
+// 0x8011D0E8 turn, EXE 0x80030418 facing test) and behaviours 0..5. The mech
+// owns +0x14 (short) and +0x1C (16.16) and moves itself (0x8002FEA4).
+// Behaviours 6..11 are not ported yet. Original addresses are identity tokens.
 #include "legends3ds/reference_tables.h"
 #include "legends3ds/source_angle.h"
 #include <array>
@@ -40,6 +41,11 @@ SourceFacing source_facing_80030418(const ReferenceTables& refs, const std::arra
                                     const std::array<int16_t,3>& params) noexcept;
 
 struct St05Mech {
+    std::array<int16_t,3> pos_14{};  // +0x14
+    std::array<int32_t,3> fixed_1c{};   // +0x1C / +0x20 / +0x24 (16.16)
+    int16_t fwd_44 = 0;              // +0x44 (forward speed)
+    uint8_t air_74 = 0;              // +0x74 (airborne)
+    uint8_t arm_a_52a = 0, arm_b_52b = 0;   // +0x52A / +0x52B (behaviour 6's volley counters)
     uint8_t state_08 = 0, behaviour_09 = 0, sub_0a = 0, entered_0b = 0, variant_03 = 0;
     uint16_t flags_440 = 0;          // +0x440 (init 414)
     int16_t count_444 = 0;           // +0x444
@@ -57,24 +63,24 @@ struct St05Mech {
     uint8_t anim_ac = 0;
 };
 struct St05MechInputs {
-    std::array<int16_t,3> pos{};     // +0x14
     std::array<int16_t,3> player{};  // player +0x14
     std::array<int16_t,3> body_180{};      // mech +0x180 (0x8011D0E8 copies it to +0xC4)
     std::array<int16_t,3> player_point{};  // 0x800B5558 (copied to player +0xC4)
     uint32_t dist_520 = 0xFFFFFFFFu; // +0x520 = sqrt(+0x80)
     uint16_t rand_442 = 0;           // +0x442 = 0x8007FE50() at the top of the tick
     bool anim_done = false;          // +0xA7 == -1
+    uint8_t anim_frame_a4 = 0;       // +0xA4
     const ReferenceTables* refs = nullptr;        // RotMatrixY trig (0x80030418)
     const SourceAngleSteps* angle_steps = nullptr;   // 0x80031198
 };
 struct St05MechStep {
-    std::optional<std::array<int16_t,3>> place;   // +0x14 / +0x1C written
-    std::optional<int16_t> fall_dy;               // 0x8002FEA4(work, 0, +0x46, 0)
-    std::optional<int16_t> forward;               // 0x8002FEA4(work, +0x44, 0, 0)
-    std::optional<uint8_t> anim_request;
+    std::optional<uint8_t> anim_request;          // +0xAC changed (or +0xAD forced to 0)
+    std::optional<uint16_t> part_colour;          // +0x186 + 8 k (14 parts) = 8456 (else 16912 a tick)
+    bool anim_restart = false;       // +0xAD = 0
     std::optional<uint16_t> sound;                // 0x8001A050(n, +0x14)
     bool gauge = false;              // 0x8005D4C0 (the boss gauge) while +0x520 < 6145
     bool dust_cf8c = false;          // 0x8011CF8C (landing; every other tick of a jump / turn)
+    bool quake = false;              // 0x800398F8(30, 1024, 10240, +0x14) on a hop's landing
     bool hit_check = false;          // 0x8011DA0C (st05_mech_hit_8011da0c, called by the runtime)
     bool chooser = false;            // 0x8011D1E0 ran
     bool behaviour_unported = false;
@@ -87,7 +93,16 @@ struct St05MechClass { uint8_t life8 = 64, stagger9 = 80, word10 = 32, phase11 =
 // 0x8011DA0C: the 9 hit words (+0x450 + 16 k; k = 8 is +0x4D0). Returns the sounds it plays.
 struct St05MechHit { std::array<uint16_t,9> sounds{}; uint8_t sound_count = 0; bool flashed = false; };
 St05MechHit st05_mech_hit_8011da0c(St05Mech& m, const std::array<uint32_t,9>& words, const St05MechClass& c, bool byte_74_is_1) noexcept;
-St05MechStep init_st05_mech_8011adb4(St05Mech& m, uint8_t variant, uint8_t byte_0c, int16_t class_life_byte) noexcept;
+// +0x14 = pos and +0x1C = pos << 16 (how the original places it, e.g. 0x8011B234).
+void st05_mech_place(St05Mech& m, const std::array<int16_t,3>& pos) noexcept;
+// 0x8002FEA4(m, forward, vertical, 0): heading-relative fixed add, then 0x80030150 per lane. A forward
+// move needs refs (else missing_tables and only the vertical lane moves).
+void st05_mech_move_8002fea4(St05Mech& m, const ReferenceTables* refs, int16_t forward, int16_t vertical, St05MechStep& out) noexcept;
+// 0x8011AB58 / 0x8011AC04 at the end of every tick (after the state): +0x52C / +0x52D.
+void st05_mech_zones_8011ab58(St05Mech& m, const std::array<int16_t,3>& player) noexcept;
+// State 0 (0x8011ADB4) at the allocation position, then the entry's zone tail.
+St05MechStep init_st05_mech_8011adb4(St05Mech& m, uint8_t variant, uint8_t byte_0c, int16_t class_life_byte,
+                                     const std::array<int16_t,3>& pos, const std::array<int16_t,3>& player) noexcept;
 // 0x8011D580: picks +0x52E from the mech / player zones and rand & 3; true when it did.
 bool st05_mech_pick_zone_8011d580(St05Mech& m, uint16_t rand_442) noexcept;
 // 0x8011D0E8(m, cone, step): facing test body -> player point; turns +0x56 by step unless bit 2.
