@@ -55,6 +55,14 @@ One page. The full log of this checkpoint is in
 3. Render/feel (user reports): invisible enemies and attacks, grey characters,
    white ST03 path / black sky, tutorial camera framing, arm swap after the
    tutorial, tutorial boss arms.
+   claude/c0-any-start (9e3c3ee C0 palettes on Continue/autoplay, dcbba97
+   PS1 modulation >0x80, 45a8963 ST03 BG vertices kept to frame end): host
+   200/200 + native PASS; Azahar render14: C0 pool live from frame 0 (area 1:
+   3 objects, area 2: 2); ST03 `# stage_bg` 135/135 drawn, 0 unresolved. Sky
+   not yet seen on screen: `shot_*.bgr` dumps are garbled under Azahar's HW
+   renderer, so it needs one window screenshot. Framing: no difference
+   (H=384 = focal 384). Open: C0/04 variants 1-3 hold after one frame
+   (per-area 0x8001786C mirror words not cooked).
 4. Junk shop Azahar check; seed profile 0x0325C4C7 for the shared rand.
 5. Real Old 3DS run per milestone (`boot_01516.log`, `hardware_01516_*.csv`).
 6. Final 1.0 recomp-vs-3DS comparison (`tools/compare_recomp_3ds.py` now

@@ -160,7 +160,8 @@
   "note": "docs/research_01516/REAVERBOT_CAMERA_FIX.md"
  },
  "branches_not_merged": {
-  "claude/option-menu-b69b4f": "OPTION menu (message windows 0x80053B40, KAIFONT, settings 0x800C1B64..69); host 178/178, native PASS, Azahar OPTION->Close->NEW GAME"
+  "claude/option-menu-b69b4f": "OPTION menu (message windows 0x80053B40, KAIFONT, settings 0x800C1B64..69); host 178/178, native PASS, Azahar OPTION->Close->NEW GAME",
+  "claude/c0-any-start": "Render slice 9e3c3ee/dcbba97/45a8963 (C0 on Continue/autoplay, PS1 modulation, ST03 sky); host 200/200, native PASS, Azahar tutorial C0 + ST03 stage_bg trace OK; sky screenshot pending"
  },
  "handoff": "RESUME_01516.md (one page); full log docs/archive/resume/RESUME_01516_log.md",
  "function_coverage": {
