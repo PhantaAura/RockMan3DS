@@ -3107,7 +3107,8 @@ void RuntimeSession::update_st05_dog(size_t i){
     St05DogInputs in;
     in.player_targets_me=player_check_npc_&&*player_check_npc_==i;
     in.flag_640=story_flag(0x640);
-    {const auto ready=source_player_event_ready_80042238(player_,source_event_byte_800c1b93_);in.player_ready=ready&&*ready;}
+    // 0x80042238 only from state 4 step 0 (0x80117FC4): it sets player +0xBD 0x40, which zeroes the pad.
+    if(d.state_08==4&&d.step_09==0&&d.sub_0b==0){const auto ready=source_player_event_ready_80042238(player_,source_event_byte_800c1b93_);in.player_ready=ready&&*ready;}
     in.cd_busy=false;in.camera_busy=false;in.window_open=dialogue_.active;
     st03_npc_seed_=st03_npc_seed_*1103515245u+12345u;in.rand=uint16_t((st03_npc_seed_>>16)&0x7FFFu);   // CANDIDATE: local seed
     st03_npc_seed_=st03_npc_seed_*1103515245u+12345u;in.rand2=uint16_t((st03_npc_seed_>>16)&0x7FFFu);
@@ -3124,7 +3125,7 @@ void RuntimeSession::update_st05_dog(size_t i){
 void RuntimeSession::update_st05_event5(const RuntimeInputFrame& in){
     auto& ev=st03_event8_;const auto& p=*st05_event5_profile_;
     St05Event5Inputs e;
-    {const auto ready=source_player_event_ready_80042238(player_,source_event_byte_800c1b93_);e.player_ready=ready&&*ready;}
+    if(ev.state==1){const auto ready=source_player_event_ready_80042238(player_,source_event_byte_800c1b93_);e.player_ready=ready&&*ready;}   // 0x80101480 only
     e.window_open=dialogue_.active;e.cd_busy=false;e.start_pressed=(in.pressed_psx_mask&0x0008u)!=0;
     e.flag_641=story_flag(0x641);
     e.tron_live=st05_tron_slot_&&st03_objects_[*st05_tron_slot_].w.live;
