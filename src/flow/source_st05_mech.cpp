@@ -12,6 +12,42 @@ uint8_t st05_mech_zone(int16_t x, int16_t z, uint8_t n) noexcept {
     return n;
 }
 
+St05MechHit st05_mech_hit_8011da0c(St05Mech& m, const std::array<uint32_t,9>& words, const St05MechClass& c, bool byte_74_is_1) noexcept {
+    St05MechHit out;
+    const auto sound = [&](uint16_t n) { if (out.sound_count < out.sounds.size()) out.sounds[out.sound_count++] = n; };
+    const int16_t before = m.life_6e;   // +0xB2
+    if (m.behaviour_09 == 3) {   // 0x8011DC28: hits only sound
+        for (const auto w : words) if ((w & 0xFFFFFFu) && (w & 0x18000000u)) sound(163);
+        return out;
+    }
+    int32_t weak = 0;   // s3
+    for (size_t k = 0; k < 8; ++k) {
+        const uint32_t dmg = words[k] & 0xFFFFFFu;
+        if (!dmg || !(words[k] & 0x18000000u)) continue;
+        m.life_6e = int16_t(m.life_6e - int16_t(dmg)); out.flashed = true;   // +0x186.. = 32767 on the part
+        if (k == 0 || k == 4) { weak += int32_t(dmg); sound(162); } else sound(160);
+    }
+    if (const uint32_t dmg = words[8] & 0xFFFFFFu; dmg && (words[8] & 0x18000000u)) {
+        m.life_6e = int16_t(m.life_6e - int16_t(dmg)); out.flashed = true; sound(160);
+    }
+    if (byte_74_is_1) weak = 0;   // 0x8011DC10
+    if (before == m.life_6e) return out;
+    if (m.life_6e <= 0) {
+        if (m.mech_zone == 1) {   // only in zone 1
+            m.flags_440 = uint16_t((m.flags_440 | 4u) & ~0x82u); m.behaviour_09 = 11; m.sub_0a = 0;
+            return out;
+        }
+        m.life_6e = 1;
+    }
+    if (m.flags_440 & 4u) {
+        m.stagger_44a = int16_t(m.stagger_44a + weak);
+        if (m.stagger_44a >= int16_t(c.stagger9 * 4)) { m.behaviour_09 = 10; m.sub_0a = 0; m.stagger_44a = 0; }
+    }
+    if (m.life_6e <= int16_t(c.phase11 << 6)) m.flags_440 |= 0x200u;
+    if (m.life_6e <= int16_t(c.phase12 << 6)) m.flags_440 |= 0x400u;
+    return out;
+}
+
 St05MechStep init_st05_mech_8011adb4(St05Mech& m, uint8_t variant, uint8_t byte_0c, int16_t class_life_byte) noexcept {
     St05MechStep out;
     m = {}; m.variant_03 = variant;

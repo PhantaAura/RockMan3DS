@@ -31,6 +31,7 @@ struct St05Mech {
     uint16_t heading = 0;
     uint8_t player_zone = 16, mech_zone = 3;   // +0x52C (of 16) / +0x52D (of 4; 4 -> 3)
     uint8_t anim_ac = 0;
+    int16_t stagger_44a = 0;         // +0x44A as the hit handler sums weak-point damage (0x8011DCF4)
 };
 struct St05MechInputs {
     std::array<int16_t,3> pos{};     // +0x14
@@ -48,6 +49,12 @@ struct St05MechStep {
     bool behaviour_unported = false;
     bool released = false;           // state 2: 0x8003187C
 };
+// Class 0's entry in 0x8009884C (0x8008F4DC, EXE data read from oracle RAM m3_32): byte 8 = 64 (life
+// * 64), 9 = 80 (stagger * 4), 10 = 32 (the proxy word), 11 = 24 / 12 = 32 (phase thresholds * 64).
+struct St05MechClass { uint8_t life8 = 64, stagger9 = 80, word10 = 32, phase11 = 24, phase12 = 32; };
+// 0x8011DA0C: the 9 hit words (+0x450 + 16 k; k = 8 is +0x4D0). Returns the sounds it plays.
+struct St05MechHit { std::array<uint16_t,9> sounds{}; uint8_t sound_count = 0; bool flashed = false; };
+St05MechHit st05_mech_hit_8011da0c(St05Mech& m, const std::array<uint32_t,9>& words, const St05MechClass& c, bool byte_74_is_1) noexcept;
 St05MechStep init_st05_mech_8011adb4(St05Mech& m, uint8_t variant, uint8_t byte_0c, int16_t class_life_byte) noexcept;
 St05MechStep step_st05_mech(St05Mech& m, const St05MechInputs& in) noexcept;
 

@@ -26,6 +26,19 @@ int main() {
     // State 1 behaviour 0: 15 ticks, then behaviour 1.
     for (int f = 0; f < 16; ++f) (void)step_st05_mech(m, in);
     CHECK(m.behaviour_09 == 1);
+    // Hits: a weak part (0) and another (2); the stagger after 320 weak damage; death only in zone 1.
+    {
+        St05Mech h; (void)init_st05_mech_8011adb4(h, 0, 0, 64); St05MechClass c; CHECK(h.life_6e == 4096);
+        std::array<uint32_t,9> w{}; w[0] = 0x08000000u | 100u; w[2] = 0x08000000u | 50u;
+        auto r = st05_mech_hit_8011da0c(h, w, c, false);
+        CHECK(h.life_6e == 3946 && r.sound_count == 2 && r.sounds[0] == 162 && r.sounds[1] == 160 && h.stagger_44a == 100);
+        w = {}; w[4] = 0x08000000u | 220u; r = st05_mech_hit_8011da0c(h, w, c, false); CHECK(h.behaviour_09 == 10 && h.stagger_44a == 0);
+        h.mech_zone = 3; w = {}; w[1] = 0x08000000u | 5000u; (void)st05_mech_hit_8011da0c(h, w, c, false);
+        CHECK(h.life_6e == 1 && (h.flags_440 & 0x600u) == 0x600u);
+        h.mech_zone = 1; (void)st05_mech_hit_8011da0c(h, w, c, false); CHECK(h.behaviour_09 == 11 && (h.flags_440 & 4u));
+        h.behaviour_09 = 3; const int16_t lf = h.life_6e; r = st05_mech_hit_8011da0c(h, w, c, false);
+        CHECK(h.life_6e == lf && r.sounds[0] == 163);
+    }
     if (failures) { std::printf("%d failures\n", failures); return 1; }
     std::printf("source_st05_mech: ok\n");
     return 0;
