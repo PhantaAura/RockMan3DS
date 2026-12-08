@@ -59,6 +59,16 @@ int main() {
     // m3_29: 0x607, 0x608, 0x609, 0x60B, 0x60D are the temp flags left set.
     std::set<uint16_t> temp; for (auto x : flags) if (x >= 0x600 && x < 0x630) temp.insert(x);
     CHECK((temp == std::set<uint16_t>{0x607, 0x608, 0x609, 0x60B, 0x60D}));
+    // Scene 2: message 40, then 0x620 and 0x52D.
+    {
+        St03Event8 e2; e2.active = true; e2.event = 14; e2.scene = 2; St05Event14Tasks t2; St05Event14Inputs i2; i2.player_ready = true;
+        std::set<uint16_t> fl{0x60A}; St05Event14Flags g;
+        g.get = [&](uint16_t n) { return fl.count(n) != 0; }; g.set = [&](uint16_t n, bool v) { if (v) fl.insert(n); else fl.erase(n); };
+        auto s = step_st05_event14(e2, t2, p, i2, g); CHECK(s.message_count == 1 && s.messages[0] == 40 && s.player_hold_pose && !fl.count(0x60A));
+        i2.window_bit31 = true; s = step_st05_event14(e2, t2, p, i2, g); CHECK(!s.ended);
+        i2.window_bit31 = false; (void)step_st05_event14(e2, t2, p, i2, g); s = step_st05_event14(e2, t2, p, i2, g);
+        CHECK(s.ended && fl.count(0x620) && fl.count(0x52D));
+    }
     if (failures) { std::printf("lines:"); for (auto l : lines) std::printf(" %u", l); std::printf("\n%d failures\n", failures); return 1; }
     std::printf("source_st05_s9: ok\n");
     return 0;

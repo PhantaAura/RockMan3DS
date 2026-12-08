@@ -63,6 +63,7 @@ struct St05Event14Inputs {
     bool window_open = false;       // 0x80098A58 & 0x08000000
     bool window_talking = false;    // 0x80098A58 & 0x00200000 (CANDIDATE mapping, as S9 ST03)
     bool player_anim_ended = false; // player +0xA7 < 0
+    bool window_bit31 = false;      // 0x80098A58 < 0 (scene 2; CANDIDATE: a window is open)
     bool start_pressed = false;
 };
 struct St05Event14ObjectWrite {
@@ -77,6 +78,8 @@ struct St05Event14Step {
     std::array<uint8_t,4> messages{}; uint8_t message_count = 0;
     std::optional<uint16_t> sound_8001a008;
     std::optional<St03PlayerTarget> player;
+    bool player_hold_pose = false;                 // scene 2: +8 = 3, +9 = 1, +0xBD |= 0x10, targets = pose
+    bool call_8005d7c0 = false;                    // scene 2 (reported, not run)
     std::optional<uint8_t> player_anim_448;
     std::optional<int16_t> player_heading_add;
     std::optional<int16_t> player_move_8002ff34;   // 0x8002FF34(player, n, 0, 0)
@@ -88,7 +91,10 @@ struct St05Event14Step {
     bool skipped = false, player_release = false, ended = false;
     bool scene_unported = false;
 };
-// One tick of 0x80103A58 for scene 1 (scene 2 reports scene_unported).
+// One tick of 0x80103A58 for scene 1 or 2 (scene 0 reports scene_unported).
+// Scene 2 (0x801038C4, S10's start): hold the player, +0x448 = 53, clear
+// 0x60A, message 40 (the tank-gauge card), wait for the window, then release,
+// flags 0x620 and 0x52D.
 St05Event14Step step_st05_event14(St03Event8& ev, St05Event14Tasks& tasks, const St05Event14Profile& p,
                                   const St05Event14Inputs& in, const St05Event14Flags& flags);
 
