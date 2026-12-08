@@ -1193,3 +1193,64 @@ S8d note: Tron behind the pole lives in the family-0x40 pool (0x800C3580,
 1444-byte entries; loop 0x80017094 through hook 0x1F80005C = ST05 0x8012DB04).
 Class 9 v5 = 0x8011DDF8 (about 700 instructions). The dog 0x2A v0 = 0x801178EC
 with its sequence table 0x801318D8.
+
+### S8d ported (ad4d50e, 2026-12-07)
+source_st05_s8d.h / .cpp, runtime_session.cpp (spawn_st05_tron_dog,
+update_st05_pole_tron / _dog / _event5).
+- Area 0: state 0's flag-2 path spawns Tron (family 0x40 class 9 +4 = 5) at
+  (1836,-1,5215) and the dog (0x2A) at (2028,-1,5215), heading 1024 (oracle
+  m3_24); state 1 (0x80106DC4) runs only while no event is up, and on 0x641 /
+  0x642 starts event 5, sets flag 1, applies door row 13, releases objects 1 / 2.
+- Tron 0x8011DDF8: state 1 talk (0x8011E750): line 1 (its text sets 0x640),
+  camera to the dog, line 11. Event states 2 (animation chain from +0x0D = 9),
+  3 (run at 358, 60 straight + 60 turning -16), 4 (animation 2).
+- The dog 0x801178EC: idle table 0x80131890 (rand twice at index 0); talk
+  without 0x640 -> state 3 (line 11); with 0x640 -> state 4 (0x801318D8):
+  player locked, music 16, sound 11, the push (0x80118D74 distance < 128,
+  push = -(rsin|rcos * 168) >> 10), line 4, 170 frames, the growl chain,
+  0x641 when the window closes. Event states 5 (to (0x790, 0x105F), facing
+  2048), 9 (animation 17), 6 (turn to 0, run along -z at -1817).
+- Both actors' talks write 0x800C4C48 = 1 / 0x800C4C49 = 255 (an event with
+  no handler); the port keeps it as st05_event_busy_.
+- Event 5 (0x80101420): state 0 picks timeline 0x8012E740 / camera 0x8012E4DC
+  (0x641) else 0x8012E790 / 0x8012E60C; state 2 runs the record callbacks
+  (0x80100B5C .. 0x801011A0, 0x80101228), Start skips while +0x0A bit 0 is
+  set (0x80100E08 reuses +0x0A as Tron's face index, table 0x8012E468);
+  states 3 / 4: music 16, sound 7; state 5 puts the player at (1848,-1,4835)
+  heading 100 and releases what +0x0A says is still there.
+- Oracle run from m3_24 (2026-12-07, own oracle, slot 10 restored): talking to
+  the dog from (1888,-1,5215) facing 1024 -> dog +8/+9 4/4 .. 4/5, then 0x1,
+  0x641, 0x7E1 / 0x7E8 cleared and event 5 (frame 960); dog 5 / 9 / 6 /
+  released (1372); Tron 4 / 2 / 3 / released (2868); event states 3, 4, then
+  the end with event bytes 00 FF -> 0x47F (not 0x385). The 0xFF writer is
+  not traced; the port sets 0x47F at the end (kSt05Event5EndFlag).
+- Stage 5 area 0's EBD at m3_21 / m3_24 / m3_25 is 00B (0x8016C100 signature
+  e0190200), at m3_16 00A: the port loads ebd/area_00b.l3ebd once flag 2 is
+  set (CANDIDATE rule; the original's selector is not traced).
+- Not applied (CANDIDATE): camera 0x80039FAC / 0x80039E18 / 0x80039C54 (the
+  waits pass at once), Tron's face textures, dust 0x80031618, the dog's hop
+  velocities, Tron's idle variants, footstep sound 274, music 16. The 0x642
+  path (dog state 7: flag 0x42, 0x642; state 8) is not ported (who sets
+  +8 = 7 is not traced). The player's targets are set to the pose when the
+  dog / event 5 lock the player (CANDIDATE).
+
+### S8d in Azahar (2026-12-07, build pass-20261207-214413 at 89329c3)
+- run11a (stage5_s8d_tron, STAGE "stage 5 area 0 1836 -1 5045 2048", m3_24's
+  flags without 0x640): area 0 loads variant b, Tron in slot 15 and the dog in
+  14; the talk plays line 1 (0x640 at frame 365) and line 11. Matches m3_24.
+- run11b (stage5_s8d_dog, STAGE "... 1888 -1 5215 3072", + 0x640): the dog's
+  state 4 sequence, line 4, 0x641 (frame 420), flag 1 and 0x7E1 / 0x7E8
+  cleared (422), event 5 (dog 4 -> 5, teleported to (1936,4191), released;
+  Tron 4 / 2 / 3), lines 7, 9, 5 and 0x47F (1490). Flag diff = oracle
+  m3_24 -> m3_25 exactly (+0x1 +0x47F +0x641, -0x7E1 -0x7E8).
+- Line 8 is missing: record 2's callback 0x8010127C opens it at counter 0
+  (unconditionally, as in the original) while line 7 was still open (closed 3
+  frames later; the route answers every 12 frames), and the port's 0x8005382C
+  refuses while a window runs. CANDIDATE: whether the original replaces or
+  refuses there is untraced.
+- Heading: at (1888,5215) the port's action check (0x800411DC, probe p - rsin*d)
+  needs heading 3072 to face the dog; 1024 faces Tron. The oracle note above
+  says the original talked to the dog facing 1024 (UNKNOWN: recheck the probe's
+  x sign against the oracle).
+- Fixed on the way (89329c3): the dog and event 5 called 0x80042238 every
+  tick; its +0xBD 0x40 zeroed the pad, so no talk ever started.
