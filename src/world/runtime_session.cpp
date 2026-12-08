@@ -2138,7 +2138,8 @@ void RuntimeSession::update_st03_event8(const RuntimeInputFrame& in){
             if(a1.event14_scene==1&&st05_event14_profile_&&st05_event14_profile_->loaded){
                 st03_event8_=start_st03_s6_event(14);st03_event8_.scene=1;st05_event14_tasks_={};
             }
-            // Scene 2 (0x611) and states 2..5 are S10: not started (CANDIDATE: the area waits).
+            if(a1.event14_scene==2&&st05_event14_profile_&&st05_event14_profile_->loaded){st03_event8_=start_st03_s6_event(14);st03_event8_.scene=2;}
+            // States 2..5 (events 6 / 7) are S10: not run (CANDIDATE: the area waits).
         }
     }
     if(stage_==6){
@@ -3265,6 +3266,7 @@ void RuntimeSession::update_st05_event14(const RuntimeInputFrame& in){
     e.subphase_2=!source_fade_callback_.running&&!source_fade_intents_.count;   // CANDIDATE, as event 8
     e.window_open=dialogue_.active;e.window_talking=dialogue_.active;   // CANDIDATE: 0x00200000 as "a window is open"
     e.player_anim_ended=int8_t(player_.bytes[0xA7])<0;
+    e.window_bit31=dialogue_.active;   // CANDIDATE
     e.start_pressed=(in.pressed_psx_mask&0x0008u)!=0;
     St05Event14Flags f;
     f.get=[&](uint16_t n){return story_flag(n);};
@@ -3278,6 +3280,11 @@ void RuntimeSession::update_st05_event14(const RuntimeInputFrame& in){
         wr16w(player_,0x440,0);wr16w(player_,0x444,0);
         if(p.walk){player_.bytes[8]=3;player_.bytes[9]=1;player_.bytes[0x448]=48;player_.bytes[0xBD]=uint8_t(player_.bytes[0xBD]|0x10u);}
         if(p.heading)wr16w(player_,0x442,*p.heading);
+    }
+    if(st.player_hold_pose){   // scene 2: +8 = 3, +9 = 1, +0xBD |= 0x10, targets = pose
+        player_.bytes[8]=3;player_.bytes[9]=1;player_.bytes[0xBD]=uint8_t(player_.bytes[0xBD]|0x10u);
+        for(size_t k=0;k<16;++k)player_.bytes[0x428+k]=player_.bytes[0x1C+k];
+        for(size_t k=0;k<8;++k){player_.bytes[0x438+k]=player_.bytes[0x14+k];player_.bytes[0x440+k]=player_.bytes[0x54+k];}
     }
     if(st.player_anim_448)player_.bytes[0x448]=*st.player_anim_448;
     if(st.player_heading_add)wr16w(player_,0x442,uint16_t((rd16w(player_,0x442)+uint16_t(*st.player_heading_add))&0xFFFu));

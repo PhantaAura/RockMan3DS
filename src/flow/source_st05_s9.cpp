@@ -254,6 +254,26 @@ void scene1(Ctx& c, const St05Event14Profile& p) {
     }
 }
 
+void scene2(Ctx& c) {
+    auto& ev = c.ev;
+    switch (ev.state) {
+    case 0:   // 0x80103928
+        if (!c.in.player_ready) break;
+        ev.counters.e8 = ev.counters.e9 = 0; ev.counters.c10 = ev.counters.c18 = ev.counters.c1c = 0;
+        ++ev.state;
+        [[fallthrough]];
+    case 1:   // 0x80103950
+        c.out.player_hold_pose = true; c.out.player_anim_448 = 53; c.clear(0x60A);
+        ev.countdown = 45; ++ev.state; c.out.call_8005d7c0 = true; c.msg(40);
+        break;
+    case 2: if (c.in.window_bit31) break; ++ev.state; break;   // 0x80103A08
+    case 3:   // 0x80103A24
+        c.out.player_release = true; ev.active = false; c.out.ended = true; c.set(0x620); c.set(0x52D);
+        break;
+    default: break;
+    }
+}
+
 } // namespace
 
 bool bind_st05_event14(const SourceScenePackage& package, St05Event14Profile& out) {
@@ -271,9 +291,9 @@ St05Event14Step step_st05_event14(St03Event8& ev, St05Event14Tasks& tasks, const
     St05Event14Step out;
     if (!ev.active) return out;
     ++ev.ticks;
-    if (ev.scene != 1 || !p.loaded) { out.scene_unported = true; return out; }
+    if ((ev.scene != 1 && ev.scene != 2) || !p.loaded) { out.scene_unported = true; return out; }
     Ctx c{ev, tasks, in, flags, out, in.window_open};
-    scene1(c, p);
+    if (ev.scene == 1) scene1(c, p); else scene2(c);
     for (size_t s = 0; s < tasks.slot.size(); ++s) {   // 0x80103A90: tasks after the scene, in slot order
         auto& t = tasks.slot[s];
         if (!t.active) continue;
