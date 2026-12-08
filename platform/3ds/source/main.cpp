@@ -5309,7 +5309,11 @@ int main() {
                 g_new_game_opening=true;g_source_event_boot=true;
                 g_source_scene_e0=g_source_scene_actor40=g_source_scene_textures=g_source_scene_camera=true;
             }
-            if(g_new_game_opening){
+            // The C0 palette objects (0x80017478) run in every ST00 area, not
+            // only after the opening: Continue and autoplay starts reach the
+            // tutorial areas through transition_to_location, which respawns
+            // each area's C0 records, so load the profile for any ST00 start.
+            {
                 try{
                     l3::SourcePaletteC0Profile profile;
                     if(present(data_path("source_palette_c0.l3c0").c_str())&&present(data_path("materials/palette_bank_00.l3pb").c_str())&&
@@ -5557,6 +5561,10 @@ int main() {
         if(g_stage==0&&actor_metadata.event_phase5) {
             session.bind_source_event_phase5_profile(*actor_metadata.event_phase5);
             const auto admitted=session.bind_source_event_phase5_resources();
+            // The bind cleared the C0 pool the initial area entry spawned. The
+            // opening spawns its own through event 1; any other start (Continue,
+            // autoplay, stage requests) gets the area's records back here.
+            if(!g_new_game_opening)(void)session.respawn_area_c0_objects();
             hardware_test_trace("# source_scene_resources,status=%u,admitted=%u,binding_count=%lu,resident_EBD_SHA256_verified=%u",
                 unsigned(admitted),unsigned(session.source_event_phase5_resources().admitted()),
                 (unsigned long)session.source_event_phase5_resources().binding_count(),

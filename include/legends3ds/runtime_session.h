@@ -501,6 +501,11 @@ public:
     // This is the path used by multi-stage packs; the tutorial wrappers above remain compatible.
     void register_location(size_t location_id, RuntimeMap map, size_t map_area_index, TutorialRuntimeArea area);
     bool transition_to_location(size_t location_id, RuntimeVec3i position, uint16_t yaw);
+    // 0x8002E88C + 0x8002ED6C at area load: reset the C0 pool and spawn the
+    // current ST00 area's family-C0 records (palette objects). Run by every
+    // area transition; boot bindings and save restores that clear the
+    // phase-5 context call it again. Returns the records spawned (0 off ST00).
+    size_t respawn_area_c0_objects() noexcept;
     bool has_registered_location(size_t location_id) const;
     // Removing an inactive location releases its registry ownership of the map
     // and area. The active location cannot be removed; saves for removed ids
