@@ -437,14 +437,46 @@ St05RiderStep step_st05_rider(St05Rider& r, uint16_t tank_heading) noexcept {
         if (r.byte_0f & 0x40) out.drop_key = true;
         out.explode = true; r.byte_0f = 0; r.gone = true; out.release = true;
         return out;
-    default: break;   // 3..8: not ported (CANDIDATE)
+    case 8:   // 0x801132AC: the holder
+        if (r.sub_0a == 0) { r.sub_0a = 1; out.anim_request = 1; r.byte_0e |= 0x80; r.count_04 = 8; }
+        if (r.sub_0a == 1) {
+            if (r.count_04) { --r.count_04; break; }
+            if (!r.partner_ready) break;                 // partner +0x0E & 0x50
+            r.sub_0a = 2; r.hop = 0;                     // the second object: +9 = 18
+        }
+        if (r.sub_0a == 2) {   // 0x8010A21C, run here: 15 up, throw, 8, 8, +0x0D = 1
+            ++r.hop;
+            if (r.hop == 15) { out.throw_key = true; r.byte_0f = uint8_t(r.byte_0f & ~0x40u); }
+            if (r.hop < 31) break;
+            r.hop = -1; r.sub_0a = 3; out.anim_request = 2; r.count_04 = 8; r.byte_0e |= 0x10;
+        }
+        if (r.sub_0a == 3) {
+            if (--r.count_04 >= 0) break;
+            out.anim_request = 0; r.byte_0e = uint8_t(r.byte_0e & 0x7F & 0xED); r.done = true;
+        }
+        break;
+    case 7:   // 0x80113100: the receiver (subs 0x8010048C)
+        if (r.sub_0a == 0) { r.sub_0a = 1; out.anim_request = 1; }
+        if (r.sub_0a == 1) { r.sub_0a = 2; r.byte_0e |= 0x10; }   // turned to the partner (CANDIDATE: at once)
+        if (r.sub_0a == 2) { if (!r.partner_ready) break; r.sub_0a = 3; }   // partner +0x0E & 0x10
+        if (r.sub_0a == 3) {
+            if (r.catch_ca) { --r.catch_ca; break; }
+            if (!r.partner_threw) break;
+            r.sub_0a = 4; out.anim_request = 2; r.byte_0f |= 0x40; r.count_04 = 8;   // + key +9 = 1 (hidden)
+        }
+        if (r.sub_0a == 4) {
+            if (--r.count_04 >= 0) break;
+            out.anim_request = 0; r.byte_0e = uint8_t(r.byte_0e & 0xED); r.done = true;
+        }
+        break;
+    default: break;   // 3 / 4 / 5 / 6: not ported (CANDIDATE)
     }
     if (r.done) {   // 0x80100434
         const bool alert = (r.byte_0e & 1) || r.block_100 || (r.byte_0f & 1);
         switch (r.behaviour_09) {
         case 0: case 6: case 8: r.behaviour_09 = alert ? 6 : 0; break;
         case 1: case 3: r.behaviour_09 = alert ? 3 : 1; break;
-        case 7: r.behaviour_09 = alert ? 6 : 0; break;   // + 0x80138078 = 0, 0x80138080 = 240
+        case 7: r.behaviour_09 = alert ? 6 : 0; out.pass_done = true; break;   // 0x80112030
         default: break;
         }
         r.byte_0f = uint8_t(r.byte_0f & ~1u); r.sub_0a = 0; r.done = false;

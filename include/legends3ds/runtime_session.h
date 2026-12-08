@@ -996,6 +996,7 @@ private:
     std::array<std::optional<St05RiderRuntime>,kSt03ObjectSlots> st05_riders_{};
     struct St05KeyRuntime { St05Key k; std::array<int16_t,3> pos{}; int16_t floor_y = -1; bool live = false; };
     std::optional<St05KeyRuntime> st05_key_;
+    St05KeyPass st05_key_pass_{};
     void update_st05_riders_and_key();
     void apply_st05_s8d_tick(size_t i,const St05S8dTick& x);
     void update_st05_event5(const RuntimeInputFrame& in);

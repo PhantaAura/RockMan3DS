@@ -154,6 +154,10 @@ struct St05Rider {
     int16_t count_04 = 0;
     uint16_t heading = 0;
     bool block_100 = false;                // +0x328 bit 0x100 (0x800364B0's result)
+    uint8_t partner = 0;                   // +0x0D
+    int16_t catch_ca = 0, hop = -1;        // +0xCA (receiver), the hop's tick (holder; -1 none)
+    bool partner_done = false;             // the hop's +0x0D = 1
+    bool partner_ready = false, partner_threw = false;   // set by the runtime from the partner each tick
     bool done = false, gone = false;
 };
 struct St05RiderStep {
@@ -162,7 +166,50 @@ struct St05RiderStep {
     bool eject_second = false;             // tick 43: the second object flies out (0x8002FEA4 -768 / -1024)
     bool drop_key = false;                 // the key: +9 = 3 at the rider's position
     bool explode = false, release = false;
+    bool throw_key = false;                // the hop's tick 15: key +9 = 2 toward the partner, holder loses the key bit
+    bool pass_done = false;                // 0x80112030: 0x80138078 = 0, 0x80138080 = 240
 };
 St05RiderStep init_st05_rider_80111cec(St05Rider& r, uint8_t index, bool tank_0f_bit4) noexcept;
 St05RiderStep step_st05_rider(St05Rider& r, uint16_t tank_heading) noexcept;
+} // namespace l3
+
+namespace l3 {
+// ---- The key pass (tank state 1 0x80113E74, riders 7 / 8, the hop 0x8010A21C) ----
+// Globals 0x80138078 (a pass runs), 0x80138080 (cooldown), 0x80138020 (frame).
+// Once per frame with no pass and no cooldown, the first rider pair from
+// 0x801317C0 whose distance^2 is below 0x800000, one of them holding the key
+// (+0x0F & 0x40) and neither busy (+0x0E & 0x4C), become partners (+0x0D):
+// +0x0E |= 2 (| 0x80 for the holder), holder +9 = 8, receiver +9 = 7, both
+// tanks +9 = 10. The holder's Servbot hops (0x8010A21C: 15 ticks up, then the
+// key is thrown (0x80030934) and the holder loses the key bit, 8 + 8 ticks to
+// land, +0x0D = 1); the receiver takes the key bit when its +0xCA countdown
+// ends (CANDIDATE: the flight's 16 ticks; its writer is untraced). Riders' turns
+// to the partner are immediate (CANDIDATE: they are not drawn).
+struct St05KeyPass { bool active = false; int32_t cooldown = 0; uint32_t last_frame = 0xFFFFFFFFu; };
+struct St05KeyPassPair { size_t a = 0, b = 0; };   // rider indices
+// Returns the pair that starts passing this frame (0x80113ED0 .. 0x801141E8).
+template <class RiderAt>
+std::optional<St05KeyPassPair> st05_key_pass_80113e74(St05KeyPass& p, const St05TankData& d, uint32_t frame, RiderAt rider_at) {
+    if (p.active || frame == p.last_frame) return std::nullopt;
+    p.last_frame = frame;
+    if (p.cooldown) { --p.cooldown; return std::nullopt; }
+    for (size_t k = 0; k < 3; ++k) {
+        const size_t a = d.pairs[2 * k], b = d.pairs[2 * k + 1];
+        St05Rider* ra = nullptr; St05Rider* rb = nullptr; std::array<int16_t,3> pa{}, pb{};
+        if (!rider_at(a, ra, pa) || !rider_at(b, rb, pb) || !ra || !rb) continue;
+        const int32_t dx = pa[0] - pb[0], dz = pa[2] - pb[2];
+        if (uint32_t(dx * dx + dz * dz) > 0x7FFFFFu) continue;
+        if (!((ra->byte_0f | rb->byte_0f) & 0x40) || (ra->byte_0e & 0x4C) || (rb->byte_0e & 0x4C)) continue;
+        for (St05Rider* r : {ra, rb}) {
+            r->byte_0e |= 2;
+            const bool holder = (r->byte_0f & 0x40) != 0;
+            if (holder) r->byte_0e |= 0x80;
+            r->behaviour_09 = holder ? 8 : 7; r->sub_0a = 0; r->partner_done = false; r->partner_threw = false; r->partner_ready = false; r->catch_ca = 0;
+        }
+        ra->partner = uint8_t(b); rb->partner = uint8_t(a);
+        p.active = true;
+        return St05KeyPassPair{a, b};
+    }
+    return std::nullopt;
+}
 } // namespace l3

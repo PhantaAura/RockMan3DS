@@ -2529,7 +2529,7 @@ void RuntimeSession::update_source_st02_event4_actors(const SourcePostWinProfile
 void RuntimeSession::release_st03_objects() noexcept {
     for(auto& o:st03_objects_)o={};
     st03_object_current_.fill(nullptr);st03_object_ticks_={};st09_trapped_={};st09_trapped_ticks_={};st03_s6_actors_={};st04_kids_={};st05_actors_={};st06_guards_={};st06_chasers_={};
-    st05_pole_trons_={};st05_dogs_={};st03_roll_v2_={};st04_roll_v1_={};st05_roll_v3_={};st05_tanks_={};st05_tank_hit_targets_={};st05_tank_proxy_requests_.clear();st05_riders_={};st05_key_.reset();st05_tron_slot_.reset();st05_dog_slot_.reset();st05_event_busy_=false;
+    st05_pole_trons_={};st05_dogs_={};st03_roll_v2_={};st04_roll_v1_={};st05_roll_v3_={};st05_tanks_={};st05_tank_hit_targets_={};st05_tank_proxy_requests_.clear();st05_riders_={};st05_key_.reset();st05_key_pass_={};st05_tron_slot_.reset();st05_dog_slot_.reset();st05_event_busy_=false;
 }
 void RuntimeSession::spawn_st03_object_set(uint8_t n){
     // 0x80103AB0(n): 0x8001EAE8 for each record of set n into its slot.
@@ -3289,10 +3289,30 @@ void RuntimeSession::update_st05_dog(size_t i){
 }
 void RuntimeSession::update_st05_riders_and_key(){
     // S10: the riders (0x80111F80) and the key (0x80122BA4), after the tanks this frame.
+    const auto rider_slot=[&](size_t index)->std::optional<size_t>{
+        for(size_t q=0;q<st05_riders_.size();++q)if(st05_riders_[q]&&!st05_riders_[q]->r.gone&&st05_riders_[q]->r.index_03==index)return q;
+        return std::nullopt;};
+    // The key pass (tank state 1, 0x80113E74): once per frame while a tank runs state 1.
+    bool any_state1=false;for(const auto& t:st05_tanks_)if(t&&t->state_08==1)any_state1=true;
+    if(any_state1&&st05_tank_data_){
+        const auto pair=st05_key_pass_80113e74(st05_key_pass_,*st05_tank_data_,frame_counter_,[&](size_t index,St05Rider*& r,std::array<int16_t,3>& pos){
+            const auto q=rider_slot(index);if(!q)return false;r=&st05_riders_[*q]->r;pos=st05_riders_[*q]->pos;return true;});
+        if(pair)for(size_t q=0;q<st05_tanks_.size();++q)
+            if(st05_tanks_[q]&&(st05_tanks_[q]->index_03==pair->a||st05_tanks_[q]->index_03==pair->b)){st05_tanks_[q]->behaviour_09=10;st05_tanks_[q]->sub_0a=0;}
+    }
+    for(auto& rr:st05_riders_){   // partner inputs for the pass
+        if(!rr||rr->r.gone||(rr->r.behaviour_09!=7&&rr->r.behaviour_09!=8))continue;
+        const auto q=rider_slot(rr->r.partner);
+        const uint8_t pe=q?st05_riders_[*q]->r.byte_0e:0;
+        rr->r.partner_ready=(pe&(rr->r.behaviour_09==8?0x50u:0x10u))!=0;
+    }
     for(auto& rr:st05_riders_){
         if(!rr||rr->r.gone)continue;
         const auto s=step_st05_rider(rr->r,rr->tank_heading);
         if(s.sound_at)queue_object_sound(*s.sound_at,rr->pos);
+        if(s.throw_key)if(const auto q=rider_slot(rr->r.partner)){   // the receiver's +0xCA (CANDIDATE: 16 ticks of flight)
+            st05_riders_[*q]->r.partner_threw=true;st05_riders_[*q]->r.catch_ca=16;}
+        if(s.pass_done){st05_key_pass_.active=false;st05_key_pass_.cooldown=240;}
         if(s.drop_key&&st05_key_){   // 0x801125C8: key +9 = 3 at the rider (+0x1C..)
             st05_key_->pos=rr->pos;st05_key_->floor_y=rr->pos[1];st05_key_->live=true;
             st05_key_->k.behaviour_09=3;st05_key_->k.sub_0a=0;
@@ -3326,7 +3346,8 @@ void RuntimeSession::update_st05_tank(size_t i){
     in.flag_605=story_flag(0x605);in.flag_610=story_flag(0x610);
     {const int32_t dx=in.player_x-in.x,dz=in.player_z-in.z;in.player_dist2_80=uint32_t(dx*dx+dz*dz);}   // CANDIDATE: +0x80 as the planar distance^2
     if(st05_riders_[i]){in.rider_0e=st05_riders_[i]->r.byte_0e;in.rider_0f=st05_riders_[i]->r.byte_0f;}
-    in.rider_0c=0;   // the rider's +0x0C word (key pass): not tracked (CANDIDATE)
+    // The rider's +0x0C word as behaviour 10 reads it: 0x20000 while its pass runs (CANDIDATE).
+    in.rider_0c=(st05_riders_[i]&&(st05_riders_[i]->r.behaviour_09==7||st05_riders_[i]->r.behaviour_09==8))?0x20000u:0u;
     const bool reverse=(k.blk.flags&kTankBlkReverse)!=0;
     const uint16_t h=uint16_t(reverse?(k.heading_56+2048)&0xFFF:k.heading_56);
     if(const auto ht=source_heading_80031198(in.x,in.z,k.blk.target_x,k.blk.target_z,actor_angle_steps_)){
@@ -3353,6 +3374,7 @@ void RuntimeSession::update_st05_tank(size_t i){
     }
     if(s.sound_at)queue_object_sound(*s.sound_at,o.w.raw_14);
     for(const auto f:s.flags_set)set_story_flag(f,true);
+    if(s.reset_key_pass){st05_key_pass_.active=false;st05_key_pass_.cooldown=8;}   // 0x80116444
     if(s.message&&!dialogue_.active)try{if(map_area_index_<message_banks_->size())start_source_tutorial_dialogue({uint16_t(map_area_index_),*s.message});}catch(const std::exception&){}
     // s.gauge (0x8005D620), s.flash (+0x15E), s.explode (0x80031618 / 0x80047148) are presentation: not shown yet (CANDIDATE).
     if(s.release_self||k.state_08==0xFF){if(st05_riders_[i])st05_riders_[i]->tank_live=false;o={};st05_tanks_[i].reset();st03_object_current_[i]=nullptr;return;}

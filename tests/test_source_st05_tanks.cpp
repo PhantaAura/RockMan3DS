@@ -24,6 +24,7 @@ int main() {
     for (size_t i = 0; i < 3; ++i) { put16(t + 12 + 2 * i, maxs[i]); put16(t + 20 + 2 * i, 32); put16(t + 28 + 2 * i, 24); }
     const uint8_t cur[3] = {6, 0, 5}, dir[3] = {3, 1, 0}, prev[3] = {3, 3, 3}, first[3] = {6, 0, 9};
     for (size_t i = 0; i < 3; ++i) { raw[t + 36 + i] = cur[i]; raw[t + 39 + i] = dir[i]; raw[t + 42 + i] = prev[i]; raw[t + 56 + i] = first[i]; }
+    const uint8_t pairs[6] = {0, 1, 0, 2, 1, 2}; for (size_t i = 0; i < 6; ++i) raw[t + 48 + i] = pairs[i];
     const auto d = load_st05_tank_data(raw);
     CHECK(d && d->max_speed[0] == 608 && d->start_cur[2] == 5 && d->first_behaviour[2] == 9 && d->paths[0][3].links[1] == 4);
     if (!d) return 1;
@@ -87,6 +88,25 @@ int main() {
         r.behaviour_09 = 2; r.sub_0a = 0; bool ejected = false, dropped = false;
         for (int i = 0; i < 70 && !dropped; ++i) { const auto s = step_st05_rider(r, 2048); ejected |= s.eject_second; dropped |= s.drop_key; }
         CHECK(ejected && dropped && r.gone);
+    }
+    // Key pass: riders 0 and 1 (pair 0) close, rider 1 holds the key -> holder 8, receiver 7; the hop
+    // throws at tick 15, the receiver catches after its countdown; both done, the key bit moved.
+    {
+        St05Rider r0, r1; (void)init_st05_rider_80111cec(r0, 0, false); (void)init_st05_rider_80111cec(r1, 1, false);
+        r1.byte_0f |= 0x40; St05KeyPass kp;
+        std::array<int16_t,3> p0{{0, 0, 0}}, p1{{1000, 0, 0}};
+        auto at = [&](size_t idx, St05Rider*& r, std::array<int16_t,3>& pos) { if (idx == 0) { r = &r0; pos = p0; return true; } if (idx == 1) { r = &r1; pos = p1; return true; } return false; };
+        const auto pr = st05_key_pass_80113e74(kp, *d, 1, at);
+        CHECK(pr && kp.active && r1.behaviour_09 == 8 && r0.behaviour_09 == 7 && r0.partner == 1 && r1.partner == 0);
+        CHECK(!st05_key_pass_80113e74(kp, *d, 2, at));   // one pass at a time
+        bool threw = false, passed = false;
+        for (int f = 0; f < 200 && !passed; ++f) {
+            r0.partner_ready = (r1.byte_0e & 0x10) != 0; r1.partner_ready = (r0.byte_0e & 0x50) != 0;
+            const auto s1 = step_st05_rider(r1, 0); const auto s0 = step_st05_rider(r0, 0);
+            if (s1.throw_key) { threw = true; r0.partner_threw = true; r0.catch_ca = 16; }
+            if (s0.pass_done) passed = true;
+        }
+        CHECK(threw && passed && (r0.byte_0f & 0x40) && !(r1.byte_0f & 0x40));
     }
     if (failures) { std::printf("%d failures\n", failures); return 1; }
     std::printf("source_st05_tanks: ok\n");
