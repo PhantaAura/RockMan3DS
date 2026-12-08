@@ -108,6 +108,17 @@ int main() {
         }
         CHECK(threw && passed && (r0.byte_0f & 0x40) && !(r1.byte_0f & 0x40));
     }
+    // Rider 2 (behaviour 3 from its init) as the shooter: in range it fires every 5 ticks for its burst
+    // (0x801313D4[2] = 10 -> shots at ticks 0, 5, 10: the fire check runs before the count), pauses 30, then passes the shooter on.
+    {
+        St05Rider r; (void)init_st05_rider_80111cec(r, 2, false); r.player_dist2 = 0x100000;
+        int shots = 0; bool next = false, alerted = false;
+        for (int f = 0; f < 60 && !next; ++f) { const auto st = step_st05_rider(r, 0, 2); shots += st.fire; next |= st.next_shooter; alerted |= st.alert_all; }
+        CHECK(alerted && shots == 3 && next);
+        St05Rider far; (void)init_st05_rider_80111cec(far, 2, false); far.player_dist2 = 0xD00000; int far_shots = 0;
+        for (int f = 0; f < 60; ++f) far_shots += step_st05_rider(far, 0, 2).fire;
+        CHECK(far_shots == 0);
+    }
     if (failures) { std::printf("%d failures\n", failures); return 1; }
     std::printf("source_st05_tanks: ok\n");
     return 0;

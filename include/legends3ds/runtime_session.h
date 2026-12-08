@@ -589,6 +589,7 @@ public:
     void bind_st05_tank_data(St05TankData d) noexcept { st05_tank_data_=std::move(d); }
     const std::array<std::optional<St05Tank>,kSt03ObjectSlots>& st05_tanks() const noexcept { return st05_tanks_; }
     bool st05_key_live() const noexcept { return st05_key_&&st05_key_->live; }
+    size_t st05_bullet_count() const noexcept { return st05_bullets_.size(); }
     struct E008ProxyRequest { std::array<int16_t,3> point{}; uint8_t record = 0; uint8_t slot = 0; };
     const std::vector<E008ProxyRequest>& e008_proxy_requests() const { return e008_proxy_requests_; }
     // Player +0x184 (0x800B5334): the object 0x800411DC picked, as an index
@@ -997,6 +998,11 @@ private:
     struct St05KeyRuntime { St05Key k; std::array<int16_t,3> pos{}; int16_t floor_y = -1; bool live = false; };
     std::optional<St05KeyRuntime> st05_key_;
     St05KeyPass st05_key_pass_{};
+    uint8_t st05_shooter_=0;   // 0x80138024
+    // Class-46 rider bullets (0x80126940 with +3 & 0x40): 16.16 position and per-tick velocity (CANDIDATE flight).
+    struct St05Bullet { std::array<int32_t,3> pos{}; std::array<int32_t,3> vel{}; int16_t life = 0; };
+    std::vector<St05Bullet> st05_bullets_;
+    void update_st05_bullets();
     void update_st05_riders_and_key();
     void apply_st05_s8d_tick(size_t i,const St05S8dTick& x);
     void update_st05_event5(const RuntimeInputFrame& in);

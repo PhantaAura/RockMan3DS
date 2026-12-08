@@ -158,6 +158,8 @@ struct St05Rider {
     int16_t catch_ca = 0, hop = -1;        // +0xCA (receiver), the hop's tick (holder; -1 none)
     bool partner_done = false;             // the hop's +0x0D = 1
     bool partner_ready = false, partner_threw = false;   // set by the runtime from the partner each tick
+    int16_t cool_360 = 0;                  // +0x360 (shot cooldown, decremented every tick)
+    uint32_t player_dist2 = 0;             // +0x80 (set by the runtime)
     bool done = false, gone = false;
 };
 struct St05RiderStep {
@@ -168,9 +170,14 @@ struct St05RiderStep {
     bool explode = false, release = false;
     bool throw_key = false;                // the hop's tick 15: key +9 = 2 toward the partner, holder loses the key bit
     bool pass_done = false;                // 0x80112030: 0x80138078 = 0, 0x80138080 = 240
+    bool alert_all = false;                // behaviour 3 start: every rider's +0x0F |= 1
+    bool fire = false;                     // a class-46 bullet (0x80031518, +2 = 46, +3 = 64 / 65), sound 227
+    bool next_shooter = false;             // 0x80138024 = (0x80138024 + 1) % 3
 };
 St05RiderStep init_st05_rider_80111cec(St05Rider& r, uint8_t index, bool tank_0f_bit4) noexcept;
-St05RiderStep step_st05_rider(St05Rider& r, uint16_t tank_heading) noexcept;
+// shooter = 0x80138024 (rider index allowed to fire; rider 2's init sets it to 2).
+St05RiderStep step_st05_rider(St05Rider& r, uint16_t tank_heading, uint8_t shooter = 0xFF) noexcept;
+constexpr std::array<uint8_t,3> kSt05RiderBurst{{10, 30, 10}};   // 0x801313D4
 } // namespace l3
 
 namespace l3 {

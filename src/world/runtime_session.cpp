@@ -2529,7 +2529,7 @@ void RuntimeSession::update_source_st02_event4_actors(const SourcePostWinProfile
 void RuntimeSession::release_st03_objects() noexcept {
     for(auto& o:st03_objects_)o={};
     st03_object_current_.fill(nullptr);st03_object_ticks_={};st09_trapped_={};st09_trapped_ticks_={};st03_s6_actors_={};st04_kids_={};st05_actors_={};st06_guards_={};st06_chasers_={};
-    st05_pole_trons_={};st05_dogs_={};st03_roll_v2_={};st04_roll_v1_={};st05_roll_v3_={};st05_tanks_={};st05_tank_hit_targets_={};st05_tank_proxy_requests_.clear();st05_riders_={};st05_key_.reset();st05_key_pass_={};st05_tron_slot_.reset();st05_dog_slot_.reset();st05_event_busy_=false;
+    st05_pole_trons_={};st05_dogs_={};st03_roll_v2_={};st04_roll_v1_={};st05_roll_v3_={};st05_tanks_={};st05_tank_hit_targets_={};st05_tank_proxy_requests_.clear();st05_riders_={};st05_key_.reset();st05_key_pass_={};st05_shooter_=0;st05_bullets_.clear();st05_tron_slot_.reset();st05_dog_slot_.reset();st05_event_busy_=false;
 }
 void RuntimeSession::spawn_st03_object_set(uint8_t n){
     // 0x80103AB0(n): 0x8001EAE8 for each record of set n into its slot.
@@ -2561,6 +2561,7 @@ void RuntimeSession::spawn_st03_record(const St03ObjectRecord& r,int index){
             // and gives rider[1] (0x801380A4) the key bit (+0x0F |= 0x40).
             St05RiderRuntime rr;(void)init_st05_rider_80111cec(rr.r,tk.index_03,false);rr.pos=r.position;rr.tank_heading=tk.heading_56;
             st05_riders_[slot]=rr;
+            if(tk.index_03==2)st05_shooter_=2;   // 0x80111E84: 0x80138024 = 2
             if(tk.index_03==2){
                 St05KeyRuntime key;key.pos=r.position;key.floor_y=r.position[1];key.live=true;st05_key_=key;
                 for(size_t q=0;q<st05_tanks_.size();++q)if(st05_tanks_[q]&&st05_tanks_[q]->index_03==1&&st05_riders_[q])st05_riders_[q]->r.byte_0f|=0x40u;
@@ -3287,6 +3288,26 @@ void RuntimeSession::update_st05_dog(size_t i){
     if(reference_tables_){in.rsin=reference_rsin_8007a060(*reference_tables_,in.heading_to_player);in.rcos=reference_rcos_8007a12c(*reference_tables_,in.heading_to_player);}
     apply_st05_s8d_tick(i,step_st05_dog(d,in));
 }
+void RuntimeSession::update_st05_bullets(){
+    // 0x80126D98 for rider bullets: move by the velocity, a swept hit (0x8003430C, radius 32,
+    // packet 0x08000005) on the player, released on a hit or at the end of its life (CANDIDATE: 60).
+    const std::array<int32_t,3> pp{{rds16w(player_,0x14),int32_t(rds16w(player_,0x16))-128,rds16w(player_,0x18)}};
+    for(auto& b:st05_bullets_){
+        if(b.life<=0)continue;
+        const std::array<int32_t,3> a{{b.pos[0]>>16,b.pos[1]>>16,b.pos[2]>>16}};
+        for(size_t c=0;c<3;++c)b.pos[c]+=b.vel[c];
+        const std::array<int32_t,3> e{{b.pos[0]>>16,b.pos[1]>>16,b.pos[2]>>16}};
+        // Closest point of segment a..e to the player point, against radius 32 + the player's 0x20.
+        double t=0;{double num=0,den=0;for(size_t c=0;c<3;++c){num+=double(pp[c]-a[c])*(e[c]-a[c]);den+=double(e[c]-a[c])*(e[c]-a[c]);}if(den>0)t=std::clamp(num/den,0.0,1.0);}
+        double d2=0;for(size_t c=0;c<3;++c){const double q=a[c]+t*(e[c]-a[c])-pp[c];d2+=q*q;}
+        if(d2<=64.0*64.0&&player_hit_proxy_admitted()){
+            deliver_player_hit_target(0x08000005u,0xA000u,{{int16_t(e[0]),int16_t(e[1]),int16_t(e[2])}},0);
+            b.life=0;continue;
+        }
+        --b.life;
+    }
+    st05_bullets_.erase(std::remove_if(st05_bullets_.begin(),st05_bullets_.end(),[](const St05Bullet& b){return b.life<=0;}),st05_bullets_.end());
+}
 void RuntimeSession::update_st05_riders_and_key(){
     // S10: the riders (0x80111F80) and the key (0x80122BA4), after the tanks this frame.
     const auto rider_slot=[&](size_t index)->std::optional<size_t>{
@@ -3306,9 +3327,25 @@ void RuntimeSession::update_st05_riders_and_key(){
         const uint8_t pe=q?st05_riders_[*q]->r.byte_0e:0;
         rr->r.partner_ready=(pe&(rr->r.behaviour_09==8?0x50u:0x10u))!=0;
     }
+    const int32_t ppx=rds16w(player_,0x14),ppy=rds16w(player_,0x16),ppz=rds16w(player_,0x18);
+    bool alert_all=false;
     for(auto& rr:st05_riders_){
         if(!rr||rr->r.gone)continue;
-        const auto s=step_st05_rider(rr->r,rr->tank_heading);
+        {const int32_t dx=ppx-rr->pos[0],dz=ppz-rr->pos[2];rr->r.player_dist2=uint32_t(dx*dx+dz*dz);}   // CANDIDATE: +0x80 planar
+        const auto s=step_st05_rider(rr->r,rr->tank_heading,st05_shooter_);
+        if(s.alert_all)alert_all=true;
+        if(s.next_shooter)st05_shooter_=uint8_t((st05_shooter_+1)%3);
+        if(s.fire){   // 0x80112990: a class-46 bullet from the gun arm (CANDIDATE: the rider at y - 160), aimed at the player
+            const std::array<int32_t,3> o{{rr->pos[0],rr->pos[1]-160,rr->pos[2]}};
+            const int64_t dx=ppx-o[0],dy=(ppy-128)-o[1],dz=ppz-o[2];
+            const double len=std::sqrt(double(dx*dx+dy*dy+dz*dz));
+            if(len>1.0){
+                St05Bullet b;const double k=100.0*65536.0/len;   // 0x80126BE0: 25/4 of the unit vector -> 100 units per tick
+                b.vel={{int32_t(dx*k),int32_t(dy*k),int32_t(dz*k)}};
+                for(size_t c=0;c<3;++c)b.pos[c]=int32_t(o[c]*65536)+int32_t(int64_t(b.vel[c])*7/4);   // 0x80126C5C: 7 * 64 ahead
+                b.life=60;st05_bullets_.push_back(b);
+            }
+        }
         if(s.sound_at)queue_object_sound(*s.sound_at,rr->pos);
         if(s.throw_key)if(const auto q=rider_slot(rr->r.partner)){   // the receiver's +0xCA (CANDIDATE: 16 ticks of flight)
             st05_riders_[*q]->r.partner_threw=true;st05_riders_[*q]->r.catch_ca=16;}
@@ -3319,6 +3356,8 @@ void RuntimeSession::update_st05_riders_and_key(){
         }
         if(s.release)rr.reset();
     }
+    if(alert_all)for(auto& rr:st05_riders_)if(rr&&!rr->r.gone)rr->r.byte_0f|=1u;   // 0x8011274C: riders 0..2 +0x0F |= 1
+    update_st05_bullets();
     if(st05_key_&&st05_key_->live){
         auto& key=*st05_key_;
         St05KeyInputs in;in.pos=key.pos;

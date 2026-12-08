@@ -420,7 +420,7 @@ St05RiderStep init_st05_rider_80111cec(St05Rider& r, uint8_t index, bool tank_0f
     out.anim_request = 0;
     return out;
 }
-St05RiderStep step_st05_rider(St05Rider& r, uint16_t tank_heading) noexcept {
+St05RiderStep step_st05_rider(St05Rider& r, uint16_t tank_heading, uint8_t shooter) noexcept {
     St05RiderStep out;
     if (r.gone) return out;
     switch (r.behaviour_09) {
@@ -437,6 +437,22 @@ St05RiderStep step_st05_rider(St05Rider& r, uint16_t tank_heading) noexcept {
         if (r.byte_0f & 0x40) out.drop_key = true;
         out.explode = true; r.byte_0f = 0; r.gone = true; out.release = true;
         return out;
+    case 3:   // 0x801126CC: aim and fire (subs 0x8010045C); the aim itself is immediate (CANDIDATE)
+        if (r.sub_0a == 0) { r.sub_0a = 1; out.alert_all = true; }   // + 0x80036470, +0x32E = 90
+        if (r.sub_0a == 1) r.sub_0a = 2;                              // the arm (pose point 3 / 5) by the turn's sign
+        if (r.sub_0a == 2) { if (r.cool_360 != 0) break; r.sub_0a = 3; r.count_04 = kSt05RiderBurst[r.index_03 < 3 ? r.index_03 : 0]; }
+        if (r.sub_0a == 3) {
+            if (shooter == r.index_03 && r.cool_360 == 0 && r.player_dist2 <= 0xC7FFFFu) { out.fire = true; out.sound_at = 227; r.cool_360 = 5; }
+            if (r.count_04) { --r.count_04; break; }
+            if (shooter == r.index_03) { r.sub_0a = 4; r.count_04 = 30; break; }
+            r.done = true; r.byte_0f = uint8_t(r.byte_0f & ~1u);
+            break;
+        }
+        if (r.sub_0a == 4) {
+            if (--r.count_04 >= 0) break;
+            out.next_shooter = true; r.done = true; r.byte_0f = uint8_t(r.byte_0f & ~1u);
+        }
+        break;
     case 8:   // 0x801132AC: the holder
         if (r.sub_0a == 0) { r.sub_0a = 1; out.anim_request = 1; r.byte_0e |= 0x80; r.count_04 = 8; }
         if (r.sub_0a == 1) {
@@ -469,8 +485,9 @@ St05RiderStep step_st05_rider(St05Rider& r, uint16_t tank_heading) noexcept {
             out.anim_request = 0; r.byte_0e = uint8_t(r.byte_0e & 0xED); r.done = true;
         }
         break;
-    default: break;   // 3 / 4 / 5 / 6: not ported (CANDIDATE)
+    default: break;   // 4 / 5 / 6: not ported (CANDIDATE)
     }
+    if (r.cool_360) --r.cool_360;   // 0x8011211C
     if (r.done) {   // 0x80100434
         const bool alert = (r.byte_0e & 1) || r.block_100 || (r.byte_0f & 1);
         switch (r.behaviour_09) {
@@ -480,7 +497,7 @@ St05RiderStep step_st05_rider(St05Rider& r, uint16_t tank_heading) noexcept {
         default: break;
         }
         r.byte_0f = uint8_t(r.byte_0f & ~1u); r.sub_0a = 0; r.done = false;
-        if (r.behaviour_09 >= 3) r.behaviour_09 = 1;   // CANDIDATE: 3 / 6 are not ported, keep riding
+        if (r.behaviour_09 == 6) r.behaviour_09 = 1;   // CANDIDATE: 6 (0x80112B58) is not ported, keep riding
     }
     return out;
 }
