@@ -41,6 +41,12 @@
 #include "legends3ds/source_st04_s7.h"
 #include "legends3ds/source_st05_s8.h"
 #include "legends3ds/source_st05_s8d.h"
+#include "legends3ds/source_st03_s9.h"
+#include "legends3ds/source_st05_s9.h"
+#include "legends3ds/source_st05_s10.h"
+#include "legends3ds/source_st05_tanks.h"
+#include "legends3ds/source_st05_mech.h"
+#include "legends3ds/source_st05_mech_shot.h"
 #include "legends3ds/source_st06_s8b.h"
 #include "legends3ds/source_stage_load.h"
 #include "legends3ds/source_tutorial_triggers.h"
@@ -370,10 +376,13 @@ public:
     void bind_st05_event12_profile(St05Event12Profile p) noexcept { st05_event12_profile_=std::move(p); }
     void bind_st06_event_profile(St06EventProfile p) noexcept { st06_event_profile_=std::move(p); }
     void bind_st05_event5_profile(St05Event5Profile p) noexcept { st05_event5_profile_=std::move(p); }
+    void bind_st05_event14_profile(St05Event14Profile p) noexcept { st05_event14_profile_=std::move(p); }
+    void bind_st05_event6_profile(St05Event6Profile p) noexcept { st05_event6_profile_=std::move(p); }
     // A story variant of a map area's EBD (ST05 area 0 = ST05_00B.EBD after flag 2): every
     // location on that map area, and the active one, takes it. Returns the locations changed.
     size_t replace_map_area_ebd(size_t map_area,const EbdDirectory& ebd);
     const std::array<std::optional<St05Dog>,kSt03ObjectSlots>& st05_dogs() const noexcept { return st05_dogs_; }
+    const std::array<std::optional<St03RollV2>,kSt03ObjectSlots>& st03_roll_v2() const noexcept { return st03_roll_v2_; }
     const std::array<std::optional<St05PoleTron>,kSt03ObjectSlots>& st05_pole_trons() const noexcept { return st05_pole_trons_; }
     bool st05_event_busy() const noexcept { return st05_event_busy_; }
     const std::array<St05Controller,4>& st05_controllers() const noexcept { return st05_controllers_; }
@@ -575,6 +584,27 @@ public:
     // hit-proxy bank each frame from e008_proxy_requests().
     const std::vector<SourceE008Object>& e008_objects() const { return e008_objects_; }
     std::array<SourceHitProxyTarget,2>& e008_hit_targets() { return e008_hit_targets_; }
+    // S10 tanks: 0x800341BC (radius 200, a3 0x8000, 0x04880000 / 0x00800000) on their seat point each frame.
+    struct TankProxyRequest { std::array<int16_t,3> point{}; size_t slot = 0; };
+    const std::vector<TankProxyRequest>& st05_tank_proxy_requests() const { return st05_tank_proxy_requests_; }
+    std::array<SourceHitProxyTarget,kSt03ObjectSlots>& st05_tank_hit_targets() { return st05_tank_hit_targets_; }
+    void bind_st05_tank_data(St05TankData d) noexcept { st05_tank_data_=std::move(d); }
+    // S11: Tron's mech (source_st05_mech.h): 9 hit proxies (0x8011D830) per tick, their targets
+    // (+0x450 + 16 k), and the object slot it occupies (drawn by source_st03_object_draws).
+    struct MechProxyRequest { std::array<int16_t,3> point{}; uint8_t part = 0; };
+    const std::vector<MechProxyRequest>& st05_mech_proxy_requests() const { return st05_mech_proxy_requests_; }
+    std::array<SourceHitProxyTarget,9>& st05_mech_hit_targets() { return st05_mech_hit_targets_; }
+    const std::optional<St05Mech>& st05_mech() const noexcept { return st05_mech_; }
+    size_t st05_mech_shot_count() const noexcept { return st05_mech_shots_.size(); }
+    template<class F> void for_each_st05_mech_shot(F&& f) const { for(const auto& r:st05_mech_shots_)if(r.s.live)f(r.s); }
+    std::optional<size_t> st05_mech_slot() const noexcept { return st05_mech_slot_; }
+    // Area 1 loads ST05_01C (EBD 01c: the mech, family 0x40 class 0, and Tron, class 9) once event 6
+    // has ended (0x386) and the fight is not won (0x660). CANDIDATE rule; the loader's variant table is
+    // in the EXE and not read.
+    bool st05_area1_variant_c() const noexcept { return stage_==5&&story_flag(0x386)&&!story_flag(0x660); }
+    const std::array<std::optional<St05Tank>,kSt03ObjectSlots>& st05_tanks() const noexcept { return st05_tanks_; }
+    bool st05_key_live() const noexcept { return st05_key_&&st05_key_->live; }
+    size_t st05_bullet_count() const noexcept { return st05_bullets_.size(); }
     struct E008ProxyRequest { std::array<int16_t,3> point{}; uint8_t record = 0; uint8_t slot = 0; };
     const std::vector<E008ProxyRequest>& e008_proxy_requests() const { return e008_proxy_requests_; }
     // Player +0x184 (0x800B5334): the object 0x800411DC picked, as an index
@@ -955,6 +985,51 @@ private:
     void spawn_st05_tron_dog();    // 0x801016F0
     void update_st05_pole_tron(size_t i);
     void update_st05_dog(size_t i);
+    // S9 (source_st03_s9.h): Roll, class 5 v2, in ST03 area 2's sets 12..15.
+    std::array<std::optional<St03RollV2>,kSt03ObjectSlots> st03_roll_v2_{};
+    void update_st03_roll_v2(size_t i);
+    std::array<std::optional<St04RollV1>,kSt03ObjectSlots> st04_roll_v1_{};   // S9: ST04 set 3's Roll (flag 0xF)
+    void update_st04_roll_v1(size_t i);
+    // S9 (source_st05_s9.h): ST05 area 1, event 0x0E scene 1, Roll class 5 v3.
+    std::optional<St05Event14Profile> st05_event14_profile_;
+    St05Event14Tasks st05_event14_tasks_{};
+    uint8_t st05_area1_state_=0;
+    std::array<std::optional<St05RollV3>,kSt03ObjectSlots> st05_roll_v3_{};
+    void update_st05_event14(const RuntimeInputFrame& in);
+    void update_st05_roll_v3(size_t i);
+    // S10 (source_st05_s10.h): area 1 states 2..5, event 6.
+    std::optional<St05Event6Profile> st05_event6_profile_;
+    St05Event6 st05_event6_{};
+    void update_st05_event6(const RuntimeInputFrame& in);
+    // S10 tanks (source_st05_tanks.h).
+    std::optional<St05TankData> st05_tank_data_;
+    std::array<std::optional<St05Tank>,kSt03ObjectSlots> st05_tanks_{};
+    std::array<SourceHitProxyTarget,kSt03ObjectSlots> st05_tank_hit_targets_{};
+    std::vector<TankProxyRequest> st05_tank_proxy_requests_;
+    void update_st05_tank(size_t i);
+    void spawn_st05_mech();
+    void update_st05_mech(size_t i);
+    std::optional<St05Mech> st05_mech_;
+    std::optional<size_t> st05_mech_slot_;
+    bool st05_mech_pending_=false;   // event 6 ended: allocate on the next object update (after the EBD swap)
+    std::array<SourceHitProxyTarget,9> st05_mech_hit_targets_{};
+    std::vector<MechProxyRequest> st05_mech_proxy_requests_;
+    // The mech's shots (item class 1) and whether each hit last tick (+0xBC & 0x02000000).
+    struct St05MechShotRuntime { St05ItemShot s; bool hit = false; };
+    std::vector<St05MechShotRuntime> st05_mech_shots_;
+    void update_st05_mech_shots();
+    // Riders (class 0x1A) and the key (0x801228EC) as logical companions of the tanks (CANDIDATE: not drawn).
+    struct St05RiderRuntime { St05Rider r; std::array<int16_t,3> pos{}; uint16_t tank_heading = 0; bool tank_live = true; };
+    std::array<std::optional<St05RiderRuntime>,kSt03ObjectSlots> st05_riders_{};
+    struct St05KeyRuntime { St05Key k; std::array<int16_t,3> pos{}; int16_t floor_y = -1; bool live = false; };
+    std::optional<St05KeyRuntime> st05_key_;
+    St05KeyPass st05_key_pass_{};
+    uint8_t st05_shooter_=0;   // 0x80138024
+    // Class-46 rider bullets (0x80126940 with +3 & 0x40): 16.16 position and per-tick velocity (CANDIDATE flight).
+    struct St05Bullet { std::array<int32_t,3> pos{}; std::array<int32_t,3> vel{}; int16_t life = 0; };
+    std::vector<St05Bullet> st05_bullets_;
+    void update_st05_bullets();
+    void update_st05_riders_and_key();
     void apply_st05_s8d_tick(size_t i,const St05S8dTick& x);
     void update_st05_event5(const RuntimeInputFrame& in);
     std::array<St06Controller,3> st06_controllers_{};

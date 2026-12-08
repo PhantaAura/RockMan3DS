@@ -43,6 +43,12 @@ struct St03Event8Profile {
     std::array<std::array<uint8_t,8>,15> door_states{};   // 0x801152EC: rows by 0x800C1B62 (12..14: flag overrides)
     bool car_paths_loaded = false;
     std::array<uint8_t,88> car_paths{};            // 0x80117274
+    bool servbot_loaded = false;                   // scene 3 (S9: the car stolen)
+    SourceSceneTimeline servbot;                   // 0x801162EC
+    SourceSceneCameraProgram servbot_camera, servbot_camera_22;   // 0x8011630C / 0x8011639C (flag 22)
+    bool attack_loaded = false;                    // scene 4 (S9: Roll runs off)
+    SourceSceneTimeline attack;                    // 0x8011642C
+    SourceSceneCameraProgram attack_camera;        // 0x8011644C
 };
 bool bind_st03_event8_profile(const SourceScenePackage& package, St03Event8Profile& out);
 
@@ -93,6 +99,11 @@ struct St03Event8Inputs {
     bool flag_606 = false;
     std::array<int16_t,3> barrell{};              // *(0x8011CB34) +0x14
     uint16_t heading_barrell_to_player = 0;       // 0x80031198(Barrell, player)
+    // Scenes 3 / 4 (S9):
+    bool flag_22 = false, flag_607 = false;
+    std::array<int16_t,3> roll{};                 // *(0x8011CB30) +0x14
+    uint16_t heading_roll_to_player = 0;          // 0x80031198(Roll, player)
+    int16_t turn_to_roll = 0;                     // 0x80031BEC(player +0x438, Roll +0x14, +0x442, 32 in scene 3 / 80 in scene 4)
 };
 
 struct St03Event8Step {
@@ -114,16 +125,21 @@ struct St03Event8Step {
     bool ended = false;                           // event +0 = 0 (scene 0 also 0x8009395C = 1)
     bool release_set = false;                     // 0x80103BA0
     std::optional<uint8_t> spawn_set;             // 0x80103AB0(n)
-    bool unsupported_scene = false;               // scenes 3..4 are not ported
+    bool unsupported_scene = false;               // a scene whose cooked data is missing
     // Scene 2:
-    struct CameraFocus { std::array<int16_t,3> point{}; int16_t distance = 0; uint16_t yaw = 0; };
-    std::optional<CameraFocus> camera_focus;      // 0x80039FFC(point, distance, yaw, *(0x8009396C) + 97)
+    struct CameraFocus { std::array<int16_t,3> point{}; int16_t distance = 0; uint16_t yaw = 0; int16_t a3_add = 97; };
+    std::optional<CameraFocus> camera_focus;      // 0x80039FFC(point, distance, yaw, *(0x8009396C) + a3_add)
     bool camera_restore_80039e50 = false;
     bool player_hide = false, player_show = false;   // player +0 &= ~2 / |= 2 (with +0xBD bit 0x40)
     std::optional<uint16_t> player_heading_56;    // player +0x56
     std::optional<uint16_t> player_heading_442;   // player +0x442
     std::array<uint16_t,2> flag_clears{};         // 0x8001DCD0, in order
     uint8_t flag_clear_count = 0;
+    // Scenes 3 / 4 (S9):
+    std::array<uint16_t,2> more_flags{};          // further 0x8001DA8C calls this tick, after flag_set
+    uint8_t more_flag_count = 0;
+    std::optional<uint16_t> sound_at_player;      // 0x8001A050(n, player +0x14)
+    bool player_8002ff34 = false;                 // 0x8002FF34(player, 512, 0, 0)
 };
 
 constexpr uint32_t kSt03Doors = 0x801152E4u;   // + 15 state rows of 8 bytes

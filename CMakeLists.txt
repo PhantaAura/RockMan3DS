@@ -55,6 +55,12 @@ add_library(legends3ds_core STATIC
   src/flow/source_st04_s7.cpp
   src/flow/source_st05_s8.cpp
   src/flow/source_st05_s8d.cpp
+  src/flow/source_st03_s9.cpp
+  src/flow/source_st05_s9.cpp
+  src/flow/source_st05_s10.cpp
+  src/flow/source_st05_tanks.cpp
+  src/flow/source_st05_mech.cpp
+  src/flow/source_st05_mech_shot.cpp
   src/flow/source_st06_s8b.cpp
     src/flow/source_stage_load.cpp
     src/world/source_scene_face.cpp
@@ -1356,6 +1362,30 @@ add_executable(test_source_st05_s8d tests/test_source_st05_s8d.cpp)
 target_link_libraries(test_source_st05_s8d PRIVATE legends3ds_core)
 target_compile_options(test_source_st05_s8d PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
 add_test(NAME source_st05_s8d COMMAND test_source_st05_s8d)
+add_executable(test_source_st03_s9 tests/test_source_st03_s9.cpp)
+target_link_libraries(test_source_st03_s9 PRIVATE legends3ds_core)
+target_compile_options(test_source_st03_s9 PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+add_test(NAME source_st03_s9 COMMAND test_source_st03_s9)
+add_executable(test_source_st05_s9 tests/test_source_st05_s9.cpp)
+target_link_libraries(test_source_st05_s9 PRIVATE legends3ds_core)
+target_compile_options(test_source_st05_s9 PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+add_test(NAME source_st05_s9 COMMAND test_source_st05_s9)
+add_executable(test_source_st05_s10 tests/test_source_st05_s10.cpp)
+target_link_libraries(test_source_st05_s10 PRIVATE legends3ds_core)
+target_compile_options(test_source_st05_s10 PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+add_test(NAME source_st05_s10 COMMAND test_source_st05_s10)
+add_executable(test_source_st05_tanks tests/test_source_st05_tanks.cpp)
+target_link_libraries(test_source_st05_tanks PRIVATE legends3ds_core)
+target_compile_options(test_source_st05_tanks PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+add_test(NAME source_st05_tanks COMMAND test_source_st05_tanks)
+add_executable(test_source_st05_mech tests/test_source_st05_mech.cpp)
+target_link_libraries(test_source_st05_mech PRIVATE legends3ds_core)
+target_compile_options(test_source_st05_mech PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+add_test(NAME source_st05_mech COMMAND test_source_st05_mech)
+add_executable(test_source_st05_mech_shot tests/test_source_st05_mech_shot.cpp)
+target_link_libraries(test_source_st05_mech_shot PRIVATE legends3ds_core)
+target_compile_options(test_source_st05_mech_shot PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+add_test(NAME source_st05_mech_shot COMMAND test_source_st05_mech_shot)
 
 add_executable(test_source_st06_s8b tests/test_source_st06_s8b.cpp)
 target_link_libraries(test_source_st06_s8b PRIVATE legends3ds_core)

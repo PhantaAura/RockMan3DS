@@ -85,6 +85,8 @@ EXTRA_STAGES={
        'event_extra':{8:['80116578:184','80115384:100','801154B0:560','801158E8:1360','80116E68:64','80116DAC:112','80116ED4:112','80117274:88','801152E4:128'],
                       # S6: event 0x60 (Roll at the car, record 0x80116754) and 0x61 (spawns 0x801167E8 / 0x801167FC).
                       96:['80116754:20']},
+       # S9: event 8 scene 3 picks camera 0x8011639C (flag 22) or 0x8011630C at a branch join.
+       'event_cameras':{8:['8011639C']},
        # Roll's workshop (main phase 5): SUPPORT.BIN's message file, cooked as messages/support.l3msg.
        'support_msg':'SUPPORT.BIN'},
     # Stage 4 (Apple Market, S4): area 0 the town (ST04_00.BIN; B..F are story
@@ -107,16 +109,19 @@ EXTRA_STAGES={
        'ebd':{0:r'..\EMBIN\ST05_00A.EBD',1:r'..\EMBIN\ST05_01a.EBD',2:r'..\EMBIN\ST05_02.EBD',4:r'..\EMBIN\ST05_04.EBD'},
        # Event 0x0C (12): Tron briefs the Servbots (handler 0x80105220); event 5 (S8d:
        # Mega Man stops the dog, handler 0x80101420).
-       'events':(12,5),
+       'events':(12,5,14,6),
        # Area 0's story variant B (ST05_00B.BIN: EBD 00B with the dog, class 0x2A, and Tron
        # behind the pole, family 0x40 class 9). The oracle saves show it once flag 2 is set
        # (m3_21 / m3_24 / m3_25); cooked as ebd/area_00b.l3ebd and materials/actor_area_00b.l3mc
        # (uploads: the base area container, then B's; CANDIDATE order).
-       'area_variants':{0:(('b','ST05_00B.BIN',r'..\EMBIN\ST05_00B.EBD'),)},
+       # Area 1's variant C (ST05_01C.BIN: EBD 01c with the mech, family 0x40 class 0, and Tron, class 9;
+       # textures BS0900 / BS0901): the S11 fight after event 6 (CANDIDATE selection rule, runtime side).
+       'area_variants':{0:(('b','ST05_00B.BIN',r'..\EMBIN\ST05_00B.EBD'),),
+                        1:(('c','ST05_01C.BIN',r'..\EMBIN\ST05_01c.EBD'),)},
        # Stage init 0x80106B28: 0x8001E4C4(0x801309B4, 0x801309BC + 8 * 0x800C1B62); flag 1 -> row 13, flag 2 -> row 12.
        'door_locks':(0x801309B4,14,((1,13),(2,12))),
        # 0x80105C18's set table (28 sets) and records, ST05's generic NPC tables (ST03's bytes).
-       'stage_data':['80130668:224','8012F464:3360','8013106C:112','80131128:64','80131194:112'],
+       'stage_data':['80130668:224','8012F464:3360','8013106C:112','80131128:64','80131194:112','80131448:920'],
        # Classes whose variant 0 (1F800058 table 0x8012D9C4) is the generic NPC 0x8010D400.
        'generic_npc':(0x8012D9C4,0x8010D400)},
     # Stage 6 (City Hall plaza, S8b). Area 0 has story variants (ST06_00..00D); ST06_00
@@ -763,7 +768,8 @@ def _cook_extra_stage(dat:Path,tools:Path,td:Path,runtime:Path,out:Path,manifest
         subprocess.run([sys.executable,str(Path(__file__).resolve().parent/'cook_cutscene.py'),
             '--exe',str(dat.parent.parent/'ROCK_NEO.EXE'),'--overlay',str(work/'overlay'),
             '--event',str(event),'--stage',str(number),'--out',str(sout/f'event{event}.l3cs'),
-            *[a for x in spec.get('event_extra',{}).get(event,()) for a in ('--extra',x)]],check=True,stdout=subprocess.DEVNULL)
+            *[a for x in spec.get('event_extra',{}).get(event,()) for a in ('--extra',x)],
+            *[a for x in spec.get('event_cameras',{}).get(event,()) for a in ('--camera',x)]],check=True,stdout=subprocess.DEVNULL)
     for area_index,cname in enumerate(spec['areas']):
         if cname is None: continue
         cp=dat/cname

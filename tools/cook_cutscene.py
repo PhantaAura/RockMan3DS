@@ -152,7 +152,7 @@ def read_camera(ov, c):
     raise ValueError(f'camera program {c:#x} exceeds {MAX_WORDS} words')
 
 
-def scan(exe, overlay, event, extra_data=()):
+def scan(exe, overlay, event, extra_data=(), extra_cameras=()):
     ex = exe_image(exe)
     ov = Image(overlay, BASE)
     handler = ex.word(EVENT_TABLE + 4 * event)
@@ -223,6 +223,7 @@ def scan(exe, overlay, event, extra_data=()):
                     loads = [x for x in s.indexed_loads if x[0] < site and x[2] == 4 and x[1] == 0x23]
                     if loads: bg_table = loads[-1][3]
             if bg_table: break
+    for c in extra_cameras: cameras[c] = None   # --camera: programs a branch join hides from the linear scan
     cams, rejected = {}, {}
     for c in sorted(cameras):   # a stored word that does not parse as a program is reported, not cooked
         try: cams[c] = read_camera(ov, c)
@@ -272,11 +273,12 @@ def main():
     parser.add_argument('--event', required=True, type=int)
     parser.add_argument('--stage', required=True, type=int)
     parser.add_argument('--extra', action='append', default=[], help='ADDR:BYTES of event data to carry (hex address)')
+    parser.add_argument('--camera', action='append', default=[], help='ADDR of a camera program to cook (hex), e.g. one picked by a branch')
     parser.add_argument('--out', type=Path)
     parser.add_argument('--report', type=Path)
     args = parser.parse_args()
     extra = [(int(x.split(':')[0], 16), int(x.split(':')[1], 0)) for x in args.extra]
-    found, ov = scan(args.exe.read_bytes(), args.overlay.read_bytes(), args.event, extra)
+    found, ov = scan(args.exe.read_bytes(), args.overlay.read_bytes(), args.event, extra, [int(x, 16) for x in args.camera])
     if args.report:
         hexed = {k: v for k, v in found.items()}
         hexed['handler'] = hex(found['handler'])
