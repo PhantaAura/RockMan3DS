@@ -412,11 +412,26 @@ void test_cutscene_completion_transaction() {
 }
 }
 
+// A restored save is an area load: the C0 palette objects of the saved area
+// must be in the pool after apply_save_state's scene reset (Continue path).
+void test_save_restore_respawns_c0() {
+    auto session = populated_session();
+    auto save = session.native_save_state();
+    save.area_id = 77;
+    session.apply_save_state(save);
+    const auto& pool = session.source_event_phase5_context().pool_c0;
+    size_t c0 = 0;
+    for (const auto& w : pool.slots) if (w.known[2] && w.raw[2] == 0x21) ++c0;
+    assert(pool.used[0] != 0 && c0 == 1);
+    assert(session.respawn_area_c0_objects() == 1);
+}
+
 int main() {
     test_message_copy_lifetime();
     test_save_restore_transaction();
     test_source_event_player_position();
     test_diagnostic_recovery_preserves_scene();
     test_cutscene_completion_transaction();
+    test_save_restore_respawns_c0();
     std::cout << "runtime transactions: copied dialogue lifetime, atomic save/scene cleanup, diagnostic recovery and cutscene completion PASS\n";
 }
