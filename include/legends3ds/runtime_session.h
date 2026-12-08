@@ -42,6 +42,7 @@
 #include "legends3ds/source_st05_s8.h"
 #include "legends3ds/source_st05_s8d.h"
 #include "legends3ds/source_st03_s9.h"
+#include "legends3ds/source_st05_s9.h"
 #include "legends3ds/source_st06_s8b.h"
 #include "legends3ds/source_stage_load.h"
 #include "legends3ds/source_tutorial_triggers.h"
@@ -371,6 +372,7 @@ public:
     void bind_st05_event12_profile(St05Event12Profile p) noexcept { st05_event12_profile_=std::move(p); }
     void bind_st06_event_profile(St06EventProfile p) noexcept { st06_event_profile_=std::move(p); }
     void bind_st05_event5_profile(St05Event5Profile p) noexcept { st05_event5_profile_=std::move(p); }
+    void bind_st05_event14_profile(St05Event14Profile p) noexcept { st05_event14_profile_=std::move(p); }
     // A story variant of a map area's EBD (ST05 area 0 = ST05_00B.EBD after flag 2): every
     // location on that map area, and the active one, takes it. Returns the locations changed.
     size_t replace_map_area_ebd(size_t map_area,const EbdDirectory& ebd);
@@ -962,6 +964,13 @@ private:
     void update_st03_roll_v2(size_t i);
     std::array<std::optional<St04RollV1>,kSt03ObjectSlots> st04_roll_v1_{};   // S9: ST04 set 3's Roll (flag 0xF)
     void update_st04_roll_v1(size_t i);
+    // S9 (source_st05_s9.h): ST05 area 1, event 0x0E scene 1, Roll class 5 v3.
+    std::optional<St05Event14Profile> st05_event14_profile_;
+    St05Event14Tasks st05_event14_tasks_{};
+    uint8_t st05_area1_state_=0;
+    std::array<std::optional<St05RollV3>,kSt03ObjectSlots> st05_roll_v3_{};
+    void update_st05_event14(const RuntimeInputFrame& in);
+    void update_st05_roll_v3(size_t i);
     void apply_st05_s8d_tick(size_t i,const St05S8dTick& x);
     void update_st05_event5(const RuntimeInputFrame& in);
     std::array<St06Controller,3> st06_controllers_{};
