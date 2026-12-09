@@ -3573,6 +3573,11 @@ void RuntimeSession::update_st05_mech(size_t i){
     const auto s=step_st05_mech(m,in);
     o.w.raw_14=m.pos_14;o.w.fixed_1c=m.fixed_1c;o.w.rot_54[1]=uint16_t(m.heading&0xFFF);
     if(s.sound)queue_object_sound(*s.sound,m.pos_14);
+    if(s.wave){   // 0x8011CC64: effect 7 / 0x80 / 0xFE (the effect-128 proxy, a3 0xA000) at the wave point,
+                  // +0x38..+0x3F from the stack (x, -1, z, sp+22: uninitialized there, 0 here: CANDIDATE)
+        E0EffectRequest fx;fx.work00=7;fx.subtype02=0x80;fx.parameter03=0xFE;fx.lane_offset=0x38;fx.lane_count=4;
+        fx.lanes={{(*s.wave)[0],int16_t(-1),(*s.wave)[2],0}};fx.source=0x8011CC64u;e0_effects_.push_back(fx);
+    }
     if(s.dust_cf8c)for(size_t k=0;k<4;++k){   // 0x8011CF8C: four 0x83 dusts at parts 3 / 6 / 9 / 12, y -20
         E0EffectRequest fx;fx.work00=3;fx.subtype02=0x83;fx.parameter03=3;fx.lane_offset=0x1C;fx.lane_count=3;
         fx.lanes={{part[3*k+3][0],int16_t(-20),part[3*k+3][2],0}};fx.source=0x8011CF8Cu;e0_effects_.push_back(fx);
@@ -4346,9 +4351,15 @@ SourceMainLoopPadResult RuntimeSession::service_source_main_loop_digital_pad_ada
     return source_main_loop_pad_result_;
 }
 
+void RuntimeSession::initialize_source_game_start_flags_80015634() noexcept {
+    // 0x80013338 stores selector 1 at the title's New Game; 0x8001326c mirrors it.
+    const auto flags=::l3::initialize_source_game_start_flags_80015634(source_stats_selector_?*source_stats_selector_:uint8_t(1));
+    for(uint16_t id=0;id<2048u;++id)set_story_flag(id,(flags.values[id>>3u]&(1u<<(id&7u)))!=0);
+}
 bool RuntimeSession::initialize_fresh_source_event_subset_st00() noexcept {
     if(!source_event_profile_ || source_event_stage_!=0 || map_area_index_!=0)return false;
-    auto flags=initialize_source_story_flags_8001d8c0();
+    // Main phase 0 (0x80015634) and phase 1 sub 0 run before the ST00 load polls event 1.
+    auto flags=::l3::initialize_source_game_start_flags_80015634(source_stats_selector_?*source_stats_selector_:uint8_t(1));
     SourceEventWork work;reset_source_event_work_8001d928(work);
     SourceEventPlayerKnown known{};
     initialize_source_event_fresh_player_header_8003be6c(player_,known);
@@ -4585,6 +4596,11 @@ void RuntimeSession::tick(const RuntimeInputFrame& in,SourceRngService* candidat
         source_event_input.candidate_rng=&candidate;
     }
     source_event_result_=step_source_event_pipeline(source_event_work_,source_event_profile_.get(),source_event_input);
+    // Event 1's hand-off (0x80101274) cleared 0x604 and stored event +0 = 0; the
+    // dispatcher 0x8001D9F0 then sets 0x380 + event (0x381) in the same frame.
+    if(source_event_result_.committed&&source_event_result_.phase6_consumer_status==SourceEventPhase6Status::HandoffConsumed&&
+       source_event_work_&&source_event_work_->known[1]&&source_event_work_->event01()==1){
+        set_story_flag(1540,false);set_story_flag(0x381,true);}
     update_source_post_win_event(in);
     // Main phase 5 (Roll's workshop) replaces phase 3's world update while it runs.
     if(workshop_requested_){workshop_requested_=false;workshop_=start_st03_workshop();}
