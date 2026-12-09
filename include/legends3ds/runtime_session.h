@@ -601,8 +601,12 @@ public:
     std::array<SourceHitProxyTarget,9>& st05_mech_hit_targets() { return st05_mech_hit_targets_; }
     const std::optional<St05Mech>& st05_mech() const noexcept { return st05_mech_; }
     size_t st05_mech_shot_count() const noexcept { return st05_mech_shots_.size(); }
+    // Diagnostic: each released shot's type, closest approach to the player point, life and whether it hit.
+    struct St05MechShotEnd { uint8_t type = 0; int32_t min_dist = 0; uint16_t ticks = 0; bool hit = false; std::array<int16_t,3> end{}; };
+    std::vector<St05MechShotEnd> take_st05_mech_shot_ends() { auto v=std::move(st05_mech_shot_ends_); st05_mech_shot_ends_.clear(); return v; }
     template<class F> void for_each_st05_mech_shot(F&& f) const { for(const auto& r:st05_mech_shots_)if(r.s.live)f(r.s); }
     std::optional<size_t> st05_mech_slot() const noexcept { return st05_mech_slot_; }
+    bool st05_mech_has_model() const noexcept { return st05_mech_slot_&&st03_object_models_[*st05_mech_slot_].mesh&&st03_object_models_[*st05_mech_slot_].bank; }
     // Area 1 loads ST05_01C (EBD 01c: the mech, family 0x40 class 0, and Tron, class 9) once event 6
     // has ended (0x386) and the fight is not won (0x660). CANDIDATE rule; the loader's variant table is
     // in the EXE and not read.
@@ -745,6 +749,8 @@ public:
     // 0x02000000): registered while +0x110 == 0 and 0x800B55F9 is clear.
     // CANDIDATE: the original also requires work+0 & work+6 & 1, which the
     // port does not maintain for the player.
+    // Diagnostic: the three inputs of player_hit_proxy_admitted (+8, +0x110, 0x800B55F9).
+    uint32_t player_hit_gate_bits() const noexcept { return (uint32_t(player_.bytes[8])<<16)|(uint32_t(player_.bytes[0x110])<<8)|uint32_t(player_lock_800b55f9_); }
     bool player_hit_proxy_admitted() const noexcept {
         return player_.bytes[0x110]==0 && !player_lock_800b55f9_ && player_.bytes[8]==1;
     }
@@ -1017,11 +1023,13 @@ private:
     std::optional<St05Mech> st05_mech_;
     std::optional<size_t> st05_mech_slot_;
     bool st05_mech_pending_=false;   // event 6 ended: allocate on the next object update (after the EBD swap)
+    uint8_t st05_mech_wait_=0;
     std::array<SourceHitProxyTarget,9> st05_mech_hit_targets_{};
     std::vector<MechProxyRequest> st05_mech_proxy_requests_;
     // The mech's shots (item class 1) and whether each hit last tick (+0xBC & 0x02000000).
-    struct St05MechShotRuntime { St05ItemShot s; bool hit = false; };
+    struct St05MechShotRuntime { St05ItemShot s; bool hit = false; double min_d2 = 1e18; uint16_t ticks = 0; bool hit_ever = false; };
     std::vector<St05MechShotRuntime> st05_mech_shots_;
+    std::vector<St05MechShotEnd> st05_mech_shot_ends_;
     void update_st05_mech_shots();
     // Riders (class 0x1A) and the key (0x801228EC) as logical companions of the tanks (CANDIDATE: not drawn).
     struct St05RiderRuntime { St05Rider r; std::array<int16_t,3> pos{}; uint16_t tank_heading = 0; bool tank_live = true; };

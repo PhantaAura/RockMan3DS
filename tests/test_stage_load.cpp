@@ -209,6 +209,13 @@ int main() {
                 !parse_diagnostic_stage_boot("stage 2 area 0 1 2") && !parse_diagnostic_stage_boot("stage 2 area 0 0 0 0 5000") &&
                 !parse_diagnostic_stage_boot("stage 2 area 0 0 0 0 0 x"), "malformed stage boots are refused");
     }
+    // The diagnostic boot carry: oracle m3_26..m3_32 hold player +0 = +6 = 3, life 80.
+    {
+        const auto c = diagnostic_stage_boot_carry();
+        require(c.player_00 == 3 && c.player_06 == 3 && c.hp == 80 && c.hp_max == 80 && !c.stats_selector && c.frames == 0,
+                "diagnostic boot carry holds the oracle's player +0/+6");
+        for (const auto b : c.story_flags) require(b == 0, "diagnostic boot carry sets no story flags");
+    }
     if (failures) return EXIT_FAILURE;
     std::puts("stage_load: ok");
     return 0;

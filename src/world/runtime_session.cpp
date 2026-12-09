@@ -2562,6 +2562,8 @@ void RuntimeSession::spawn_st03_record(const St03ObjectRecord& r,int index){
             St05Tank tk;(void)init_st05_tank_801139ec(tk,r.byte_04,r.word_08[0],*st05_tank_data_);
             tk.life_6e=kSt05TankLife[tk.index_03<3?tk.index_03:0];
             st05_tanks_[slot]=tk;st03_objects_[slot].w.flags_00|=2u;st03_objects_[slot].w.rot_54[1]=tk.heading_56;
+            // +0x31C of the tank's pool work (0x8009F108 + 0x3C0 * slot): distinct proxy identities per tank.
+            st05_tank_hit_targets_[slot].source_address=0x8009F108u+uint32_t(slot)*0x3C0u+0x31Cu;
             // 0x80031418: the rider (class 0x1A, +3 = the tank's); index 2 also makes the key (0x80031518)
             // and gives rider[1] (0x801380A4) the key bit (+0x0F |= 0x40).
             St05RiderRuntime rr;(void)init_st05_rider_80111cec(rr.r,tk.index_03,false);rr.pos=r.position;rr.tank_heading=tk.heading_56;
@@ -2641,7 +2643,11 @@ void RuntimeSession::update_st03_objects(SourceRngService* rng){
     if(st03_talk_active_&&!dialogue_.active&&!save_screen_frames_&&!window_talk_open_)st03_talk_active_=false;
     st05_tank_proxy_requests_.clear();   // rebuilt by this frame's tank updates
     st05_mech_proxy_requests_.clear();
-    if(stage_==5&&st05_mech_pending_){st05_mech_pending_=false;spawn_st05_mech();}
+    // The mech's model is in EBD 01c, which main swaps in after the tick that ended event 6: wait for its
+    // rows (family 0x40 class 0) so the model and animations decode (30 frames at most, then without).
+    if(stage_==5&&st05_mech_pending_&&(!find_ebd_entries(area_.ebd,0x40,0).empty()||++st05_mech_wait_>=30)){
+        st05_mech_pending_=false;st05_mech_wait_=0;spawn_st05_mech();
+    }
     struct RidersAfter{RuntimeSession* s;~RidersAfter(){if(s->stage_==5)s->update_st05_riders_and_key();}} riders_after{this};
     for(size_t i=0;i<st03_objects_.size();++i){
         auto& o=st03_objects_[i];auto& t=st03_object_ticks_[i];t={};
@@ -3311,14 +3317,32 @@ void RuntimeSession::update_st05_mech_shots(){
     const std::array<int32_t,3> pp{{rds16w(player_,0x14),int32_t(rds16w(player_,0x16))-86,rds16w(player_,0x18)}};
     for(auto& r:st05_mech_shots_){
         const std::array<int32_t,3> a{{r.s.pos_14[0],r.s.pos_14[1],r.s.pos_14[2]}};
-        const auto t=step_st05_item_shot(r.s,r.hit?0x02000000u:0u,false);
-        r.hit=false;
-        if(!r.s.live||!t.proxy)continue;
+        const bool ending=r.s.state_08>=2;
+        // 0x80049C24 (the wall / floor test) stands in as the arena floor: y >= -1 (CANDIDATE).
+        const auto t=step_st05_item_shot(r.s,r.hit?0x02000000u:0u,r.s.state_08==1&&r.s.pos_14[1]+r.s.vel_44[1]/256>=-1);
+        if(ending&&t.released){
+            // 0x8012098C: missile burst 0x801209F8 (+0 7, +2 0x80, +3 0x42, +0x38 = shot +0x14: the
+            // effect-128 proxy that damages the player) or bullet spark 0x80120A38 (3, 0x83, 0, x / -1 / z).
+            E0EffectRequest fx;
+            if(r.s.type_0f&1u){fx.work00=7;fx.subtype02=0x80;fx.parameter03=0x42;fx.lane_offset=0x38;fx.lane_count=4;
+                fx.lanes={{r.s.pos_14[0],r.s.pos_14[1],r.s.pos_14[2],0}};}
+            else{fx.work00=3;fx.subtype02=0x83;fx.parameter03=0;fx.lane_offset=0x1C;fx.lane_count=3;
+                fx.lanes={{r.s.pos_14[0],int16_t(-1),r.s.pos_14[2],0}};}
+            fx.source=0x8012098Cu;e0_effects_.push_back(fx);
+        }
+        r.hit=false;++r.ticks;
+        if(!r.s.live){
+            if(st05_mech_shot_ends_.size()<64)st05_mech_shot_ends_.push_back({r.s.type_0f,int32_t(std::sqrt(r.min_d2<1e17?r.min_d2:0.0)),r.ticks,r.hit_ever,r.s.pos_14});
+            continue;
+        }
+        if(!t.proxy)continue;
         const std::array<int32_t,3> e{{r.s.pos_14[0],r.s.pos_14[1],r.s.pos_14[2]}};
         double u=0;{double num=0,den=0;for(size_t c=0;c<3;++c){num+=double(pp[c]-a[c])*(e[c]-a[c]);den+=double(e[c]-a[c])*(e[c]-a[c]);}if(den>0)u=std::clamp(num/den,0.0,1.0);}
         double d2=0;for(size_t c=0;c<3;++c){const double q=a[c]+u*(e[c]-a[c])-pp[c];d2+=q*q;}
         const double rr=double(r.s.radius_98)+32.0;
+        r.min_d2=std::min(r.min_d2,d2);
         if(d2<=rr*rr&&player_hit_proxy_admitted()){
+            r.hit_ever=true;
             deliver_player_hit_target(0x08000000u|uint32_t(uint8_t(r.s.damage_0e)),0xA000u,r.s.pos_14,0);
             r.hit=true;
         }
@@ -3492,7 +3516,11 @@ void RuntimeSession::spawn_st05_mech(){
     const std::array<int16_t,3> player{{rds16w(player_,0x14),rds16w(player_,0x16),rds16w(player_,0x18)}};
     const auto st=init_st05_mech_8011adb4(m,0,0,int16_t(St05MechClass{}.life8),kSt05MechPos,player);
     st05_mech_=m;st05_mech_slot_=slot;st05_mech_hit_targets_={};
+    // Target addresses (+0x450 + 16 k, the ninth +0x4D0, of the work at 0x800C3580): the bank keys a
+    // row's identity on them, so equal ones would merge the nine parts (NeedsTarget).
+    for(size_t k=0;k<9;++k)st05_mech_hit_targets_[k].source_address=0x800C3580u+0x450u+uint32_t(k)*16u;
     auto& o=st03_objects_[slot];o.w.flags_00|=2u;o.w.rot_54[1]=uint16_t(m.heading&0xFFF);
+    o.w.word_158=0x04000400u;o.w.word_15c=1024;   // 0x8011AE38..: +0x158 = 0x04000400, +0x15C = 1024 (the pose scale)
     o.w.raw_14=m.pos_14;o.w.fixed_1c=m.fixed_1c;
     if(st.anim_request){
         o.w.pose_ac=*st.anim_request;const auto& bank=st03_object_models_[slot].bank;
@@ -3545,6 +3573,10 @@ void RuntimeSession::update_st05_mech(size_t i){
     const auto s=step_st05_mech(m,in);
     o.w.raw_14=m.pos_14;o.w.fixed_1c=m.fixed_1c;o.w.rot_54[1]=uint16_t(m.heading&0xFFF);
     if(s.sound)queue_object_sound(*s.sound,m.pos_14);
+    if(s.dust_cf8c)for(size_t k=0;k<4;++k){   // 0x8011CF8C: four 0x83 dusts at parts 3 / 6 / 9 / 12, y -20
+        E0EffectRequest fx;fx.work00=3;fx.subtype02=0x83;fx.parameter03=3;fx.lane_offset=0x1C;fx.lane_count=3;
+        fx.lanes={{part[3*k+3][0],int16_t(-20),part[3*k+3][2],0}};fx.source=0x8011CF8Cu;e0_effects_.push_back(fx);
+    }
     if(s.shot){   // 0x80031518 + the launch (source_st05_mech_shot.h); the item's first update is next tick
         queue_object_sound(s.shot->sound,m.pos_14);
         if(st05_mech_shots_.size()<32)st05_mech_shots_.push_back({make_st05_mech_shot(*s.shot),false});   // CANDIDATE cap (item pool 0x8009CF88)
@@ -3595,7 +3627,9 @@ void RuntimeSession::update_st05_event6(const RuntimeInputFrame& in){
         set_story_flag(uint16_t(0x380u+6u),true);   // 0x8001D9F0: 0x386
         // 0x801028D0(1): stage 5 area 1 again at (1024,-1,7136) heading 2048 (CANDIDATE: a same-area
         // transition stands in for the loader).
-        if(st.area_request)(void)transition_to_area(*st.area_request,{kSt05Event6Arrival[0],kSt05Event6Arrival[1],kSt05Event6Arrival[2]},2048);
+        // The original reload clears the object pools (tanks, riders, key, bullets); the same-area
+        // transition here does not, so release them first (CANDIDATE stand-in for the loader).
+        if(st.area_request){release_st03_objects();(void)transition_to_area(*st.area_request,{kSt05Event6Arrival[0],kSt05Event6Arrival[1],kSt05Event6Arrival[2]},2048);}
         // State 6 step 2: 0x80031498 allocates the mech (large actor, family 0x40 class 0 v0) at
         // kSt05MechPos. It is created on the next object update, after main swaps in EBD 01c.
         if(st.create_mech)st05_mech_pending_=true;

@@ -784,17 +784,25 @@ St02ActorModel decode_st03_npc_model(const EbdDirectory& ebd, uint8_t object_cla
     try {
         const auto rows = find_ebd_entries(ebd, family, object_class);
         if (rows.empty() || ebd.source_payload.empty()) return out;
-        auto mesh = decode_ebd_actor_mesh(ebd, rows[0], ActorMeshTier::NEAR, cap);
+        // Family 0x40 rows (large actors: S8d's pole Tron, S11's mech) use the class-40 decoders
+        // (24-part descriptors); the class-20 ones reject them.
+        const bool c40 = family == 0x40;
+        auto mesh = c40 ? decode_ebd_scene_actor40_mesh(ebd, rows[0], ActorMeshTier::NEAR, cap)
+                        : decode_ebd_actor_mesh(ebd, rows[0], ActorMeshTier::NEAR, cap);
+        const auto bank_of = [&](const uint8_t* req, size_t n, size_t c) {
+            return c40 ? decode_ebd_scene_actor40_animation_bank(ebd, rows[0], mesh, req, n, c)
+                       : decode_ebd_actor_animation_bank(ebd, rows[0], mesh, req, n, c);
+        };
         const size_t mesh_bytes = mesh.footprint.decoded_bytes;
         if (mesh_bytes > cap) return out;
         std::vector<uint8_t> have;
         for (const uint8_t r : all) {
             const uint8_t one[] = {r};
-            try { auto b = decode_ebd_actor_animation_bank(ebd, rows[0], mesh, one, 1, cap - mesh_bytes);
+            try { auto b = bank_of(one, 1, cap - mesh_bytes);
                   if (b.requests.size() == 1) have.push_back(r); } catch (...) {}
         }
         if (have.empty()) return out;
-        auto bank = decode_ebd_actor_animation_bank(ebd, rows[0], mesh, have.data(), have.size(), cap - mesh_bytes);
+        auto bank = bank_of(have.data(), have.size(), cap - mesh_bytes);
         if (bank.requests.size() != have.size()) return out;
         out.decoded_bytes = mesh_bytes + bank.decoded_bytes;
         out.mesh = std::make_shared<const ActorMeshResource>(std::move(mesh));
