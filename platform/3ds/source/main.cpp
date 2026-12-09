@@ -4988,7 +4988,7 @@ int main() {
             char text[96]{};const size_t got=std::fread(text,1,sizeof(text)-1,f);std::fclose(f);
             const auto boot=l3::parse_diagnostic_stage_boot(std::string(text,got));
             FILE* present=boot?std::fopen(data_path(l3::stage_asset_path(boot->stage,"st00.l3map").c_str()).c_str(),"rb"):nullptr;
-            if(present){std::fclose(present);g_stage=boot->stage;g_stage_arrival=*boot;}
+            if(present){std::fclose(present);g_stage=boot->stage;g_stage_arrival=*boot;g_stage_carry=l3::diagnostic_stage_boot_carry();}
             hardware_test_trace("# diagnostic_stage_boot,accepted=%u,stage=%u,area=%u",unsigned(present!=nullptr),
                 unsigned(boot?boot->stage:0),unsigned(boot?boot->area:0));
         }

@@ -48,4 +48,11 @@ std::optional<SourceStageArrival> parse_diagnostic_stage_boot(const std::string&
     return a;
 }
 
+SourceStageCarry diagnostic_stage_boot_carry() noexcept {
+    SourceStageCarry c;
+    c.hp = 80; c.hp_max = 80;
+    c.player_00 = 3; c.player_06 = 3;
+    return c;
+}
+
 } // namespace l3

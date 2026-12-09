@@ -61,6 +61,14 @@ SourceStageArrival source_stage_arrival(const SourceStageRequest& request) noexc
 // defaults, not what the original would hold). Not original behaviour.
 std::optional<SourceStageArrival> parse_diagnostic_stage_boot(const std::string& text) noexcept;
 
+// The carry a diagnostic stage boot applies: life 80/80 and player +0 = +6 = 3,
+// the values the psxrecomp oracle holds at every ST03..ST05 save (m3_26..m3_32).
+// +0 bit 0 is what lets the event release 0x80042314 return the player to
+// state 1; a fresh work (+0 = 0) left +8 = 3 after the first event, which keeps
+// the player's hit proxy (+8 == 1) closed. Story flags stay empty (the
+// diagnostic flag file sets them). DIAGNOSTIC, values VERIFIED from the oracle.
+SourceStageCarry diagnostic_stage_boot_carry() noexcept;
+
 // Cooked-pack layout: ST00 lives at the pack root (historic names st00.*);
 // every other stage under stages/stNN/ with generic names (map.l3map,
 // render.l3render, init.l3init, flow.l3flow); ebd/ and materials/ keep their
