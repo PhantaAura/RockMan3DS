@@ -4595,12 +4595,18 @@ void RuntimeSession::tick(const RuntimeInputFrame& in,SourceRngService* candidat
         candidate.update={frame_counter_,frame_counter_,SourceRngUpdatePhase::SceneEventCallback};
         source_event_input.candidate_rng=&candidate;
     }
+    const bool event_was_active=source_event_work_&&source_event_work_->known[0]&&source_event_work_->active00();
     source_event_result_=step_source_event_pipeline(source_event_work_,source_event_profile_.get(),source_event_input);
-    // Event 1's hand-off (0x80101274) cleared 0x604 and stored event +0 = 0; the
-    // dispatcher 0x8001D9F0 then sets 0x380 + event (0x381) in the same frame.
-    if(source_event_result_.committed&&source_event_result_.phase6_consumer_status==SourceEventPhase6Status::HandoffConsumed&&
-       source_event_work_&&source_event_work_->known[1]&&source_event_work_->event01()==1){
-        set_story_flag(1540,false);set_story_flag(0x381,true);}
+    // 0x8001D9F0: when the handler left event +0 = 0, the dispatcher sets 0x380 + event in the
+    // same frame. Event 1's hand-off (0x80101274) is that handler; it also cleared 0x604 in the
+    // source bank, which the story flags take over here.
+    if(event_was_active&&source_event_work_&&source_event_work_->known[0]&&!source_event_work_->active00()&&
+       source_event_work_->known[1]){
+        const uint8_t ev=source_event_work_->event01();
+        if(ev==1&&(source_event_flags_.known[1540>>3u]&(1u<<(1540&7u)))&&!(source_event_flags_.values[1540>>3u]&(1u<<(1540&7u))))
+            set_story_flag(1540,false);
+        set_story_flag(uint16_t(0x380u+ev),true);
+    }
     update_source_post_win_event(in);
     // Main phase 5 (Roll's workshop) replaces phase 3's world update while it runs.
     if(workshop_requested_){workshop_requested_=false;workshop_=start_st03_workshop();}

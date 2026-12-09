@@ -6878,6 +6878,12 @@ int main() {
                         if(g_autoplay.active&&!actor.source_hidden&&actor.subtype!=0x35)
                             g_autoplay_enemies.push_back({{int(xz[0]),int(xz[1])}});
                     }
+                    // Autoplay only: S10's live tanks are fight targets too (their pool works, not class-0x20 actors).
+                    if(g_autoplay.active&&session.stage()==5){
+                        const auto& tanks=session.st05_tanks();const auto& objs=session.st03_objects();
+                        for(size_t q=0;q<tanks.size();++q)if(tanks[q]&&tanks[q]->state_08!=0xFF&&objs[q].w.live)
+                            g_autoplay_enemies.push_back({{int(objs[q].w.raw_14[0]),int(objs[q].w.raw_14[2])}});
+                    }
                     // Autoplay only: S11's mech is a fight target too.
                     if(g_autoplay.active&&session.st05_mech()&&session.st05_mech()->life_6e>0)
                         g_autoplay_enemies.push_back({{int(session.st05_mech()->pos_14[0]),int(session.st05_mech()->pos_14[2])}});
