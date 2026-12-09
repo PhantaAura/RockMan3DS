@@ -44,7 +44,23 @@ struct SourceStageCarry {
     uint32_t frames = 0;
     std::optional<uint8_t> stats_selector;
     uint8_t player_00 = 0, player_06 = 0;   // player +0 / +6, kept across the load
+    // 0x800C1B92: the stage loader passes bit 0 to 0x8001D928. Its three
+    // writers (0x80013460, 0x800135B8, 0x80013C7C) store 0 or 0x80, so the
+    // stage-local flags are cleared on every stage load in normal play.
+    uint8_t byte_800c1b92 = 0;
 };
+
+// 0x8001D928(keep), called by the stage loader 0x8001F23C (from the main
+// loop's load phase 0x80015804) with keep = byte 0x800C1B92 & 1. keep == 0
+// zeroes the 16 words at 0x800BE438 (the flag bank 0x800BE378 + 0xC0):
+// story flags 0x600..0x7FF (the door-lock bits 0x7C0..0x7FF are re-applied
+// by each stage's area set-up). It then zeroes 0x800C4C48 and 0x80098AF8,
+// 0x80098AFC, 0x80098B00, which the runtime's stage reload already starts
+// fresh. Flags use the runtime's byte layout (bit n in byte n >> 3).
+inline void source_stage_flag_clear_8001d928(std::array<uint8_t,kL3StoryFlagBytes>& flags, uint8_t byte_800c1b92) noexcept {
+    if (byte_800c1b92 & 1u) return;
+    for (size_t i = 0x600u >> 3; i < (0x800u >> 3) && i < flags.size(); ++i) flags[i] = 0;
+}
 
 // Where the player starts in the new stage (0x80015EE8 with the lanes).
 struct SourceStageArrival {
