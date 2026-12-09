@@ -6888,15 +6888,21 @@ int main() {
                     if(const auto& mo=session.st05_mech()){
                         const auto& m=*mo;
                         const uint32_t key=(uint32_t(m.state_08)<<24)|(uint32_t(m.behaviour_09)<<16)|(uint32_t(m.sub_0a)<<8)|m.anim_ac;
-                        if(key!=mech_key||session.frame_counter()%60==0)
-                            hardware_test_trace("# st05_mech,frame=%lu,state=%u,behaviour=%u,sub=%u,anim=%u,pos=%d/%d/%d,heading=%u,life=%d,flags=%03x,zone=%u,target=%u,player_zone=%u,slot=%d,model=%u,life_hits=%d,shots=%lu",
+                        static unsigned hp_was=0xFFFFu;const bool hp_changed=session.hp()!=hp_was;hp_was=session.hp();
+                        if(key!=mech_key||hp_changed||session.frame_counter()%60==0)
+                            hardware_test_trace("# st05_mech,frame=%lu,state=%u,behaviour=%u,sub=%u,anim=%u,pos=%d/%d/%d,heading=%u,life=%d,flags=%03x,zone=%u,target=%u,player_zone=%u,slot=%d,model=%u,life_hits=%d,shots=%lu,player_hp=%u",
                                 (unsigned long)session.frame_counter(),unsigned(m.state_08),unsigned(m.behaviour_09),unsigned(m.sub_0a),unsigned(m.anim_ac),
                                 int(m.pos_14[0]),int(m.pos_14[1]),int(m.pos_14[2]),unsigned(m.heading&0xFFFu),int(m.life_6e),unsigned(m.flags_440),
                                 unsigned(m.mech_zone),unsigned(m.target_zone_52e),unsigned(m.player_zone),session.st05_mech_slot()?int(*session.st05_mech_slot()):-1,
-                                unsigned(session.st05_mech_has_model()),int(4096-m.life_6e),(unsigned long)session.st05_mech_shot_count());
+                                unsigned(session.st05_mech_has_model()),int(4096-m.life_6e),(unsigned long)session.st05_mech_shot_count(),unsigned(session.hp()));
                         mech_key=key;
                     } else if(mech_key!=0xFFFFFFFFu){hardware_test_trace("# st05_mech_gone,frame=%lu",(unsigned long)session.frame_counter());mech_key=0xFFFFFFFFu;}
                 }
+                for(const auto& e:session.take_st05_mech_shot_ends())
+                    hardware_test_trace("# st05_mech_shot_end,frame=%lu,type=%u,min_dist=%ld,ticks=%u,hit=%u,end=%d/%d/%d,player=%ld/%ld/%ld,admitted=%u,gate=%06lx",
+                        (unsigned long)session.frame_counter(),unsigned(e.type),(long)e.min_dist,unsigned(e.ticks),unsigned(e.hit),
+                        int(e.end[0]),int(e.end[1]),int(e.end[2]),(long)session.player_position().x,(long)session.player_position().y,
+                        (long)session.player_position().z,unsigned(session.player_hit_proxy_admitted()),(unsigned long)session.player_hit_gate_bits());
                 // S11: event 6's end reloads area 1 as ST05_01C (the mech's EBD and textures), before the
                 // next object update allocates the mech (CANDIDATE: the loader runs mid-stage here).
                 if(!g_game_over_freeze&&session.stage()==5&&session.map_area_index()==1&&g_area_variant[1]!='c'&&

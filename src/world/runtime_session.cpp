@@ -3313,14 +3313,32 @@ void RuntimeSession::update_st05_mech_shots(){
     const std::array<int32_t,3> pp{{rds16w(player_,0x14),int32_t(rds16w(player_,0x16))-86,rds16w(player_,0x18)}};
     for(auto& r:st05_mech_shots_){
         const std::array<int32_t,3> a{{r.s.pos_14[0],r.s.pos_14[1],r.s.pos_14[2]}};
-        const auto t=step_st05_item_shot(r.s,r.hit?0x02000000u:0u,false);
-        r.hit=false;
-        if(!r.s.live||!t.proxy)continue;
+        const bool ending=r.s.state_08>=2;
+        // 0x80049C24 (the wall / floor test) stands in as the arena floor: y >= -1 (CANDIDATE).
+        const auto t=step_st05_item_shot(r.s,r.hit?0x02000000u:0u,r.s.state_08==1&&r.s.pos_14[1]+r.s.vel_44[1]/256>=-1);
+        if(ending&&t.released){
+            // 0x8012098C: missile burst 0x801209F8 (+0 7, +2 0x80, +3 0x42, +0x38 = shot +0x14: the
+            // effect-128 proxy that damages the player) or bullet spark 0x80120A38 (3, 0x83, 0, x / -1 / z).
+            E0EffectRequest fx;
+            if(r.s.type_0f&1u){fx.work00=7;fx.subtype02=0x80;fx.parameter03=0x42;fx.lane_offset=0x38;fx.lane_count=4;
+                fx.lanes={{r.s.pos_14[0],r.s.pos_14[1],r.s.pos_14[2],0}};}
+            else{fx.work00=3;fx.subtype02=0x83;fx.parameter03=0;fx.lane_offset=0x1C;fx.lane_count=3;
+                fx.lanes={{r.s.pos_14[0],int16_t(-1),r.s.pos_14[2],0}};}
+            fx.source=0x8012098Cu;e0_effects_.push_back(fx);
+        }
+        r.hit=false;++r.ticks;
+        if(!r.s.live){
+            if(st05_mech_shot_ends_.size()<64)st05_mech_shot_ends_.push_back({r.s.type_0f,int32_t(std::sqrt(r.min_d2<1e17?r.min_d2:0.0)),r.ticks,r.hit_ever,r.s.pos_14});
+            continue;
+        }
+        if(!t.proxy)continue;
         const std::array<int32_t,3> e{{r.s.pos_14[0],r.s.pos_14[1],r.s.pos_14[2]}};
         double u=0;{double num=0,den=0;for(size_t c=0;c<3;++c){num+=double(pp[c]-a[c])*(e[c]-a[c]);den+=double(e[c]-a[c])*(e[c]-a[c]);}if(den>0)u=std::clamp(num/den,0.0,1.0);}
         double d2=0;for(size_t c=0;c<3;++c){const double q=a[c]+u*(e[c]-a[c])-pp[c];d2+=q*q;}
         const double rr=double(r.s.radius_98)+32.0;
+        r.min_d2=std::min(r.min_d2,d2);
         if(d2<=rr*rr&&player_hit_proxy_admitted()){
+            r.hit_ever=true;
             deliver_player_hit_target(0x08000000u|uint32_t(uint8_t(r.s.damage_0e)),0xA000u,r.s.pos_14,0);
             r.hit=true;
         }
@@ -3551,6 +3569,10 @@ void RuntimeSession::update_st05_mech(size_t i){
     const auto s=step_st05_mech(m,in);
     o.w.raw_14=m.pos_14;o.w.fixed_1c=m.fixed_1c;o.w.rot_54[1]=uint16_t(m.heading&0xFFF);
     if(s.sound)queue_object_sound(*s.sound,m.pos_14);
+    if(s.dust_cf8c)for(size_t k=0;k<4;++k){   // 0x8011CF8C: four 0x83 dusts at parts 3 / 6 / 9 / 12, y -20
+        E0EffectRequest fx;fx.work00=3;fx.subtype02=0x83;fx.parameter03=3;fx.lane_offset=0x1C;fx.lane_count=3;
+        fx.lanes={{part[3*k+3][0],int16_t(-20),part[3*k+3][2],0}};fx.source=0x8011CF8Cu;e0_effects_.push_back(fx);
+    }
     if(s.shot){   // 0x80031518 + the launch (source_st05_mech_shot.h); the item's first update is next tick
         queue_object_sound(s.shot->sound,m.pos_14);
         if(st05_mech_shots_.size()<32)st05_mech_shots_.push_back({make_st05_mech_shot(*s.shot),false});   // CANDIDATE cap (item pool 0x8009CF88)
