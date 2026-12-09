@@ -55,6 +55,16 @@ int main() {
     const auto* st02 = stage_flow_addresses_us(2);
     require(st02 && st02->area_count == 4 && st02->object_ptr_table == 0x80106940u &&
             st02->resource_ptr_table == 0x801068E0u && st02->selector_table == 0x80106C18u, "ST02 table (0x801000B0)");
+    {   // Stage 0x0F (0x801000CC): four areas, no 0x80022FD4 resource table.
+        const auto* st0f = stage_flow_addresses_us(0x0F);
+        require(st0f && st0f->area_count == 4 && st0f->object_ptr_table == 0x80104B24u && st0f->aux_ptr_table == 0x80104C54u &&
+                st0f->setup_blob_table == 0x80104C64u && st0f->selector_table == 0x80104D14u && st0f->seed_table == 0x80104D04u &&
+                st0f->resource_ptr_table == 0u, "ST0F table (0x801000CC)");
+        StageFlowAddresses no_res = *stage_flow_addresses_us(2); no_res.resource_ptr_table = 0;
+        const auto f = parse_stage_flow_us(synthetic_st02(), no_res);
+        require(f.area_count == 4 && f.areas[0].source_resource_offset == 0 && f.areas[3].objects.records.size() == 3,
+                "a stage without a resource table parses (offset 0)");
+    }
     require(stage_flow_addresses_us(3) && stage_flow_addresses_us(3)->area_count == 9 && stage_flow_addresses_us(3)->aux_ptr_table == 0x80114B7Cu,
             "ST03 table (0x80100524)");
     require(stage_flow_addresses_us(5) && stage_flow_addresses_us(5)->area_count == 5 && stage_flow_addresses_us(5)->aux_ptr_table == 0x8012E1F4u,
