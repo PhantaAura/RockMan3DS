@@ -69,8 +69,11 @@ One page. The full log of this checkpoint is in
    tutorial, tutorial boss arms.
 4. Junk shop Azahar check; seed profile 0x0325C4C7 for the shared rand.
 5. Real Old 3DS run per milestone (`boot_01516.log`, `hardware_01516_*.csv`).
-6. Final 1.0 recomp-vs-3DS comparison (`tools/compare_recomp_3ds.py` now
-   checks clears and fails on extra flags; flags only, not movement/camera).
+6. Final 1.0 recomp-vs-3DS comparison: done as an audit (2026-12-09,
+   [FINAL_1_0_COMPARISON.md](docs/validation_01516/FINAL_1_0_COMPARISON.md)).
+   Every diagnostic slice matches the oracle saves; open blockers G1-G6 there
+   (no continuous run, stage 0x0F missing, S10 never run, temp flags carried
+   across stage loads, New Game baseline flags, CONTINUE unported).
 
 ## Rules that bit us
 - One Azahar run at a time: use `tools/azahar_run.sh` (shared lock, marker
