@@ -11,6 +11,7 @@
 // reported. The generic NPC tables are ST04's copies (ST03's - 0xA6EC).
 // Original addresses are identity tokens.
 #include "legends3ds/source_st0c.h"
+#include "legends3ds/st00_flow.h"
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -22,6 +23,31 @@ void st04_area_enter(uint8_t area, FlagFn flag, SetFn set_flag) {
     if (area == 0 && flag(0x235))
         for (uint16_t f = 0x7E2; f <= 0x7E7; ++f) set_flag(f, true);
     set_flag(0x1FF, true);
+}
+
+// The area setup 0x80100268, area 0 only (0x80100340: t0 = area): it rewrites
+// two of area 0's door records before the door event can read them.
+// - 0x8010AABB, door 1's (the gate at (-3584,0,2880)) destination area:
+//   1 (ST05 area 1, the mission start) with flag 6 set and flag 44 clear, else 0.
+//   Oracle m3_28 (the attack) has 1 there, m3_06 / m3_15 have 0.
+// - 0x8010AAA2, door 7's (to ST03 area 2) destination stage: 3 while
+//   0x800C1B62 < 7, else 27.
+// Records are matched by their id hw0 (7 and 1), the order the original's
+// fixed addresses imply (0x8010AA9C, 0x8010AAB4).
+template <class FlagFn>
+void st04_area_setup_doors_80100268(St00AuxList& aux, uint8_t area, uint8_t byte_800c1b62, FlagFn flag) {
+    if (area != 0) return;
+    const auto put = [](St00AuxRecord& r, size_t at, uint8_t v) {
+        r.raw[at] = v;
+        r.halfwords[3] = int16_t(uint16_t(r.raw[6]) | (uint16_t(r.raw[7]) << 8u));
+    };
+    const uint8_t door1_area = (flag(6) && !flag(44)) ? 1u : 0u;
+    const uint8_t door7_stage = byte_800c1b62 < 7 ? 3u : 27u;
+    for (auto& r : aux.records) {
+        if (r.halfwords[0] == -1) break;
+        if (r.halfwords[0] == 1) put(r, 7, door1_area);
+        else if (r.halfwords[0] == 7) put(r, 6, door7_stage);
+    }
 }
 
 struct St04Area0Step {

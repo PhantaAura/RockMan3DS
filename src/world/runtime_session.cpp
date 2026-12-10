@@ -2063,6 +2063,8 @@ void RuntimeSession::update_st03_event8(const RuntimeInputFrame& in){
         const auto set=[&](uint16_t f,bool v){set_story_flag(f,v);};
         if(stage_==3&&area_key>=0&&st03_event8_profile_)
             st03_stage_init_door_locks_801007b4(*st03_event8_profile_,0,flag,set);   // 0x800C1B62 = 0 (CANDIDATE)
+        if(stage_==4&&area_key>=0)
+            st04_area_setup_doors_80100268(area_.flow.aux,uint8_t(area_key),0,flag);   // 0x800C1B62 = 0 (CANDIDATE)
         if(area_key>=0)set_story_flag(0x1FF,false);
         st03_area_key_=area_key;
     }
