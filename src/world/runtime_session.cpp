@@ -3939,8 +3939,12 @@ bool RuntimeSession::apply_stage_load(const SourceStageCarry& carry,const Source
     // never returns the player to state 1 (ST03 event 8 left it in state 3:
     // no floor step-down, door 3's query missed at y -129).
     player_.bytes[0]=carry.player_00;player_.bytes[6]=carry.player_06;
+    // The stage loader 0x8001F23C clears the stage-local flags 0x600..0x7FF
+    // (0x8001D928) before the new stage's set-up runs.
+    auto flags=carry.story_flags;
+    source_stage_flag_clear_8001d928(flags,carry.byte_800c1b92);
     for(uint16_t bit=0;bit<kL3StoryFlagBytes*8u;++bit)
-        if(carry.story_flags[bit>>3u]&(1u<<(bit&7u)))set_story_flag(bit,true);
+        if(flags[bit>>3u]&(1u<<(bit&7u)))set_story_flag(bit,true);
     frame_counter_=carry.frames;source_stats_selector_=carry.stats_selector;
     update_gameplay_camera_target();camera_.current=camera_.target;
     return true;

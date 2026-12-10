@@ -5494,10 +5494,16 @@ int main() {
         session.reset_player(spawn,inspection_yaw,80,80);
         if(g_stage_arrival&&g_stage_carry) {
             const bool applied=session.apply_stage_load(*g_stage_carry,*g_stage_arrival);
-            hardware_test_trace("# stage_arrival,stage=%u,area=%u,x=%d,y=%d,z=%d,heading=%u,applied=%u,hp=%u",
+            // Stage-local flags 0x600..0x7FF before / after the load (0x8001D928 clears them).
+            unsigned carried_local=0,kept_local=0;
+            for(uint16_t f=0x600;f<0x800;++f){
+                if(g_stage_carry->story_flags[f>>3]&(1u<<(f&7u)))++carried_local;
+                if(session.story_flag(f))++kept_local;
+            }
+            hardware_test_trace("# stage_arrival,stage=%u,area=%u,x=%d,y=%d,z=%d,heading=%u,applied=%u,hp=%u,local_flags_before=%u,local_flags_after=%u",
                 unsigned(g_stage),unsigned(session.map_area_index()),int(session.player_position().x),
                 int(session.player_position().y),int(session.player_position().z),unsigned(session.player_yaw()),
-                unsigned(applied),unsigned(session.hp()));
+                unsigned(applied),unsigned(session.hp()),carried_local,kept_local);
         }
         g_stage_carry.reset();g_stage_arrival.reset();
         // DIAGNOSTIC only (slice checks from a diagnostic boot): story flags in

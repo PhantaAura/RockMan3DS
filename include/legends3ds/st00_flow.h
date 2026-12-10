@@ -60,7 +60,7 @@ struct StageFlowAddresses {
     uint32_t setup_blob_table = 0;     // 40 bytes per area
     uint32_t selector_table = 0;       // *8 into the seed table (0x800371A0)
     uint32_t seed_table = 0;
-    uint32_t resource_ptr_table = 0;   // -> 0x80022FD4
+    uint32_t resource_ptr_table = 0;   // -> 0x80022FD4 (0: the overlay has none)
 };
 // The known stage overlays (USA). nullptr for a stage whose routine is not traced.
 const StageFlowAddresses* stage_flow_addresses_us(uint8_t stage) noexcept;
