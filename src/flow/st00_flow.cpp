@@ -108,6 +108,12 @@ constexpr StageFlowAddresses kSt06Flow{6, 6, 0x801220A0u, 0x80122208u, 0x8012222
     0x801224F0u, 0x80122310u, 0x80121EE4u};
 constexpr StageFlowAddresses kSt0CFlow{0x0C, 1, 0x8010C468u, 0x8010C4D8u, 0x8010C4E8u,
     0x8010C788u, 0x8010C588u, 0x8010C3A4u};
+// Stage 0x0F (City Hall interiors) 0x801000CC (base 0x80100000): objects
+// 0x80104B24, aux 0x80104C54 (four pointers), blob 0x80104C64 (area * 40),
+// selector 0x80104D14, seed 0x80104D04; four areas (area 1 has no container).
+// The overlay never calls 0x80022FD4, so it has no resource table (0).
+constexpr StageFlowAddresses kSt0FFlow{0x0F, 4, 0x80104B24u, 0x80104C54u, 0x80104C64u,
+    0x80104D14u, 0x80104D04u, 0u};
 }
 
 const StageFlowAddresses* stage_flow_addresses_us(uint8_t stage) noexcept {
@@ -120,6 +126,7 @@ const StageFlowAddresses* stage_flow_addresses_us(uint8_t stage) noexcept {
     case 6: return &kSt06Flow;
     case 9: return &kSt09Flow;
     case 0x0C: return &kSt0CFlow;
+    case 0x0F: return &kSt0FFlow;
     default: return nullptr;
     }
 }
@@ -137,7 +144,8 @@ St00FlowSource parse_stage_flow_us(const std::vector<uint8_t>& d, const StageFlo
     // Touch/validate the complete fixed tables before following any pointer from them.
     (void)addr_to_offset(t.object_ptr_table, load_base, d.size(), n * 4u);
     (void)addr_to_offset(t.aux_ptr_table, load_base, d.size(), n * 4u);
-    (void)addr_to_offset(t.resource_ptr_table, load_base, d.size(), n * 4u);
+    // resource_ptr_table 0: the overlay has no 0x80022FD4 table (stage 0x0F).
+    if (t.resource_ptr_table) (void)addr_to_offset(t.resource_ptr_table, load_base, d.size(), n * 4u);
     const size_t blob_base = addr_to_offset(t.setup_blob_table, load_base, d.size(), n * kSt00AreaSetupBlobBytes);
     (void)addr_to_offset(t.selector_table, load_base, d.size(), n * 4u);
 
@@ -148,7 +156,8 @@ St00FlowSource parse_stage_flow_us(const std::vector<uint8_t>& d, const StageFlo
         auto& a = out.areas[area];
         a.source_object_offset = pointer_to_offset(read_table_u32(d, t.object_ptr_table, area, load_base), load_base, d.size());
         a.source_aux_offset = pointer_to_offset(read_table_u32(d, t.aux_ptr_table, area, load_base), load_base, d.size());
-        a.source_resource_offset = pointer_to_offset(read_table_u32(d, t.resource_ptr_table, area, load_base), load_base, d.size());
+        a.source_resource_offset = t.resource_ptr_table
+            ? pointer_to_offset(read_table_u32(d, t.resource_ptr_table, area, load_base), load_base, d.size()) : 0u;
         a.objects = parse_stage_object_list(d, a.source_object_offset);
         a.aux = parse_st00_aux_list(d, a.source_aux_offset);
         std::copy_n(d.data() + blob_base + area * kSt00AreaSetupBlobBytes, kSt00AreaSetupBlobBytes, a.setup_blob.begin());

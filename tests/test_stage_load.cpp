@@ -55,6 +55,16 @@ int main() {
     const auto* st02 = stage_flow_addresses_us(2);
     require(st02 && st02->area_count == 4 && st02->object_ptr_table == 0x80106940u &&
             st02->resource_ptr_table == 0x801068E0u && st02->selector_table == 0x80106C18u, "ST02 table (0x801000B0)");
+    {   // Stage 0x0F (0x801000CC): four areas, no 0x80022FD4 resource table.
+        const auto* st0f = stage_flow_addresses_us(0x0F);
+        require(st0f && st0f->area_count == 4 && st0f->object_ptr_table == 0x80104B24u && st0f->aux_ptr_table == 0x80104C54u &&
+                st0f->setup_blob_table == 0x80104C64u && st0f->selector_table == 0x80104D14u && st0f->seed_table == 0x80104D04u &&
+                st0f->resource_ptr_table == 0u, "ST0F table (0x801000CC)");
+        StageFlowAddresses no_res = *stage_flow_addresses_us(2); no_res.resource_ptr_table = 0;
+        const auto f = parse_stage_flow_us(synthetic_st02(), no_res);
+        require(f.area_count == 4 && f.areas[0].source_resource_offset == 0 && f.areas[3].objects.records.size() == 3,
+                "a stage without a resource table parses (offset 0)");
+    }
     require(stage_flow_addresses_us(3) && stage_flow_addresses_us(3)->area_count == 9 && stage_flow_addresses_us(3)->aux_ptr_table == 0x80114B7Cu,
             "ST03 table (0x80100524)");
     require(stage_flow_addresses_us(5) && stage_flow_addresses_us(5)->area_count == 5 && stage_flow_addresses_us(5)->aux_ptr_table == 0x8012E1F4u,
@@ -113,7 +123,8 @@ int main() {
     require(st2.apply_stage_load(carry, arrival), "stage 2 area 0 load applies");
     const auto p = st2.player_position();
     require(st2.map_area_index() == 0 && p.x == 0 && p.y == 0 && p.z == 0 && st2.player_yaw() == 0, "arrival at the lanes");
-    require(st2.story_flag(0x383) && st2.story_flag(0x600) && !st2.story_flag(0x606), "story flags survive");
+    require(st2.story_flag(0x383) && !st2.story_flag(0x600) && !st2.story_flag(0x606),
+            "story flags survive; the stage-local 0x600..0x7FF are cleared (0x8001D928)");
     require(st2.hp() == 60 && st2.hp_max() == 80 && st2.source_stats_selector() == 1, "life and selector survive");
     require(carry.player_00 == 0 && st2.compat_player().bytes[0] == 0, "player +0 carried (0 from a fresh ST00 reset)");
     SourceStageCarry with_bit = carry; with_bit.player_00 = 1; with_bit.player_06 = 3;
@@ -125,6 +136,19 @@ int main() {
     auto st2b = make_session(4); st2b.set_stage(2);
     TutorialRuntimeArea r1; r1.area_index = 1; st2b.register_area(1, r1);
     require(st2b.apply_stage_load(carry, a1) && st2b.map_area_index() == 1 && st2b.player_position().x == 100, "arrival into area 1");
+    {   // 0x8001D928: keep bit clear -> 0x600..0x7FF zeroed, 0x5FF and others kept; bit 0 set keeps them.
+        std::array<uint8_t, kL3StoryFlagBytes> f{};
+        f.fill(0xFF);
+        source_stage_flag_clear_8001d928(f, 0x80);
+        require(f[0x5FF >> 3] == 0xFF && f[0x600 >> 3] == 0 && f[0x7FF >> 3] == 0 && f[0x0C >> 3] == 0xFF,
+                "0x8001D928 clears 0x600..0x7FF only (bit 7 of 0x800C1B92 does not keep)");
+        f.fill(0xFF); source_stage_flag_clear_8001d928(f, 1);
+        require(f[0x605 >> 3] == 0xFF, "0x800C1B92 bit 0 keeps the stage-local flags");
+        SourceStageCarry keep = carry; keep.byte_800c1b92 = 1;
+        auto st2k = make_session(4); st2k.set_stage(2);
+        for (size_t i = 1; i < 4; ++i) { TutorialRuntimeArea a; a.area_index = i; st2k.register_area(i, a); }
+        require(st2k.apply_stage_load(keep, arrival) && st2k.story_flag(0x600), "keep bit carries 0x600");
+    }
     SourceStageArrival wrong = arrival; wrong.stage = 3;
     require(!st2.apply_stage_load(carry, wrong), "a load for another stage is refused");
     // ST02 event 4: the first-visit poll sets 0x600 and starts it; it ends

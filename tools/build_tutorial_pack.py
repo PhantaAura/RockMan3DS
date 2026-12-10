@@ -134,6 +134,14 @@ EXTRA_STAGES={
        'door_locks':(0x801226A4,14,((1,13),(2,12))),
        'stage_data':['80123194:64','801228AC:2180','80124E7C:112','80124F38:64','80124FA4:112'],
        'generic_npc':(0x80121BD8,0x80109348)},
+    # Stage 0x0F (City Hall interiors, S8): area 0 police station (ST0F_00), area 2
+    # the City Hall hallway (ST0F_02; story variants 02B/02C/02D stand in by the base
+    # file, CANDIDATE), area 3 the bank (ST0F_03); area 1 has no container. Leaving
+    # City Hall goes stage 6 area 1 -> stage 0x0F area 2 -> the plaza (oracle m3_19).
+    0x0F:{'container':'ST0F.BIN','areas':('ST0F_00.BIN',None,'ST0F_02.BIN','ST0F_03.BIN'),
+       'ebd':{0:r'..\EMBIN\ST0F_00.EBD',2:r'..\EMBIN\ST0F_02.EBD',3:r'..\EMBIN\ST0F_03.EBD'},'events':(),
+       # Stage init 0x80100210: 0x8001E4C4(0x801058F8, 0x80105900 + 8 * 0x800C1B62), 12 rows, no flag rows.
+       'door_locks':(0x801058F8,12)},
     # Stage 9 (the first ruin, S5): nine areas; the S5 scenes (oracle saves
     # m3_09..m3_11) all run in area 0 on ST09_00.BIN (4 KiB at 0x8016C000).
     # The other areas' containers are not identified yet (map data only).
