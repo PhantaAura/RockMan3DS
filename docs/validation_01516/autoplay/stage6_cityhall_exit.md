@@ -7,3 +7,12 @@
 Expected: stage_load stage=15 area=2 (not stage_request_held); at that load # stage_arrival
 local_flags_before>0 (0x605/0x606/0x60A), local_flags_after=0 (the boot arrival has no carry: 0/0); then stage_load stage=6 area=0 without event 0x0D (0x605 cleared).
 Oracle m3_19 (stage 15 area 2) not yet read (the oracle was busy with a native build).
+
+## Result (g24run2, build pass-20261209-163507 = 2abe022 code, route 95e2211): PASS
+- City Hall door: LOAD_REQUESTED at frame 132 -> stage_load stage=15 area=2 at (-896,-1,240)
+  (no stage_request_held). # stage_arrival local_flags_before=6, local_flags_after=0; 0x604/0x605/
+  0x606/0x60A gone, ST0F's door bits 0x7C2/0x7E2 applied by its own lock rows.
+- Hallway door 3 at frame 870 -> stage 6 area 0 (512,-769,2496), local_flags_before=2 -> 0.
+- Plaza: event 0x0D does not start (0x605 cleared); event 0x62 (98, the dog chase) starts and
+  sets 0x47 at frame 873, as in oracle S8c (m3_20).
+- Not compared: the oracle's m3_19 positions (oracle was busy); the hallway's story-variant EBD.
