@@ -6599,6 +6599,16 @@ int main() {
                             unsigned(*go.fade),unsigned(fs.status),unsigned(fs.committed));}
                     if(go.stop_music)music.stop_all();
                     if(go.load_gameover){
+                        // Sub 2 reads GAMEOVER.BIN (Cd_read_comb 0x19) on every stage; its VAB 36 / SEP 41
+                        // carry the jingle request 0x41. The native ST00 bank holds them (cook_music_bank.py
+                        // EXTRA_REQUESTS); stages without a cooked bank open it here, so sub 4 waits for the
+                        // jingle (0x8001A0A8(0)). The stage reverb is not re-applied (CANDIDATE).
+                        if(!music.ready()){
+                            char path[256];std::snprintf(path,sizeof(path),"%saudio/music_st00.l3mu",kDataRoot);
+                            const bool ready=music.open(path);
+                            hardware_test_trace("# game_over_music_open,frame=%lu,ready=%u,reason=%s",
+                                (unsigned long)session.frame_counter(),unsigned(ready),music.error());
+                        }
                         try{
                             const auto cache=l3::load_l3material_cache(read_binary(data_path("materials/gameover.l3mc")),true);
                             for(const auto& e:cache.entries){
@@ -6618,9 +6628,10 @@ int main() {
                         hardware_test_trace("# game_over_front_end,frame=%lu,return_to_title=1",(unsigned long)session.frame_counter());
                     }
                     g_game_over_freeze=!go.update_pass;
+                    static unsigned long game_over_steps=0;++game_over_steps;   // the frame counter holds while frozen
                     if(sub_before!=uint8_t(g_game_over.sub))
-                        hardware_test_trace("# game_over,frame=%lu,sub=%d,timer08=%d,fade=%d,jingle=%u",(unsigned long)session.frame_counter(),
-                            int(g_game_over.sub),int(g_game_over.timer_08),int(go_in.fade_busy_80098a72),unsigned(go_in.jingle_playing));
+                        hardware_test_trace("# game_over,frame=%lu,step=%lu,sub=%d,timer08=%d,fade=%d,jingle=%u",(unsigned long)session.frame_counter(),
+                            game_over_steps,int(g_game_over.sub),int(g_game_over.timer_08),int(go_in.fade_busy_80098a72),unsigned(go_in.jingle_playing));
                 }
                 const auto actor_gameplay_owned=[&]{
                     // Tutorial messages keep gameplay; their handlers pause the

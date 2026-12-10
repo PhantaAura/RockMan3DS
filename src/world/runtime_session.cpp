@@ -3634,7 +3634,19 @@ void RuntimeSession::update_st05_event6(const RuntimeInputFrame& in){
         // transition stands in for the loader).
         // The original reload clears the object pools (tanks, riders, key, bullets); the same-area
         // transition here does not, so release them first (CANDIDATE stand-in for the loader).
-        if(st.area_request){release_st03_objects();(void)transition_to_area(*st.area_request,{kSt05Event6Arrival[0],kSt05Event6Arrival[1],kSt05Event6Arrival[2]},2048);}
+        // The fade tables 0x80097A44.. and the fade work 0x80098A68 are EXE globals the reload
+        // leaves alone; the native transition drops them with the area, so carry them across
+        // (without them the S11 game over's fades 11 / 2 / 10 returned NeedsProfile: run13j).
+        if(st.area_request){
+            release_st03_objects();
+            const auto fade_profile=source_fade_profile_;const auto fade_context=source_fade_context_;
+            const auto fade_intents=source_fade_intents_;const auto fade_callback=source_fade_callback_;
+            const auto fade_hold=source_fade_endpoint_hold_;
+            if(transition_to_area(*st.area_request,{kSt05Event6Arrival[0],kSt05Event6Arrival[1],kSt05Event6Arrival[2]},2048)){
+                source_fade_profile_=fade_profile;source_fade_context_=fade_context;source_fade_intents_=fade_intents;
+                source_fade_callback_=fade_callback;source_fade_endpoint_hold_=fade_hold;
+            }
+        }
         // State 6 step 2: 0x80031498 allocates the mech (large actor, family 0x40 class 0 v0) at
         // kSt05MechPos. It is created on the next object update, after main swaps in EBD 01c.
         if(st.create_mech)st05_mech_pending_=true;
