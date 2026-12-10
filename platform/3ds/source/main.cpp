@@ -1649,7 +1649,7 @@ static bool diagnostic_autoplay_frame(u32& down, u32& held, u32& up, circlePosit
     ++g_autoplay.used;
     held=step.keys;cp.dx=step.cx;cp.dy=step.cy;
     // Steering steps are resolved by the caller; their circle fields are a goal.
-    if(held>=kAutoplayDoor){held=0;cp={};}
+    if(held>=kAutoplayFightDodge){held=0;cp={};}   // the lowest special mask
     down=held&~g_autoplay.previous;up=g_autoplay.previous&~held;g_autoplay.previous=held;
     return true;
 }
