@@ -256,6 +256,12 @@ public:
     // Explicit original fresh-game initialization; generic sessions and restored
     // saves do not infer the selector from an authored/native save field.
     void initialize_fresh_source_statistics_8001326c() noexcept {source_stats_selector_=1;}
+    // New Game flags of main phases 0 and 1 (initialize_source_game_start_flags_80015634):
+    // replaces flags 0x000..0x7FF. The stats selector is the one 0x8001326c stored.
+    void initialize_source_game_start_flags_80015634() noexcept;
+    // DIAGNOSTIC opening skip (opening_skip.txt / no source event boot): event 1 is not
+    // played, so its end flag 0x381 (0x8001D9F0) and 0x604's clear are applied here.
+    void apply_skipped_opening_event1_end() {set_story_flag(1540,false);set_story_flag(0x381,true);}
     const std::optional<uint8_t>& source_stats_selector() const noexcept {return source_stats_selector_;}
     SourceAudioQueue& source_audio_queue() noexcept {return source_audio_queue_;}
     const SourceAudioQueue& source_audio_queue() const noexcept {return source_audio_queue_;}
@@ -613,6 +619,11 @@ public:
     bool st05_area1_variant_c() const noexcept { return stage_==5&&story_flag(0x386)&&!story_flag(0x660); }
     const std::array<std::optional<St05Tank>,kSt03ObjectSlots>& st05_tanks() const noexcept { return st05_tanks_; }
     bool st05_key_live() const noexcept { return st05_key_&&st05_key_->live; }
+    // The key once it is out of the riders' hands (+9 = 3 dropped, 2 thrown, 0 on the ground, 4 taken).
+    std::optional<std::array<int16_t,3>> st05_key_free_position() const noexcept {
+        if(!st05_key_||!st05_key_->live||st05_key_->k.behaviour_09==1||st05_key_->k.behaviour_09==5)return std::nullopt;
+        return st05_key_->pos;}
+    uint8_t st05_key_behaviour() const noexcept { return st05_key_&&st05_key_->live?st05_key_->k.behaviour_09:0xFFu; }
     size_t st05_bullet_count() const noexcept { return st05_bullets_.size(); }
     struct E008ProxyRequest { std::array<int16_t,3> point{}; uint8_t record = 0; uint8_t slot = 0; };
     const std::vector<E008ProxyRequest>& e008_proxy_requests() const { return e008_proxy_requests_; }

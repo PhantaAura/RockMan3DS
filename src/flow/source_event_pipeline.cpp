@@ -79,6 +79,15 @@ SourceEventFlagSnapshot initialize_source_story_flags_8001d8c0() noexcept {
     source[1216>>3]|=static_cast<uint8_t>(0x80u>>(1216&7));
     return source_event_flags_from_original(source);
 }
+SourceEventFlagSnapshot initialize_source_game_start_flags_80015634(uint8_t stats_selector_800c1b6b) noexcept {
+    auto flags=initialize_source_story_flags_8001d8c0();
+    const auto set=[&flags](uint16_t id)noexcept{flags.values[id>>3u]|=static_cast<uint8_t>(1u<<(id&7u));};
+    for(const uint16_t id:{uint16_t(510),uint16_t(906),uint16_t(967)})set(id);          // 0x80015704..18
+    set(1319);                                                                          // 0x8001576C
+    if(stats_selector_800c1b6b==0)                                                      // 0x80015788 (+0x5B == 0)
+        for(const uint16_t id:{uint16_t(1296),uint16_t(1314),uint16_t(1094),uint16_t(1096)})set(id);
+    return flags;
+}
 void reset_source_event_work_8001d928(SourceEventWork& work) noexcept {
     for(size_t i=0;i<4;++i){work.raw[i]=0;work.known[i]=1;}
 }

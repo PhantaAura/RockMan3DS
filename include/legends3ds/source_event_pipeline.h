@@ -55,6 +55,14 @@ SourceEventWork source_event_work_from_original(
 // Exact fresh branch8001D8C0, including80067E18 bank-resident defaults and
 //80067E4C flag1216. This is an explicit new-game operation, not a load fallback.
 SourceEventFlagSnapshot initialize_source_story_flags_8001d8c0() noexcept;
+// New Game flag writes of the main phases, in the original order (fresh run:
+// 0x800C1B92 bit 0 clear). Phase 0 (0x80015634, table 0x80082114) calls
+// 0x8001D8C0(0) (above), then 0x80015704..18 set 0x1FE, 0x38A, 0x3C7. Phase 1
+// sub 0 (0x8001576C) sets 0x527 and, when the stats selector 0x800C1B6B is 0
+// (the title's New Game stores 1 at 0x80013338), 0x510, 0x522, 0x446, 0x448.
+// Oracle m3_00..m3_32 (selector 1): 0x1FE, 0x38A, 0x3C7, 0x527, 0x4C0,
+// 0x58A-0x58F, 0x5A3, 0x5A4, 0x5C0 set; 0x510/0x522/0x446/0x448 clear.
+SourceEventFlagSnapshot initialize_source_game_start_flags_80015634(uint8_t stats_selector_800c1b6b) noexcept;
 // Exact8001D950 store; the retained +04..A7 bytes and validity are preserved.
 void reset_source_event_work_8001d928(SourceEventWork& work) noexcept;
 struct SourceEventAreaPrefixResult {

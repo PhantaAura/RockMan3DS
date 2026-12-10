@@ -5420,6 +5420,14 @@ int main() {
         // This native entry is a fresh diagnostic session, not a restored retail
         // save. The original fresh initializer proves selector1 only here.
         session.initialize_fresh_source_statistics_8001326c();
+        // New Game (stage 0 from the title): main phases 0 and 1 set the baseline flags.
+        // Later stages keep them through the stage carry (apply_stage_load).
+        if(g_stage==0){
+            session.initialize_source_game_start_flags_80015634();
+            if(!g_source_event_boot)session.apply_skipped_opening_event1_end();
+            hardware_test_trace("# game_start_flags,source=80015634,opening=%u,f1fe=%u,f527=%u,f5c0=%u",unsigned(g_source_event_boot),
+                unsigned(session.story_flag(0x1FE)),unsigned(session.story_flag(0x527)),unsigned(session.story_flag(0x5C0)));
+        }
         if(g_palette_c0)session.bind_scene_e0_uv_frames(&g_palette_c0->e0_uv_frames);
         session.set_reference_tables(refs);
         session.set_actor_angle_steps(actor_angle_steps?&*actor_angle_steps:nullptr);
@@ -6074,6 +6082,8 @@ int main() {
                         goal={{int(autoplay_step.cx),int(pp.z)-160}};
                     if(autoplay_step.keys==kAutoplaySteerToPickup)for(const auto& e:g_children.effect_pool().slots)if(e[0]&&e[2]==0x87){
                         goal={{int(int16_t(uint16_t(e[0x38]|(e[0x39]<<8)))),int(int16_t(uint16_t(e[0x3c]|(e[0x3d]<<8))))}};break;}
+                    // S10: the dropped key counts as a pickup.
+                    if(autoplay_step.keys==kAutoplaySteerToPickup&&!goal)if(const auto kp=session.st05_key_free_position())goal={{int((*kp)[0]),int((*kp)[2])}};
                     if(goal){
                         const int tx=(*goal)[0]-int(pp.x);
                         const int tz=(*goal)[1]-int(pp.z);
@@ -6571,7 +6581,9 @@ int main() {
                     const uint8_t sub_before=uint8_t(g_game_over.sub);
                     const auto go=l3::step_source_game_over_80016798(g_game_over,go_in);
                     if(go.endpoint_hold_1f800001)session.bind_source_fade_scheduler_budget(go.endpoint_hold_1f800001);
-                    if(go.fade)(void)session.start_source_fade_80017c30(*go.fade);
+                    if(go.fade){const auto fs=session.start_source_fade_80017c30(*go.fade);
+                        hardware_test_trace("# game_over_fade,frame=%lu,type=%u,status=%u,committed=%u",(unsigned long)session.frame_counter(),
+                            unsigned(*go.fade),unsigned(fs.status),unsigned(fs.committed));}
                     if(go.stop_music)music.stop_all();
                     if(go.load_gameover){
                         try{
@@ -6584,7 +6596,8 @@ int main() {
                             psx_resolver_reset();
                         }catch(const std::exception& error){boot_log(MML_BOOT_DATA,error.what());}
                     }
-                    if(go.sound)(void)l3::enqueue_source_audio_8001a008(session.source_audio_queue(),*go.sound,0,0);
+                    if(go.sound){const auto q=l3::enqueue_source_audio_8001a008(session.source_audio_queue(),*go.sound,0,0);
+                        hardware_test_trace("# game_over_sound,frame=%lu,sound=%u,queued=%u",(unsigned long)session.frame_counter(),unsigned(*go.sound),unsigned(q));}
                     if(go.cd_8001d854)music.fade_out();
                     if(go.clear_flag_1fe)session.set_story_flag(0x1fe,false);
                     if(go.to_front_end&&!g_game_over_front_end_logged){
@@ -6871,6 +6884,12 @@ int main() {
                         if(g_autoplay.active&&!actor.source_hidden&&actor.subtype!=0x35)
                             g_autoplay_enemies.push_back({{int(xz[0]),int(xz[1])}});
                     }
+                    // Autoplay only: S10's live tanks are fight targets too (their pool works, not class-0x20 actors).
+                    if(g_autoplay.active&&session.stage()==5){
+                        const auto& tanks=session.st05_tanks();const auto& objs=session.st03_objects();
+                        for(size_t q=0;q<tanks.size();++q)if(tanks[q]&&tanks[q]->state_08!=0xFF&&objs[q].w.live)
+                            g_autoplay_enemies.push_back({{int(objs[q].w.raw_14[0]),int(objs[q].w.raw_14[2])}});
+                    }
                     // Autoplay only: S11's mech is a fight target too.
                     if(g_autoplay.active&&session.st05_mech()&&session.st05_mech()->life_6e>0)
                         g_autoplay_enemies.push_back({{int(session.st05_mech()->pos_14[0]),int(session.st05_mech()->pos_14[2])}});
@@ -6910,6 +6929,17 @@ int main() {
                     session.set_field_enemies(std::move(enemies));
                 }
                 if(!g_game_over_freeze)session.tick(in,g_actor_rng.admitted()&&!g_source_scene_rng_replay?&g_actor_rng:nullptr);
+                // S10 trace: tank states / life, the key and the player's life on every change.
+                if(session.stage()==5&&session.map_area_index()==1){
+                    static std::string s10_was;char buf[200];size_t at=0;
+                    const auto& tanks=session.st05_tanks();
+                    for(size_t q=0;q<tanks.size()&&at<150;++q)if(tanks[q])
+                        at+=size_t(std::snprintf(buf+at,sizeof(buf)-at,"%zu:%u:%u:%u:%d;",q,unsigned(tanks[q]->index_03),unsigned(tanks[q]->state_08),unsigned(tanks[q]->behaviour_09),int(tanks[q]->life_6e)));
+                    if(at){
+                        std::snprintf(buf+at,sizeof(buf)-at,",key=%u,hp=%u",unsigned(session.st05_key_behaviour()),unsigned(session.hp()));
+                        if(s10_was!=buf){s10_was=buf;hardware_test_trace("# st05_s10,frame=%lu,tanks=%s",(unsigned long)session.frame_counter(),buf);}
+                    }
+                }
                 // S11 trace: the mech's state on every behaviour / sub change and every 60 frames.
                 if(session.stage()==5){
                     static uint32_t mech_key=0xFFFFFFFFu;

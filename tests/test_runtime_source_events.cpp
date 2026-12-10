@@ -1,6 +1,8 @@
 #include "legends3ds/runtime_session.h"
 #include <cassert>
 #include <stdexcept>
+#include <algorithm>
+#include <vector>
 using namespace l3;
 RuntimeSession make_session(){
  RuntimeMap map;RuntimeMapArea area;area.start_x=63;area.start_z=63;area.width=2;area.height=2;area.cell_count=4;map.areas.push_back(area);map.cells.assign(4,int16_t(-32768));
@@ -22,6 +24,23 @@ int main(){
  assert(!session.source_event_work());session.tick({});assert(session.source_event_result().status==SourceEventStepStatus::NeedsInitialWork);
  auto fresh=make_session();fresh.bind_source_event_profile(profile,0);
  assert(fresh.initialize_fresh_source_event_subset_st00());
+ // Main phases 0/1 (0x80015634, 0x8001576C): the oracle's New Game baseline, selector 1.
+ assert(fresh.story_flag(0x1FE)&&fresh.story_flag(0x38A)&&fresh.story_flag(0x3C7)&&fresh.story_flag(0x527)&&fresh.story_flag(0x604));
+ assert(!fresh.story_flag(0x510)&&!fresh.story_flag(0x381));
+ {
+  auto expected=std::vector<uint16_t>{0x1FE,0x38A,0x3C7,0x4C0,0x527,0x58A,0x58B,0x58C,0x58D,0x58E,0x58F,0x5A3,0x5A4,0x5C0};
+  const auto set_ids=[](const SourceEventFlagSnapshot& f){std::vector<uint16_t> v;
+   for(uint16_t id=0;id<2048;++id)if(f.values[id>>3]&(1u<<(id&7))){assert(f.known[id>>3]&(1u<<(id&7)));v.push_back(id);}return v;};
+  assert(set_ids(initialize_source_game_start_flags_80015634(1))==expected);
+  for(const uint16_t id:{0x446,0x448,0x510,0x522})expected.push_back(uint16_t(id));
+  std::sort(expected.begin(),expected.end());
+  assert(set_ids(initialize_source_game_start_flags_80015634(0))==expected);
+  auto plain=make_session();plain.set_story_flag(0x7FF,true);plain.initialize_fresh_source_statistics_8001326c();
+  plain.initialize_source_game_start_flags_80015634();
+  assert(plain.story_flag(0x1FE)&&plain.story_flag(0x5C0)&&plain.story_flag(0x4C0)&&!plain.story_flag(0x7FF)&&!plain.story_flag(0x446));
+  plain.set_story_flag(1540,true);plain.apply_skipped_opening_event1_end();
+  assert(plain.story_flag(0x381)&&!plain.story_flag(1540));
+ }
  assert(fresh.source_event_player_known()[0]&&fresh.source_event_player_known()[0xbd]);
  assert(!fresh.source_event_player_known()[1]&&!fresh.source_event_player_known()[0x174]);
  fresh.tick({});assert(fresh.source_event_work()->phase04()==1);
