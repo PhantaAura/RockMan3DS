@@ -1569,8 +1569,10 @@ constexpr u32 kAutoplaySteerToPoint=0xffffeu;
 // 0xFFFF9: face point (cx, cy) and fire every 8 frames for the whole step.
 // 0xFFFF8: door: steer to (cx, cy) like 0xFFFFE and tap A every 16 frames,
 //          until z >= cy or the area changes.
+// 0xFFFF7: as 0xFFFFA, sliding left / right (D-pad, Turn setting profile 0) and
+//          switching every 40 frames, to step out of aimed shots (S11).
 constexpr u32 kAutoplayTalk=0xffffdu,kAutoplayWaitFlag=0xffffcu,kAutoplaySteerUntil=0xffffbu,kAutoplayFight=0xffffau,
-              kAutoplayShootAt=0xffff9u,kAutoplayDoor=0xffff8u;
+              kAutoplayShootAt=0xffff9u,kAutoplayDoor=0xffff8u,kAutoplayFightDodge=0xffff7u;
 static std::vector<std::array<int,2>> g_autoplay_enemies;
 // Player hit box 0x8003C36C: target +0x188 (0x800B5338) and the last pose
 // part-8 point (+0x3E8) from the integer pose pass.
@@ -6019,7 +6021,7 @@ int main() {
                     held=talk_keys();
                     if(session.story_flag(uint16_t(autoplay_step.cx)))finish_step();
                     down=held&~g_autoplay.previous;up_keys=g_autoplay.previous&~held;g_autoplay.previous=held;
-                } else if(autoplay_step.keys==kAutoplayFight||autoplay_step.keys==kAutoplayShootAt){
+                } else if(autoplay_step.keys==kAutoplayFight||autoplay_step.keys==kAutoplayShootAt||autoplay_step.keys==kAutoplayFightDodge){
                     const auto pp=session.player_position();
                     const auto& pw=session.compat_player().bytes;
                     const int heading=int(uint16_t(pw[0x56]|(uint16_t(pw[0x57])<<8))&0xfff);
@@ -6030,11 +6032,22 @@ int main() {
                         if(d<=best_d){best_d=d;best=e;}
                     }
                     u32 keys=talk_keys();
+                    if(autoplay_tick%60u==0u&&autoplay_step.keys!=kAutoplayShootAt){
+                        char list[160]="";size_t n=0;
+                        for(size_t i=0;i<g_autoplay_enemies.size()&&i<6&&n<sizeof list;++i)
+                            n+=size_t(std::snprintf(list+n,sizeof list-n,"%d:%d;",g_autoplay_enemies[i][0],g_autoplay_enemies[i][1]));
+                        hardware_test_trace("# autoplay_target,frame=%lu,pos=%d:%d,heading=%d,best=%d:%d,enemies=%s,evidence=FRONTEND_DIAGNOSTIC",
+                            (unsigned long)session.frame_counter(),int(pp.x),int(pp.z),heading,best?(*best)[0]:0,best?(*best)[1]:0,list);
+                    }
                     if(best&&!session.dialogue().active){
                         autoplay_quiet=0;
                         const int tx=(*best)[0]-int(pp.x),tz=(*best)[1]-int(pp.z);
                         if(autoplay_step.keys==kAutoplayFight)
                             keys|=autoplay_fight_keys(tx,tz,heading,autoplay_step.cy,g_autoplay_boss_slam,autoplay_tick);
+                        else if(autoplay_step.keys==kAutoplayFightDodge&&!g_option_settings.turn_800c1b64){
+                            keys|=autoplay_fight_keys(tx,tz,heading,autoplay_step.cy,false,autoplay_tick);
+                            keys|=((autoplay_tick/40u)&1u)?KEY_DLEFT:KEY_DRIGHT;
+                        }
                         else keys|=autoplay_fight_keys(tx,tz,heading,0,false,autoplay_tick)&~u32(KEY_DUP|KEY_DDOWN);
                         // Slam (substate 6): the boss's heading is fixed for the whole windup (0x80109638
                         // never turns); its three floor shockwaves lie ahead on that line with radius up to
