@@ -4666,6 +4666,11 @@ void RuntimeSession::set_story_flag(uint16_t bit,bool value){
     const uint8_t mask=uint8_t(1u<<(bit&7u));auto& v=story_flags_[bit>>3u];if(value)v=uint8_t(v|mask);else v=uint8_t(v&uint8_t(~mask));
     if(bit<2048){auto& known=source_event_flags_.known[bit>>3u];known=uint8_t(known|mask);
         auto& source=source_event_flags_.values[bit>>3u];if(value)source=uint8_t(source|mask);else source=uint8_t(source&uint8_t(~mask));}
+    if(value){   // 0x8001DA8C's extra writes (a clear has none): e.g. 0x558 also sets 0x5D8
+        const auto fx=source_story_flag_set_effects_8001da8c(bit);
+        for(uint8_t i=0;i<fx.clear_count;++i)set_story_flag(fx.clear[i],false);
+        for(uint8_t i=0;i<fx.set_count;++i)set_story_flag(fx.set[i],true);
+    }
 }
 bool RuntimeSession::story_flag(uint16_t bit)const{return bit<kL3StoryFlagBytes*8u && (story_flags_[bit>>3u]&(1u<<(bit&7u)))!=0;}
 std::vector<uint8_t> RuntimeSession::raw_message_bank(size_t bank) const{
