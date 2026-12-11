@@ -6911,7 +6911,9 @@ int main() {
                     // Autoplay only: S10's live tanks are fight targets too (their pool works, not class-0x20 actors).
                     if(g_autoplay.active&&session.stage()==5){
                         const auto& tanks=session.st05_tanks();const auto& objs=session.st03_objects();
-                        for(size_t q=0;q<tanks.size();++q)if(tanks[q]&&tanks[q]->state_08!=0xFF&&objs[q].w.live)
+                        // Only the key holder's tank while a rider holds the key (killing it drops the key).
+                        const auto holder=session.st05_key_holder_slot();
+                        for(size_t q=0;q<tanks.size();++q)if(tanks[q]&&tanks[q]->state_08!=0xFF&&objs[q].w.live&&(!holder||*holder==q))
                             g_autoplay_enemies.push_back({{int(objs[q].w.raw_14[0]),int(objs[q].w.raw_14[2])}});
                     }
                     // Autoplay only: S11's mech is a fight target too.
@@ -6960,7 +6962,8 @@ int main() {
                     for(size_t q=0;q<tanks.size()&&at<150;++q)if(tanks[q])
                         at+=size_t(std::snprintf(buf+at,sizeof(buf)-at,"%zu:%u:%u:%u:%d;",q,unsigned(tanks[q]->index_03),unsigned(tanks[q]->state_08),unsigned(tanks[q]->behaviour_09),int(tanks[q]->life_6e)));
                     if(at){
-                        std::snprintf(buf+at,sizeof(buf)-at,",key=%u,hp=%u",unsigned(session.st05_key_behaviour()),unsigned(session.hp()));
+                        const auto holder=session.st05_key_holder_slot();
+                        std::snprintf(buf+at,sizeof(buf)-at,",key=%u,holder=%d,hp=%u",unsigned(session.st05_key_behaviour()),holder?int(*holder):-1,unsigned(session.hp()));
                         if(s10_was!=buf){s10_was=buf;hardware_test_trace("# st05_s10,frame=%lu,tanks=%s",(unsigned long)session.frame_counter(),buf);}
                     }
                 }
