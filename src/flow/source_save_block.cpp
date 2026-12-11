@@ -118,4 +118,45 @@ bool build_source_save_block_80065064(const ExeExcerpt& exe, const SourceSaveBlo
     return true;
 }
 
+
+void restore_source_save_player_8003be6c(const uint8_t* b, L3PlayerCompatWork& pl) {
+    uint8_t* p = pl.bytes;
+    std::memcpy(p + 0xB0, b + 0x1CE, 2); std::memcpy(p + 0x6E, b + 0x1CE, 2);   // 0x8003BFA0..AC
+    std::memcpy(p + 0x16A, b + 0x1D4, 3); std::memcpy(p + 0x170, b + 0x1D8, 4);
+    p[0x44C] = b[0x1DC]; p[0x44E] = b[0x1DE]; p[0x44F] = b[0x1DF];
+    std::memcpy(p + 0x450, b + 0x208, 4);
+    std::memcpy(p + 0x454, b + 0x20C, 32);      // 0x800176DC(+0x20C, +0x454, 1)
+    std::memcpy(p + 0x474, b + 0x1C80, 128);    // (.., 4)
+    std::memcpy(p + 0x4F4, b + 0x22C, 256);     // (.., 8)
+}
+
+std::optional<SourceSaveRestore> restore_source_save_block(const uint8_t* b, size_t size) {
+    if (!b || size < kSourceSaveTransferBytes || !source_save_block_valid(b, size)) return std::nullopt;
+    SourceSaveRestore r;
+    uint8_t* c = r.globals_800c1b10.data();
+    auto cp = [&](uint8_t* dst, size_t src, size_t n) { std::memcpy(dst, b + src, n); };
+    // 0x80065AA8, in its store order.
+    cp(c + 0x10, 0x128, 8); cp(c + 0x18, 0x130, 4);
+    cp(c + 0x0C, 0x180, 4); cp(c + 0x1C, 0x184, 12);
+    cp(c + 0x28, 0x1D00, 24); cp(c + 0x40, 0x1D18, 12);
+    cp(c + 0x4C, 0x190, 4);
+    r.stage_800c356e = b[0x194]; c[0x50] = b[0x194];
+    r.area_800c356f = b[0x195]; c[0x51] = b[0x195];
+    c[0x52] = b[0x196]; c[0x53] = b[0x197];
+    cp(c + 0x60, 0x1D0, 2); cp(c + 0x78, 0x204, 4); cp(c + 0x7C, 0x200, 2);
+    cp(c + 0x62, 0x1D2, 2);
+    cp(c + 0x64, 0x1E0, 4); c[0x64] = 0; c[0x65] = 0;          // 0x80065CF4: low half cleared
+    if (c[0x66] >= 0x18) c[0x66] = 0;                            // 0x80065CF8
+    if (c[0x67] >= 6) c[0x67] = 0;                               // 0x80065D18
+    for (int i = 0; i < 3; ++i) r.position_800c3560[size_t(i)] = int16_t(uint16_t(b[0x1C0 + 2 * i] | (b[0x1C1 + 2 * i] << 8)));
+    r.heading_800c356a = uint16_t(b[0x1C8] | (b[0x1C9] << 8));
+    r.mode_800c3570 = 2;
+    cp(c + 0x54, 0x198, 3); cp(c + 0x58, 0x19C, 4);
+    cp(c + 0x84, 0x1D40, 240);                                   // 0x80067E6C: 0x800176A4(+0x1D40, 0x800C1B94, 15)
+    std::memcpy(r.flags_800be378.data(), b + 0x380, 0x100);      // 0x8001D8C0
+    std::memcpy(r.map_800bd3b8.data(), b + 0x480, 0xE00);        // 0x8003B278
+    std::memcpy(r.table_800bc9b8.data(), b + 0x1280, 0xA00);     // 0x8005DBB4
+    return r;
+}
+
 } // namespace l3

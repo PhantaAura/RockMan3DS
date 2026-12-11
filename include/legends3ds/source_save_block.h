@@ -8,6 +8,7 @@
 #include "legends3ds/player_runtime.h"
 #include <array>
 #include <cstdint>
+#include <optional>
 
 namespace l3 {
 
@@ -36,5 +37,30 @@ bool build_source_save_block_80065064(const ExeExcerpt& exe, const SourceSaveBlo
 
 // The 0x80065384 check words over the first 0x1F00 bytes hold (a block 0x8006689C accepts).
 bool source_save_block_valid(const uint8_t* block, size_t size);
+
+// What a loaded block puts back (CONTINUE: title state 5 -> 0x800665FC(0) load mode ->
+// 0x80065E08 accepts the block -> 0x800C1B92 |= 1 -> main 0x80015634 with "from save"):
+//   0x80065AA8  the 0x800C1B10 fields and the stage request 0x800C3558 (position, heading,
+//               stage/area, mode 0x800C3570 = 2, 0x800C356D = 0);
+//   0x8003BE6C  (via 0x8003BE40) the player work: life AND max life = block +0x1CE, parts,
+//               weapons, +0x44C.., +0x450.., regions +0x454/+0x474/+0x4F4;
+//   0x8001D8C0  flags 0x800BE378 (block +0x380), 0x8003B278 the per-stage table 0x800BD3B8
+//               (+0x480), 0x8005DBB4 0x800BC9B8 (+0x1280), 0x80067E6C 0x800C1B94 (+0x1D40).
+// Every copy is the inverse of the matching 0x80065064 copy.
+struct SourceSaveRestore {
+    std::array<uint8_t,0x180> globals_800c1b10{};       // fields 0x80065AA8 / 0x80067E6C write; others 0
+    std::array<uint8_t,0x100> flags_800be378{};
+    std::array<uint8_t,0xE00> map_800bd3b8{};
+    std::array<uint8_t,0xA00> table_800bc9b8{};
+    // Stage request 0x800C3558 (0x80065AA8): stage +0x16 / area +0x17, position +0x08..+0x0F
+    // (block +0x1C0, 8 bytes: x, y, z, pad), heading +0x12, mode +0x18 = 2, +0x15 = 0.
+    uint8_t stage_800c356e = 0, area_800c356f = 0, mode_800c3570 = 2;
+    std::array<int16_t,3> position_800c3560{};
+    uint16_t heading_800c356a = 0;
+};
+// nullopt when 0x80065E08 would reject the block (check words) or it is short.
+std::optional<SourceSaveRestore> restore_source_save_block(const uint8_t* block, size_t size);
+// 0x8003BE6C's from-save stores onto the player work (life = max life = block +0x1CE).
+void restore_source_save_player_8003be6c(const uint8_t* block, L3PlayerCompatWork& player);
 
 } // namespace l3
