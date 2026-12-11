@@ -8673,8 +8673,11 @@ int main() {
                 draw_source_subtract_uv(scene_overlay->r,scene_overlay->g,scene_overlay->b,
                     scene_overlay->width,scene_overlay->height);
             if(g_game_over.active&&use_uv_renderer())draw_game_over_overlay(g_game_over);
+            // A door's fade-out holds black until its load commits; a queued
+            // fade keeps the plane until the scheduler takes it.
             if((g_source_event_boot||g_game_over.active||session.source_post_win_event().active||session.source_post_win_handoff()||
-                session.source_fade_callback_state().running)&&use_uv_renderer()&&g_hardware_scene_draw==HardwareSceneDraw::All)
+                session.source_fade_callback_state().running||session.source_fade_intents().count||session.source_fade_holds_screen())&&
+                use_uv_renderer()&&g_hardware_scene_draw==HardwareSceneDraw::All)
                 draw_source_fade_uv(session.source_fade_presentation());
             submit_gpu_frame();
             if(g_render_submissions==0)boot_log(MML_BOOT_FIRST_FRAME,"first 3D GPU submission queued; completion pending");

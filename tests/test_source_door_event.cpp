@@ -415,6 +415,47 @@ void event0_door_object(){
     assert(s.active_map().idx[1].descriptor_index==0&&s.story_flag(0x380)&&!s.story_flag(0x7B0));
     assert(s.idx_descriptor_generation()!=g_closed);   // Area 2 door opened and closed
 }
+
+// Main phase 3 subphases 3/4 (0x80015C4C / 0x80016D38) and 0 (0x8001594C):
+// event 0 stores 3571 = 10 and 3570 = 2; the load waits for the fade-out
+// (0x80098A72 == 0), the black plane holds through it, and the new area
+// starts the fade-in.
+void session_door_fades(){
+    TutorialRuntimeArea a0;a0.area_index=0;a0.flow.aux.records.push_back(
+        record({int16_t(0x8000),0,0,0x0100,0,0,0,2048,0,-1,100,2048}));
+    L3QolSettings qol{};l3_qol_settings_defaults(&qol);
+    RuntimeSession s(walk_map(false),a0,{},qol);s.set_reference_tables(refs());
+    TutorialRuntimeArea a1;a1.area_index=1;s.register_area(1,a1);
+    // 0x80097A44 = 1, 0x80097A46 = -1, steps 0x80097A48 = 255, 64, 16, 4.
+    SourceFadeStartupProfile fp;fp.decoder=3;fp.duration_80097a44=1;fp.duration_80097a46=0xFFFF;
+    fp.steps_80097a48=std::array<uint16_t,4>{{255,64,16,4}};fp.step_80097a4c=16;
+    assert(s.bind_source_fade_profile(fp));s.bind_source_fade_scheduler_budget(2);
+    s.reset_player({0,-1,-100},0x800,100,100);
+    RuntimeInputFrame idle{},press{};press.held_psx_mask=0x2000;press.pressed_psx_mask=0x2000;
+    const auto step=[&](const RuntimeInputFrame& in){s.tick(in);(void)s.service_source_fade_scheduler();};
+    step(idle);step(press);
+    const auto& e=s.source_door_event0();
+    int frames=0;
+    while(!(e.substate==6&&e.status_356c==1)&&frames<100){step(press);++frames;}
+    assert(e.substate==6&&!s.source_door_transition());
+    // The fade-out runs: 0 -> 255 by 16, then the 2-frame endpoint hold.
+    frames=0;
+    while(!s.source_door_transition()&&frames<60){
+        assert(!s.source_fade_holds_screen());
+        step(press);++frames;
+    }
+    assert(s.source_door_transition()&&frames>=17&&s.source_fade_holds_screen()&&s.source_fade_idle());
+    auto image=s.source_fade_presentation();
+    assert(image.visible&&image.grayscale==255&&image.subtract_from_scene);
+    // The commit keeps the plane and queues the fade-in (type 2).
+    assert(s.commit_source_door_transition()&&s.map_area_index()==1);
+    assert(!s.source_fade_holds_screen()&&s.source_fade_intents().count==1);
+    image=s.source_fade_presentation();assert(image.visible&&image.grayscale==255);
+    // 255 -> 0 by 16, then the plane clears (0x80098A70 = 0 with busy 1).
+    frames=0;
+    while(!s.source_fade_idle()&&frames<60){step(idle);++frames;}
+    assert(frames>=16&&!s.source_fade_presentation().visible);
+}
 } // namespace
 
 int main(){
@@ -423,6 +464,7 @@ int main(){
     case3_80050c2c();
     arrival_80048898();
     session_commit();
+    session_door_fades();
     event0_player_routines();
     event0_door_object();
     std::puts("source_door_event: PASS");

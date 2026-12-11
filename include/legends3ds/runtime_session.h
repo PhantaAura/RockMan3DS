@@ -326,6 +326,10 @@ public:
         if(!w.known[10]||!w.known[11])return 0;
         return int16_t(uint16_t(w.raw[10])|(uint16_t(w.raw[11])<<8));
     }
+    // No fade queued or running and 0x80098A72 == 0 (what the waits test).
+    bool source_fade_idle() const noexcept {
+        return source_fade_busy_80098a72()==0&&!source_fade_callback_.running&&!source_fade_intents_.count;
+    }
     SourceFadePresentation source_fade_presentation() const noexcept {
         return describe_source_fade_presentation(source_fade_context_);
     }
@@ -356,6 +360,9 @@ public:
     // the destination door, second walk, close) and phase 2 follow in tick().
     bool commit_source_door_transition();
     const SourceDoorEvent0& source_door_event0() const noexcept { return source_door_event0_; }
+    // A door's fade-out has ended and its load has not committed yet: the
+    // fade plane (black) stays on screen.
+    bool source_fade_holds_screen() const noexcept { return source_leave_fade_==2; }
     const std::vector<SourceDoorObject>& source_door_objects() const noexcept { return source_door_objects_; }
     // ST00 post-win events 3 (0x80102058) and 2 (0x8010194C), started in
     // tick() when the event poll selects them (flags 0x606 / 0x605) and run
@@ -951,6 +958,10 @@ private:
     std::optional<SourceDoorRequest> source_exit_request_;   // door event type 1 (walk-through exit), 356C = 0xFF
     uint64_t source_door_generation_=0;
     SourceDoorEvent0 source_door_event0_{};
+    // Main phase 3 subphases 3/4 (0x80015C4C, 0x80016D38): with 356C set, fade
+    // 0x800C3571 and wait for 0x80098A72 == 0 before the load. 0 idle,
+    // 1 fading, 2 done (the black plane holds until the load commits).
+    uint8_t source_leave_fade_=0;
     std::array<std::optional<SourcePostWinProfile>,3> source_post_win_profiles_{};   // ST00 event 3, event 2, ST02 event 4
     uint8_t source_stage_visit_800989fc_=0;   // ST02 first-visit byte (0x80100204 increments it)
     SourcePostWinEvent source_post_win_{};
