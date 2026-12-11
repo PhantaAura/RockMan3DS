@@ -15,3 +15,7 @@ Flags: oracle save m3_24_st05_tron_pole below 0x600 / door bits left out (0x2 se
 Azahar 2026-12-07 (pass-20261207-214413, 89329c3): run11a 0x640 + lines 1 / 11;
 run11b 0x641, 0x1, -0x7E1, -0x7E8, event 5, 0x47F = m3_24 -> m3_25. Line 8 is
 dropped (refused while line 7 was still open). See STAGE_LOADING.md, "S8d in Azahar".
+
+Update 2026-12-10 (GAPS_10_11_12.md): line 8 replaces an open line 7, as the original does
+(oracle: +447 line 7, +537 line 8 with no input); at (1888,5215) heading 3072 talks to the
+dog and 1024 to Tron (oracle), so the route's 3072 is right.

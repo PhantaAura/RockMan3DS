@@ -88,6 +88,24 @@ SourceEventFlagSnapshot initialize_source_game_start_flags_80015634(uint8_t stat
         for(const uint16_t id:{uint16_t(1296),uint16_t(1314),uint16_t(1094),uint16_t(1096)})set(id);
     return flags;
 }
+SourceStoryFlagSetEffects source_story_flag_set_effects_8001da8c(uint16_t flag) noexcept {
+    SourceStoryFlagSetEffects out;
+    const auto set=[&out](uint16_t id)noexcept{out.set[out.set_count++]=id;};
+    if(flag<0x500u||flag>0x57Fu){                                   // 0x8001DB64: outside 0x500..0x57F
+        if(flag==0x2Au){set(0x580);set(0x581);set(0x5C3);}          // 0x8001DC6C
+        if(flag==0x51u){set(0x5BA);set(0x588);set(0x589);}          // 0x8001DC90
+        return out;
+    }
+    if(flag<0x520u||(flag>=0x540u&&flag<=0x543u)||(flag>=0x558u&&flag<=0x57Fu)){
+        set(uint16_t(flag+0x80u));                                  // 0x8001DC60
+        return out;
+    }
+    if(flag==0x528u){for(uint16_t id=0x582;id<=0x587;++id)set(id);set(0x5C1);set(0x5C2);}   // 0x8001DB9C
+    if(flag==0x53Au){out.clear[out.clear_count++]=0x5BA;set(0x5BB);}                          // 0x8001DBE8
+    if(flag==0x53Bu){out.clear[out.clear_count++]=0x5BB;set(0x5BC);}                          // 0x8001DC04
+    if(flag==0x53Cu)out.clear[out.clear_count++]=0x5BC;                                       // 0x8001DC20
+    return out;
+}
 void reset_source_event_work_8001d928(SourceEventWork& work) noexcept {
     for(size_t i=0;i<4;++i){work.raw[i]=0;work.known[i]=1;}
 }

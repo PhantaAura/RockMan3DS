@@ -63,6 +63,24 @@ SourceEventFlagSnapshot initialize_source_story_flags_8001d8c0() noexcept;
 // Oracle m3_00..m3_32 (selector 1): 0x1FE, 0x38A, 0x3C7, 0x527, 0x4C0,
 // 0x58A-0x58F, 0x5A3, 0x5A4, 0x5C0 set; 0x510/0x522/0x446/0x448 clear.
 SourceEventFlagSnapshot initialize_source_game_start_flags_80015634(uint8_t stats_selector_800c1b6b) noexcept;
+// Side effects of the original story-flag setter 0x8001DA8C beyond the bit itself
+// (VERIFIED from the EXE instructions 0x8001DA8C..0x8001DCCC; the oracle shows them in
+// m3_11 -> m3_12: setting 0x558, the Mine Parts Kit, also sets 0x5D8). Only a SET has
+// them: the clear 0x8001DCD0 clears the one bit (it only edits the owned-parts list for
+// 0x500..0x51F). The additional sets and clears are applied once each, with no cascade:
+//  - 0x500..0x51F, 0x540..0x543 and 0x558..0x57F also set flag + 0x80;
+//  - 0x528 also sets 0x582..0x587, 0x5C1, 0x5C2;
+//  - 0x53A clears 0x5BA and sets 0x5BB; 0x53B clears 0x5BB and sets 0x5BC; 0x53C clears 0x5BC;
+//  - 0x2A also sets 0x580, 0x581, 0x5C3; 0x51 also sets 0x5BA, 0x588, 0x589.
+// NOT ported here: for 0x500..0x51F the setter appends flag+1 to the owned-parts list
+// 0x800B5604 (first zero byte), and for 0x53A..0x53C it recounts 0x800B531C.
+struct SourceStoryFlagSetEffects {
+    std::array<uint16_t,8> set{};
+    std::array<uint16_t,1> clear{};
+    uint8_t set_count = 0;
+    uint8_t clear_count = 0;
+};
+SourceStoryFlagSetEffects source_story_flag_set_effects_8001da8c(uint16_t flag) noexcept;
 // Exact8001D950 store; the retained +04..A7 bytes and validity are preserved.
 void reset_source_event_work_8001d928(SourceEventWork& work) noexcept;
 struct SourceEventAreaPrefixResult {

@@ -382,6 +382,19 @@ class SceneRuntimeMetadataTests(unittest.TestCase):
         with self.assertRaises(ValueError):snapshots.extend_pack(self.pack,dat,tool,out)
 
 
+class StageDoorLockSpecTests(unittest.TestCase):
+    def test_st05_copies_every_row_its_overlay_passes_to_the_lock_initialiser(self):
+        # ST05 calls 0x8001E4C4 with row 13 (0x80130A24), 14 (0x80130A2C: area 1's lockdown)
+        # and 15 (0x80130A34: after the fight); 14 cooked rows left the lockdown unapplied (G12).
+        list_addr, rows, *rest = cooker.EXTRA_STAGES[5]['door_locks']
+        self.assertEqual(list_addr, 0x801309B4)
+        self.assertGreaterEqual(rows, 16)
+        self.assertEqual(rest[0], ((1, 13), (2, 12)))
+        for code in (4, 6, 12, 15):   # the other stages' calls stay within the rows they copy
+            spec = cooker.EXTRA_STAGES[code].get('door_locks')
+            if spec: self.assertGreaterEqual(spec[1], 6)
+
+
 class SourcePolicyTests(unittest.TestCase):
     def test_current_cumulative_native_target_and_frozen_shaders(self):
         result = verifier.verify_source(ROOT)
