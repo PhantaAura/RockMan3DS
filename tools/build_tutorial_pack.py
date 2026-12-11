@@ -130,6 +130,8 @@ EXTRA_STAGES={
        'ebd':{0:r'..\EMBIN\ST06_00A.EBD',1:r'..\EMBIN\ST06_02d.EBD',2:r'..\EMBIN\ST06_02a.EBD',3:r'..\EMBIN\ST06_03.EBD',4:r'..\EMBIN\ST06_02d.EBD'},
        # Events 0x0D (13, the plaza: 0x80101A60) and 0x0B (11, City Hall: 0x801012CC).
        'events':(13,11,98),
+       # Event 0x0B loads its camera programs from pointer table 0x80122894.
+       'event_cameras':{11:['80122764','801227B0','801227FC','80122848']},
        # Stage init: 0x8001E4C4(0x801226A4, 0x801226AC + 8 * 0x800C1B62); flag 1 -> row 13, flag 2 -> row 12.
        'door_locks':(0x801226A4,14,((1,13),(2,12))),
        'stage_data':['80123194:64','801228AC:2180','80124E7C:112','80124F38:64','80124FA4:112'],

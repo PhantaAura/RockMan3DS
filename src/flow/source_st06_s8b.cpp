@@ -137,7 +137,14 @@ bool bind_st06_event(const SourceScenePackage& package, St06EventProfile& out) {
             ++n;
         }
         if (n != 2) return false;
-        out.t11hold = *h; out.t11 = *t; out.loaded11 = true; return true;
+        out.t11hold = *h; out.t11 = *t; out.loaded11 = true;
+        out.cameras11 = true;
+        for (size_t k = 0; k < kSt06Event11Cameras.size(); ++k) {
+            const auto* c = package.camera(kSt06Event11Cameras[k]);
+            if (!c) { out.cameras11 = false; break; }
+            out.c11[k] = *c;
+        }
+        return true;
     }
     return false;
 }
@@ -186,9 +193,17 @@ St06EventStep step_st06_event11_801012cc(St03Event8& ev, const St06EventProfile&
     if (!ev.active) return out;
     if (!p.loaded11) { out.base.unsupported_scene = true; return out; }
     auto& sub = ev.byte_07;   // event +5
+    // Record callback 0x80101A38: the camera (0x8001EC0C), then the timeline.
+    const auto record = [&] {
+        if (ev.camera_program) step_source_camera_program_8001ec0c(ev.camera, *ev.camera_program, ev.counters);
+        return timeline_step_at_end(ev);
+    };
+    const auto camera = [&](size_t k) {   // 0x800BC7F0 = table 0x80122894[k]
+        ev.camera_program = p.cameras11 ? &p.c11[k] : nullptr; ev.camera = {};
+    };
     if (ev.scene == 0) {      // 0x8010130C
         if (sub == 0) {
-            out.base.camera_reset_8001e6c0 = true;   // camera 0x80122764 (pointer-loaded; not cooked: CANDIDATE)
+            out.base.camera_reset_8001e6c0 = true; camera(0);   // 0x80101370
             ev.timeline = &p.t11hold; ev.record = 0; out.spawn11 = true;
             ev.countdown = 0; ++sub;
         }
@@ -196,18 +211,22 @@ St06EventStep step_st06_event11_801012cc(St03Event8& ev, const St06EventProfile&
             St03PlayerTarget t; t.position = {{0, -1, -140}}; t.walk = true; t.heading = 2048; out.base.player = t;
             ev.scene = 1; sub = 0;
         }
-        if (ev.timeline) (void)timeline_step_at_end(ev);
+        if (ev.timeline) (void)record();
         return out;
     }
     const bool start_ok = !(ev.ticks & 0x80u);   // +0x0B bit 7 (the skip ran / the last message)
     bool end = false;
-    const auto next_tl = [&] { reset_counters(ev); ev.timeline = &p.t11; ev.record = 0; ++sub; };
+    // 0x8001F1DC, the next camera program (subs 0/3/6/13/16 -> 0/1/2/3/0), timeline 0x80122754.
+    const auto next_tl = [&] {
+        camera(sub == 3 ? 1 : sub == 6 ? 2 : sub == 13 ? 3 : 0);
+        reset_counters(ev); ev.timeline = &p.t11; ev.record = 0; ++sub;
+    };
     switch (sub) {   // table 0x80100004
-    case 0: (void)timeline_step_at_end(ev); if (in.subphase_2 && in.actors_ready) next_tl(); break;
+    case 0: (void)record(); if (in.subphase_2 && in.actors_ready) next_tl(); break;
     case 1: case 4: case 7: case 14: case 17:
         if (sub == 4) out.base.player_hide = true;
         if (sub == 7) out.base.player_show = true;
-        end = timeline_step_at_end(ev);
+        end = record();
         if (end) ++sub;
         break;
     case 2: msg(out.base, 12); out.talker = 1; ++sub; break;
