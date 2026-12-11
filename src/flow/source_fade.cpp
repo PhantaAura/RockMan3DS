@@ -272,4 +272,39 @@ SourceFadeType22Frame step_source_fade_type22_800194c4(SourceFadeType22& fade) n
     if (fade.state == 3) { out.subtract = 255; out.done = true; }   // step 1: held at 255
     return out;
 }
+void start_source_fade_type21(SourceFadeType21& fade) noexcept { fade = SourceFadeType21{}; fade.step = 1; }
+SourceFadeType21Frame step_source_fade_type21(SourceFadeType21& fade) noexcept {
+    SourceFadeType21Frame out;
+    const uint8_t buffer = fade.buffer; fade.buffer ^= 1u;   // 0x1F800000 for this pass
+    switch (fade.step) {
+    case 1: if (buffer != 0) fade.step = 2; break;          // step 0: freeze on buffer 1
+    case 2: fade.count = 60; fade.step = 3; break;          // step 5 sub 0: build only
+    case 3: {
+        const int s = (60 - int(fade.count)) * 3;
+        auto& acc = fade.rows[buffer];
+        if (s > 0) for (int y = 0; y < 240; ++y) {
+            int v = 0;
+            if (y < s) v += (0x30 * (s - y)) / s;                 // top band: 0x30 at y 0, 0 at s
+            if (y >= 240 - s) v += (0x30 * (y - (240 - s))) / s;  // bottom band: 0 at 240-s, 0x30 at 240
+            acc[size_t(y)] = uint16_t(std::min(255, int(acc[size_t(y)]) + v));
+        }
+        out.rows = &acc;
+        if (--fade.count == 0) { fade.step = 4; out.black = true; }
+        break;
+    }
+    case 4: out.black = true; if (buffer != 0) fade.step = 5; break;   // step 1 sub 0: unfreeze on buffer 1
+    case 5: out.black = true; out.done = true; break;                 // step 1 sub 1: busy 0
+    default: break;
+    }
+    return out;
+}
+void hold_source_fade_black(SourceFadeContext& context) noexcept {
+    auto& work = context.work_80098a68;
+    store(work, 0, 1, 0); store(work, 8, 2, 1); store(work, 10, 2, 0); store(work, 14, 2, 255);
+    for (auto& tile : context.tiles_80098a28) {
+        store(tile, 3, 1, 3); store(tile, 7, 1, 0x62);
+        store(tile, 8, 2, 0); store(tile, 10, 2, 0); store(tile, 12, 2, 320); store(tile, 14, 2, 240);
+    }
+    for (auto& draw : context.draw_modes_80098a10) { store(draw, 3, 1, 2); store(draw, 4, 4, 0xe1000140u); store(draw, 8, 4, 0); }
+}
 } // namespace l3

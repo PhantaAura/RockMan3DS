@@ -362,7 +362,9 @@ public:
     const SourceDoorEvent0& source_door_event0() const noexcept { return source_door_event0_; }
     // A door's fade-out has ended and its load has not committed yet: the
     // fade plane (black) stays on screen.
-    bool source_fade_holds_screen() const noexcept { return source_leave_fade_==2; }
+    bool source_fade_holds_screen() const noexcept { return source_leave_fade_==2||source_fade_type21_.step!=0; }
+    // Fade type 21's band sums for this frame (door loads), or nullptr.
+    const std::array<uint16_t,240>* source_fade_bands() const noexcept { return source_fade_bands_; }
     const std::vector<SourceDoorObject>& source_door_objects() const noexcept { return source_door_objects_; }
     // ST00 post-win events 3 (0x80102058) and 2 (0x8010194C), started in
     // tick() when the event poll selects them (flags 0x606 / 0x605) and run
@@ -983,6 +985,10 @@ private:
     // A scene camera block written directly (no program), e.g. S7 Jim's
     // 0x8001E6C0(0,0,0) + 0x800BC740.. stores, until 0x800A395C = 1.
     std::optional<SourceCameraView> stage_static_camera_;
+    SourceFadeType21 source_fade_type21_{};   // door loads (0x3571 = 21)
+    const std::array<uint16_t,240>* source_fade_bands_=nullptr;
+    uint8_t source_fade_type21_player_06_=0;  // player +6 before case 3's |= 3
+    void update_source_fade_type21() noexcept;
     std::array<std::optional<SourcePostWinProfile>,3> source_post_win_profiles_{};   // ST00 event 3, event 2, ST02 event 4
     uint8_t source_stage_visit_800989fc_=0;   // ST02 first-visit byte (0x80100204 increments it)
     SourcePostWinEvent source_post_win_{};

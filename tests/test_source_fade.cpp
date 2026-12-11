@@ -142,7 +142,30 @@ void type22(){
     require(!r.done,"type22 62 passes");
     r=l3::step_source_fade_type22_800194c4(f);require(r.done&&r.subtract==255,"type22 ends after 63 passes");
 }
+// Type 21 (door loads): step 0 waits for buffer 1, step 5 builds then runs 60
+// passes with bands s = 0, 3, .., 177 summed per buffer, step 1 waits for
+// buffer 1 again, then busy clears.
+void type21(){
+    l3::SourceFadeType21 f;l3::start_source_fade_type21(f);
+    auto r=l3::step_source_fade_type21(f);require(!r.rows&&!r.black&&f.step==1,"type21 waits for buffer 1");
+    r=l3::step_source_fade_type21(f);require(f.step==2,"type21 freezes on buffer 1");
+    r=l3::step_source_fade_type21(f);require(f.step==3&&f.count==60&&!r.rows,"type21 builds the bands");
+    r=l3::step_source_fade_type21(f);require(r.rows&&(*r.rows)[0]==0,"type21 first pass has s = 0");
+    r=l3::step_source_fade_type21(f);
+    // s = 3: rows 0..2 get 0x30*(3-y)/3, the bottom rows 237..239 the mirror.
+    require(r.rows&&(*r.rows)[0]==0x30&&(*r.rows)[1]==0x20&&(*r.rows)[2]==0x10&&(*r.rows)[3]==0,"type21 top band");
+    require((*r.rows)[239]==0x20&&(*r.rows)[237]==0&&(*r.rows)[120]==0,"type21 bottom band");
+    int passes=2;
+    while(!r.black&&passes<100){r=l3::step_source_fade_type21(f);++passes;}
+    require(passes==60&&r.black&&r.rows,"type21 ends step 5 after 60 passes");
+    require((*r.rows)[0]==255&&(*r.rows)[120]>0,"type21 edges black, middle darkened");
+    int frames=0;while(!r.done&&frames<10){r=l3::step_source_fade_type21(f);++frames;}
+    require(r.done&&r.black&&frames<=2,"type21 step 1 then busy 0");
+    l3::SourceFadeContext c;l3::hold_source_fade_black(c);
+    const auto image=l3::describe_source_fade_presentation(c);
+    require(image.visible&&image.grayscale==255&&image.subtract_from_scene,"type21 leaves the black plane");
+}
 int main(int argc,char** argv){require(argc==2,"usage: test_source_fade source-fade-startup.tsv");
-    differential(argv[1]);holds_and_loop();profile_validation();type22();
+    differential(argv[1]);holds_and_loop();profile_validation();type22();type21();
     std::cout<<"source fade startup: 517 original-instruction cases, bounded pending intents, profile/rollback guards and4096 allocation-free updates passed\n";
 }

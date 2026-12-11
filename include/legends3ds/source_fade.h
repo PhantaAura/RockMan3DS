@@ -132,6 +132,34 @@ struct SourceFadeType22 { uint8_t state = 0; uint8_t counter = 0; uint16_t passe
 struct SourceFadeType22Frame { uint8_t subtract = 0; bool done = false; };
 void start_source_fade_type22(SourceFadeType22& fade) noexcept;
 SourceFadeType22Frame step_source_fade_type22_800194c4(SourceFadeType22& fade) noexcept;
+// Fade type 21 (door loads: 0x800C3571 = 21): 0x80017C30 case 21 sets mode 2,
+// sequence 3 (0x800821E0[3] = steps 0, 5, 1) and busy 0xFFFF.
+// - Step 0 (0x800180D4): on buffer 1 freezes the frame (0x80098810/24/64 = 1).
+// - Step 5 (0x80019210): the first pass builds two semitransparent POLY_G4
+//   bands per buffer (ABR 2, colour 0 at the inner edge, 0x303030 at the
+//   screen edge) and sets +4 = 60; each later pass sets the bands' inner edge
+//   to s = (60 - count) * 3 (top: 0..s, bottom: 240-s..240), links them and
+//   counts down. At 0 it sets 0x80098A70 = 1, intensity 255, mode 0.
+// - Step 1 (0x800182D4): unfreezes on buffer 1, then busy 0 and the end.
+// On the frozen frame each buffer keeps every band it received, so a row's
+// darkening is the sum of that buffer's passes (B - F clamps at 0, so one
+// summed subtraction equals the repeated ones). CANDIDATE: the 3DS keeps
+// drawing the live scene under the bands; the buffer parity starts at 0.
+struct SourceFadeType21 {
+    uint8_t step = 0;            // 0 idle, 1 step 0, 2 step 5 init, 3 step 5 passes, 4 step 1, 5 done
+    uint8_t count = 0, buffer = 0;
+    std::array<std::array<uint16_t,240>,2> rows{};   // per-buffer summed subtraction
+};
+struct SourceFadeType21Frame {
+    const std::array<uint16_t,240>* rows = nullptr;   // this frame's band sums (nullptr: none)
+    bool black = false;          // the mode-0 plane at 255 (from the end of step 5)
+    bool done = false;           // busy 0x80098A72 = 0
+};
+void start_source_fade_type21(SourceFadeType21& fade) noexcept;
+SourceFadeType21Frame step_source_fade_type21(SourceFadeType21& fade) noexcept;
+// The state 0x80019210 leaves at its end: 0x80098A70 = 1, intensity 255, mode
+// 0 and the type-2 tile/draw-mode words, so the black plane is presented.
+void hold_source_fade_black(SourceFadeContext& context) noexcept;
 struct SourceFadePacketInput {
     std::optional<uint8_t> buffer_1f800000;
     std::optional<uint32_t> ordering_table_tag_116;

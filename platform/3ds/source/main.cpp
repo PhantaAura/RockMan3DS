@@ -1490,6 +1490,37 @@ bool draw_source_subtract_uv(uint8_t r,uint8_t g,uint8_t b,uint16_t width,uint16
     return true;
 }
 
+// Fade type 21's bands (0x80019210): per-row summed B - F subtraction over
+// the 400-pixel row, drawn in 2-pixel strips in screen space.
+void draw_source_subtract_rows_uv(const std::array<uint16_t,240>& rows) {
+    if(!use_uv_renderer())return;
+    C3D_Mtx tilt;Mtx_OrthoTilt(&tilt,0.f,400.f,240.f,0.f,-1.f,1.f,true);
+    C3D_Mtx identity;Mtx_Identity(&identity);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,g_u_projection,&tilt);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,g_u_model_view,&identity);
+    configure_immediate_attributes_uv();configure_texenv_uv(false);
+    C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
+    C3D_AlphaTest(false,GPU_ALWAYS,0);
+    C3D_AlphaBlend(GPU_BLEND_REVERSE_SUBTRACT,GPU_BLEND_ADD,GPU_ONE,GPU_ONE,GPU_ONE,GPU_ZERO);
+    ++g_runtime_diag.draw_calls;
+    C3D_ImmDrawBegin(GPU_TRIANGLES);
+    for(int y=0;y<240;y+=2){
+        const unsigned v=std::min<unsigned>(255u,rows[size_t(y)]);
+        if(!v)continue;
+        const unsigned five=v>>3;const float c=float((five<<3)|(five>>2))/255.f;
+        const float y0=float(y),y1=float(y+2);
+        const float quad[6][2]={{0,y0},{400,y0},{400,y1},{0,y0},{400,y1},{0,y1}};
+        for(const auto& q:quad){
+            C3D_ImmSendAttrib(q[0],q[1],0.0f,1.0f);C3D_ImmSendAttrib(c,c,c,1.0f);C3D_ImmSendAttrib(0.0f,0.0f,0.0f,0.0f);
+            ++g_submitted_vertices;
+        }
+    }
+    C3D_ImmDrawEnd();
+    C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_ONE,GPU_ZERO,GPU_ONE,GPU_ZERO);
+    C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_ALL);
+    if(alpha_requested())C3D_AlphaTest(true,GPU_GREATER,0);
+}
+
 void draw_source_fade_uv(const l3::SourceFadePresentation& fade) {
     if(fade.visible&&fade.subtract_from_scene)
         (void)draw_source_subtract_uv(fade.grayscale,fade.grayscale,fade.grayscale,fade.width,fade.height);
@@ -8704,8 +8735,10 @@ int main() {
             // fade keeps the plane until the scheduler takes it.
             if((g_source_event_boot||g_game_over.active||session.source_post_win_event().active||session.source_post_win_handoff()||
                 session.source_fade_callback_state().running||session.source_fade_intents().count||session.source_fade_holds_screen())&&
-                use_uv_renderer()&&g_hardware_scene_draw==HardwareSceneDraw::All)
+                use_uv_renderer()&&g_hardware_scene_draw==HardwareSceneDraw::All){
+                if(const auto* bands=session.source_fade_bands())draw_source_subtract_rows_uv(*bands);
                 draw_source_fade_uv(session.source_fade_presentation());
+            }
             submit_gpu_frame();
             if(g_render_submissions==0)boot_log(MML_BOOT_FIRST_FRAME,"first 3D GPU submission queued; completion pending");
             ++g_render_submissions;
