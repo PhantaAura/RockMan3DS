@@ -1249,9 +1249,12 @@ update_st05_pole_tron / _dog / _event5).
   refuses while a window runs. CANDIDATE: whether the original replaces or
   refuses there is untraced.
 - Heading: at (1888,5215) the port's action check (0x800411DC, probe p - rsin*d)
-  needs heading 3072 to face the dog; 1024 faces Tron. The oracle note above
-  says the original talked to the dog facing 1024 (UNKNOWN: recheck the probe's
-  x sign against the oracle).
+  needs heading 3072 to face the dog; 1024 faces Tron. RESOLVED 2026-12-10
+  (oracle m3_24): 3072 talks to the dog, 1024 talks to Tron; the earlier note
+  that the original talked to the dog facing 1024 was wrong. See GAPS_10_11_12.md.
+- Line 8: FIXED 2026-12-10. The original 0x8005382C replaces an open window
+  (oracle: line 8 opens 90 frames after line 7 with line 7 still up), so event 5
+  now stops an open dialogue before opening a line.
 - Fixed on the way (89329c3): the dog and event 5 called 0x80042238 every
   tick; its +0xBD 0x40 zeroed the pad, so no talk ever started.
 
