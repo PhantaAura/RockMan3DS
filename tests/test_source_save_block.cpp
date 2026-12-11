@@ -1,5 +1,6 @@
 // The 0x80065064 save block on an authored EXE excerpt (no retail bytes).
 #include "legends3ds/source_save_block.h"
+#include "legends3ds/source_stage_load.h"
 extern "C" {
 #include "mml_retail_save_v2.h"
 }
@@ -52,6 +53,16 @@ int main() {
         assert(std::memcmp(back.bytes + 0xB0, pl.bytes + 0xB0, 2) == 0);
         assert(std::memcmp(back.bytes + 0x6E, pl.bytes + 0xB0, 2) == 0);   // life = max life
         assert(std::memcmp(back.bytes + 0x4F4, pl.bytes + 0x4F4, 256) == 0 && back.bytes[0x16B] == pl.bytes[0x16B]);
+    }
+    {   // CONTINUE's stage load: saved stage/area/position, life = max life, play time, keep 0x600..0x7FF.
+        const auto r = restore_source_save_block(b.data(), b.size());
+        const auto c = source_continue_from_save(*r);
+        assert(c.arrival.stage == 3 && c.arrival.area == 1 && c.arrival.position == r->position_800c3560);
+        const uint16_t maxlife = uint16_t(pl.bytes[0xB0] | (pl.bytes[0xB1] << 8));
+        assert(c.carry.hp == maxlife && c.carry.hp_max == maxlife && c.carry.frames == t);
+        assert(c.carry.byte_800c1b92 == 1 && c.carry.money_800c1b2c && *c.carry.money_800c1b2c == 0x2A);
+        assert(c.carry.story_flags[0xC1] == 0x01);   // flag 0x608: block bit 0x80 -> runtime bit 1 << 0
+        assert(source_flag_byte_layout_swap(0x80) == 0x01 && source_flag_byte_layout_swap(0x06) == 0x60);
     }
     b[0x380] ^= 1; assert(!source_save_block_valid(b.data(), b.size()));
     assert(!restore_source_save_block(b.data(), b.size()));

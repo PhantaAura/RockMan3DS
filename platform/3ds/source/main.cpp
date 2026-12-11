@@ -285,6 +285,10 @@ static l3::ChildRuntime g_children;
 static uint8_t g_stage = 0;
 static int g_workshop_bank = -1;   // ST03: Roll's workshop message bank index (-1: none)
 static std::optional<l3::SourceStageCarry> g_stage_carry;
+// CONTINUE: the loaded block (0x800B5DB0) until the saved stage's load applies the player
+// restore (0x8003BE6C) and the OPTION bytes; g_continue_pending skips the title stage's loop.
+static std::optional<std::vector<uint8_t>> g_continue_block;
+static bool g_continue_pending=false;
 // Stage 5 area 0's story variant (0 = the base EBD, 'b' = ST05_00B: oracle saves m3_21 / m3_24 / m3_25).
 // Story variants of an area's EBD / actor materials ('b' = ST05_00B, 'c' = ST05_01C; 0 = the base one).
 static std::array<char,8> g_area_variant{};
@@ -4419,7 +4423,7 @@ l3::FrontendResult run_frontend_title(bool scripted) {
         boot_log(MML_BOOT_DATA, line);
     }
     psx_resolver_reset();
-    boot_log(MML_BOOT_DATA, "FRONTEND_TITLE=1 state machine 0x80013420; CONTINUE/attract demo not ported");
+    boot_log(MML_BOOT_DATA, "FRONTEND_TITLE=1 state machine 0x80013420; CONTINUE -> load screen 0x800665FC(0)");
     // Fades 0x80017C30 types 2 (title in) and 10 (title out), callback
     // 0x80017E94, subtract tile: the ported source_fade module. 0x80013420
     // stores 0x1F800001 = 2, the callback's endpoint hold. Boot leaves no
@@ -4447,7 +4451,7 @@ l3::FrontendResult run_frontend_title(bool scripted) {
     l3::FrontendState state;
     uint8_t last_state = 0xFF, last_sub = 0xFF;
     uint32_t frame = 0;   // front-end updates
-    bool new_game = false, attract = false;
+    bool new_game = false, attract = false, continue_game = false;
     // The front end updates once per two VBlanks like gameplay (oracle: the
     // title's work changes every second frame); each 3DS frame redraws the
     // last update's packets. Presses wait for the next update.
@@ -4457,7 +4461,7 @@ l3::FrontendResult run_frontend_title(bool scripted) {
     l3::FrontendFrame f;
     l3::SourceFadeType22 fade22;   // NEW GAME (type 22, mode 2 step 6)
     uint8_t fade22_subtract = 0;
-    while (aptMainLoop() && !new_game && !attract) {
+    while (aptMainLoop() && !new_game && !attract && !continue_game) {
         hidScanInput();
         u32 down = hidKeysDown(), held_keys = hidKeysHeld();
         if (scripted) {
@@ -4562,7 +4566,7 @@ l3::FrontendResult run_frontend_title(bool scripted) {
         switch (f.result) {
             case l3::FrontendResult::NewGame: new_game = true; break;
             case l3::FrontendResult::Attract: attract = true; break;   // main.cpp plays the attract scene
-            case l3::FrontendResult::Continue:
+            case l3::FrontendResult::Continue: continue_game = true; break;   // state 5 (0x80013CA0)
             case l3::FrontendResult::Option:
                 hardware_test_trace("# frontend_unported,frame=%lu,result=%u,returning_to_title=1",
                     (unsigned long)frame, unsigned(f.result));
@@ -4617,7 +4621,8 @@ l3::FrontendResult run_frontend_title(bool scripted) {
     for (auto& m : g_frontend_materials) release_gpu_texture(m.texture, m.texture_ready);
     std::vector<GpuMaterial>().swap(g_frontend_materials);
     psx_resolver_reset();
-    return new_game ? l3::FrontendResult::NewGame : attract ? l3::FrontendResult::Attract : l3::FrontendResult::None;
+    return new_game ? l3::FrontendResult::NewGame : attract ? l3::FrontendResult::Attract
+         : continue_game ? l3::FrontendResult::Continue : l3::FrontendResult::None;
 }
 
 // The 3DS key that turns left/right under the installed control profile
@@ -5007,6 +5012,7 @@ int main() {
                 unsigned(boot?boot->stage:0),unsigned(boot?boot->area:0));
         }
     stage_reload:
+        g_continue_pending=false;
         if(g_stage!=0){g_source_event_boot=false;g_new_game_opening=false;}
         hardware_test_trace("# stage_load,stage=%u,arrival=%u,area=%u",unsigned(g_stage),unsigned(g_stage_arrival.has_value()),
             unsigned(g_stage_arrival?g_stage_arrival->area:0));
@@ -5492,6 +5498,12 @@ int main() {
         session.reset_player(spawn,inspection_yaw,80,80);
         if(g_stage_arrival&&g_stage_carry) {
             const bool applied=session.apply_stage_load(*g_stage_carry,*g_stage_arrival);
+            if(g_continue_block&&applied){
+                // 0x8003BE6C's from-save stores (life = max life is in the carry already).
+                session.restore_player_from_save_block(g_continue_block->data());   // money: the carry
+                hardware_test_trace("# continue,applied=1,stage=%u,area=%u,hp=%u",unsigned(g_stage),unsigned(session.map_area_index()),unsigned(session.hp()));
+            }
+            g_continue_block.reset();
             // Stage-local flags 0x600..0x7FF before / after the load (0x8001D928 clears them).
             unsigned carried_local=0,kept_local=0;
             for(uint16_t f=0x600;f<0x800;++f){
@@ -5908,11 +5920,108 @@ int main() {
                 // Title timeouts alternate the attract scenes (oracle): ST07
                 // event 10, then the narration, then event 10 again.
                 bool attract_bonne=true;
-                while(run_frontend_title(g_autoplay.active)==l3::FrontendResult::Attract){
-                    if(attract_bonne)run_attract_event10(false,[&]{
-                        rebuild_current_terrain(map,render,&terrain_materials,&player_materials,g_current_area);});
-                    else run_intro_event71(false);
-                    attract_bonne=!attract_bonne;
+                // CONTINUE (title state 5, 0x80013CA0): sub 2/3 run 0x800665FC(0) (load mode) until it
+                // returns; sub 4 starts the game from the block when 0x800C1B92 & 1, else the title again.
+                const auto run_continue_load=[&]()->std::optional<std::vector<uint8_t>>{
+                    std::unique_ptr<l3::SourceSaveScreen> screen;
+                    try{screen=std::make_unique<l3::SourceSaveScreen>(l3::load_exe_excerpt(read_binary(data_path("frontend/option.l3ex"))));}
+                    catch(...){hardware_test_trace("# continue,result=no_excerpt");return std::nullopt;}
+                    std::array<l3::SaveSlotRecord,5> slots{};
+                    for(int i=0;i<5;++i){
+                        char path[64];std::snprintf(path,sizeof path,"sdmc:/3ds/Legends3DS/save_01516_slot%d.blk",i+1);
+                        std::vector<uint8_t> blk;try{blk=read_binary(path);}catch(...){}
+                        if(blk.empty())continue;
+                        if(blk.size()<0x1F00||!l3::source_save_block_valid(blk.data(),blk.size())){slots[size_t(i)].status=3;continue;}
+                        slots[size_t(i)].status=0;slots[size_t(i)].stage=blk[0x100];
+                        std::copy(blk.begin()+0x101,blk.begin()+0x109,slots[size_t(i)].time_glyphs.begin());
+                    }
+                    screen->begin(slots,true);
+                    mockup_hud_init();
+                    hardware_test_trace("# continue,open=1");
+                    const auto pad_bits=[](u32 k){
+                        uint16_t m=0;
+                        if(k&(KEY_A|KEY_B))m|=0x4000u;
+                        if(k&KEY_X)m|=0x1000u;
+                        if(k&(KEY_DUP|KEY_CPAD_UP))m|=0x0010u;
+                        if(k&(KEY_DDOWN|KEY_CPAD_DOWN))m|=0x0040u;
+                        if(k&(KEY_DLEFT|KEY_CPAD_LEFT))m|=0x0080u;
+                        if(k&(KEY_DRIGHT|KEY_CPAD_RIGHT))m|=0x0020u;
+                        return m;
+                    };
+                    l3::GameplayClock clock;u64 last=svcGetSystemTick();uint16_t pending=0;uint64_t hash=0;
+                    std::optional<std::vector<uint8_t>> block;
+                    while(aptMainLoop()){
+                        hidScanInput();u32 down=hidKeysDown(),held=hidKeysHeld();
+                        if(g_autoplay.active){u32 up=0;circlePosition cp{};if(!diagnostic_autoplay_frame(down,held,up,cp))return std::nullopt;}
+                        pending|=pad_bits(down);
+                        const u64 now=svcGetSystemTick();clock.advance((now-last)/CPU_TICKS_PER_USEC,false);last=now;
+                        while(clock.consume()){
+                            auto t=screen->tick(pad_bits(held),pending);pending=0;
+                            {static int was=-1;const int ss=screen->sub()*256+screen->step();
+                             if(ss!=was){was=ss;hardware_test_trace("# continue,sub=%u,step=%u",unsigned(screen->sub()),unsigned(screen->step()));}}
+                            if(t.read_slot){
+                                // 0x80064EA4(card 1, name[slot], 0x800B5DB0, 0x1F00), then 0x80065E08 on a read that succeeded.
+                                char path[64];std::snprintf(path,sizeof path,"sdmc:/3ds/Legends3DS/save_01516_slot%u.blk",unsigned(*t.read_slot)+1u);
+                                std::vector<uint8_t> blk;try{blk=read_binary(path);}catch(...){}
+                                int result=-1;
+                                if(blk.size()>=0x1F00)result=l3::restore_source_save_block(blk.data(),blk.size())?0:3;
+                                if(result==0)block=std::move(blk);
+                                screen->read_result(result);
+                                hardware_test_trace("# continue,read_slot=%u,result=%d",unsigned(*t.read_slot)+1u,result);
+                            }
+                            auto& target=(++hash&1)?subscreen_rgb2:subscreen_rgb;
+                            std::fill(target.begin(),target.end(),0);
+                            (void)l3::rasterize_message_windows(t.frame.packets,subscreen_pages,target.data());
+                            mockup_hud_set_fullscreen(target.data(),hash);
+                            if(t.done){
+                                mockup_hud_set_fullscreen(nullptr,0);mockup_hud_invalidate();
+                                hardware_test_trace("# continue,open=0,loaded=%u",unsigned(t.loaded));
+                                if(t.loaded&&block)return block;
+                                return std::nullopt;
+                            }
+                        }
+                        mockup_hud_draw(l3::MockupUiState{},l3::BottomScreenModel{},l3::MockupMapView{},nullptr);
+                        gfxScreenSwapBuffers(GFX_BOTTOM,false);
+                        gspWaitForVBlank();
+                    }
+                    return std::nullopt;
+                };
+                for(;;){
+                    const auto r=run_frontend_title(g_autoplay.active);
+                    if(r==l3::FrontendResult::Attract){
+                        if(attract_bonne)run_attract_event10(false,[&]{
+                            rebuild_current_terrain(map,render,&terrain_materials,&player_materials,g_current_area);});
+                        else run_intro_event71(false);
+                        attract_bonne=!attract_bonne;
+                        continue;
+                    }
+                    if(r==l3::FrontendResult::Continue&&subscreen){
+                        if(auto blk=run_continue_load()){
+                            const auto restored=l3::restore_source_save_block(blk->data(),blk->size());
+                            const auto cont=l3::source_continue_from_save(*restored);
+                            const auto next_map=data_path(l3::stage_asset_path(cont.arrival.stage,"st00.l3map").c_str());
+                            FILE* present=std::fopen(next_map.c_str(),"rb");
+                            if(present&&cont.arrival.stage!=0){
+                                std::fclose(present);
+                                g_stage_arrival=cont.arrival;g_stage_carry=cont.carry;g_continue_block=std::move(*blk);
+                                g_continue_pending=true;
+                                // 0x80065DB4..: OPTION bytes 0x800C1B64..6B come back from the block.
+                                const auto& c=restored->globals_800c1b10;
+                                g_option_settings.turn_800c1b64=c[0x54];g_option_settings.free_look_800c1b65=c[0x55];
+                                g_option_settings.lock_on_800c1b66=c[0x56];g_option_settings.sound_800c1b68=c[0x58];
+                                g_option_settings.map_800c1b69=c[0x59];
+                                hardware_test_trace("# continue,boot=1,stage=%u,area=%u,x=%d,y=%d,z=%d,heading=%u,life=%u",
+                                    unsigned(cont.arrival.stage),unsigned(cont.arrival.area),int(cont.arrival.position[0]),
+                                    int(cont.arrival.position[1]),int(cont.arrival.position[2]),unsigned(cont.arrival.heading),unsigned(cont.carry.hp));
+                                break;
+                            }
+                            if(present)std::fclose(present);
+                            hardware_test_trace("# continue,boot=0,stage=%u,reason=stage_data_absent",unsigned(cont.arrival.stage));
+                        }
+                        consoleInit(GFX_BOTTOM,nullptr);   // the title's bottom screen again
+                        continue;
+                    }
+                    break;
                 }
             }
         }
@@ -5953,7 +6062,7 @@ int main() {
         bool stage_request_held=false;
         while(aptMainLoop()) {
             // Game over finished: tear the stage down and rebuild from the title.
-            if(g_return_to_title)break;
+            if(g_return_to_title||g_continue_pending)break;
             // Stage change: the hand-off named another stage. Leave the loop;
             // the teardown below releases this stage and boot reloads.
             if(const auto stage_request=session.source_stage_request()) {
@@ -6262,7 +6371,7 @@ int main() {
                             std::vector<uint8_t> blk;try{blk=read_binary(path);}catch(...){}
                             if(blk.empty())continue;
                             if(blk.size()<0x1F00||!l3::source_save_block_valid(blk.data(),blk.size())){slots[size_t(i)].status=3;continue;}
-                            slots[size_t(i)].status=1;slots[size_t(i)].stage=blk[0x100];
+                            slots[size_t(i)].status=0;slots[size_t(i)].stage=blk[0x100];   // +0x109 = 0: valid (0x80066AF4)
                             std::copy(blk.begin()+0x101,blk.begin()+0x109,slots[size_t(i)].time_glyphs.begin());
                         }
                         save_screen->begin(slots);save_clock.reset();save_pending=0;

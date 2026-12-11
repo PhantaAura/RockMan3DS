@@ -119,6 +119,12 @@ bool build_source_save_block_80065064(const ExeExcerpt& exe, const SourceSaveBlo
 }
 
 
+uint8_t source_flag_byte_layout_swap(uint8_t v) noexcept {
+    uint8_t r = 0;
+    for (int i = 0; i < 8; ++i) if (v & (1u << i)) r = uint8_t(r | (0x80u >> i));
+    return r;
+}
+
 void restore_source_save_player_8003be6c(const uint8_t* b, L3PlayerCompatWork& pl) {
     uint8_t* p = pl.bytes;
     std::memcpy(p + 0xB0, b + 0x1CE, 2); std::memcpy(p + 0x6E, b + 0x1CE, 2);   // 0x8003BFA0..AC
@@ -151,6 +157,7 @@ std::optional<SourceSaveRestore> restore_source_save_block(const uint8_t* b, siz
     for (int i = 0; i < 3; ++i) r.position_800c3560[size_t(i)] = int16_t(uint16_t(b[0x1C0 + 2 * i] | (b[0x1C1 + 2 * i] << 8)));
     r.heading_800c356a = uint16_t(b[0x1C8] | (b[0x1C9] << 8));
     r.mode_800c3570 = 2;
+    r.life_max_b0 = uint16_t(b[0x1CE] | (b[0x1CF] << 8));
     cp(c + 0x54, 0x198, 3); cp(c + 0x58, 0x19C, 4);
     cp(c + 0x84, 0x1D40, 240);                                   // 0x80067E6C: 0x800176A4(+0x1D40, 0x800C1B94, 15)
     std::memcpy(r.flags_800be378.data(), b + 0x380, 0x100);      // 0x8001D8C0

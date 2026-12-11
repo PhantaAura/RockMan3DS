@@ -1233,7 +1233,9 @@ SourceSaveBlockInputs RuntimeSession::source_save_block_inputs(uint8_t slot) con
     w32(0x0C,frame_counter_); w32(0x1C,uint32_t(source_money_800c1b2c_));
     in.globals_800c1b10[0x50]=uint8_t(stage_);in.globals_800c1b10[0x51]=uint8_t(map_area_index_);
     in.globals_800c1b10[0x54]=turn_setting_800c1b64_;
-    std::copy(story_flags_.begin(),story_flags_.begin()+std::min<size_t>(story_flags_.size(),in.flags_800be378.size()),in.flags_800be378.begin());
+    // The block holds 0x800BE378 as the original lays it out (0x8001DA58: bit 0x80 >> (n & 7)).
+    for(size_t i=0;i<std::min<size_t>(story_flags_.size(),in.flags_800be378.size());++i)
+        in.flags_800be378[i]=source_flag_byte_layout_swap(story_flags_[i]);
     uint32_t r=frame_counter_*1103515245u+12345u;
     for(auto& sd:in.seeds){const uint32_t hi=(r>>16)&0x7fffu;r=r*1103515245u+12345u;sd=(hi<<16)|((r>>16)&0x7fffu);r=r*1103515245u+12345u;}
     return in;
@@ -3925,7 +3927,7 @@ std::optional<SourceStageRequest> RuntimeSession::source_stage_request() const n
 SourceStageCarry RuntimeSession::make_stage_carry() const {
     SourceStageCarry c;
     c.story_flags=story_flags_;c.hp=hp_;c.hp_max=hp_max_;c.frames=frame_counter_;c.stats_selector=source_stats_selector_;
-    c.player_00=player_.bytes[0];c.player_06=player_.bytes[6];
+    c.player_00=player_.bytes[0];c.player_06=player_.bytes[6];c.money_800c1b2c=source_money_800c1b2c_;
     return c;
 }
 bool RuntimeSession::apply_stage_load(const SourceStageCarry& carry,const SourceStageArrival& arrival) {
@@ -3946,6 +3948,7 @@ bool RuntimeSession::apply_stage_load(const SourceStageCarry& carry,const Source
     for(uint16_t bit=0;bit<kL3StoryFlagBytes*8u;++bit)
         if(flags[bit>>3u]&(1u<<(bit&7u)))set_story_flag(bit,true);
     frame_counter_=carry.frames;source_stats_selector_=carry.stats_selector;
+    if(carry.money_800c1b2c)source_money_800c1b2c_=*carry.money_800c1b2c;
     update_gameplay_camera_target();camera_.current=camera_.target;
     return true;
 }

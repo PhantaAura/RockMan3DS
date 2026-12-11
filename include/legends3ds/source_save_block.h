@@ -57,10 +57,14 @@ struct SourceSaveRestore {
     uint8_t stage_800c356e = 0, area_800c356f = 0, mode_800c3570 = 2;
     std::array<int16_t,3> position_800c3560{};
     uint16_t heading_800c356a = 0;
+    uint16_t life_max_b0 = 0;                            // block +0x1CE (0x8003BE6C: life = max life)
 };
 // nullopt when 0x80065E08 would reject the block (check words) or it is short.
 std::optional<SourceSaveRestore> restore_source_save_block(const uint8_t* block, size_t size);
 // 0x8003BE6C's from-save stores onto the player work (life = max life = block +0x1CE).
 void restore_source_save_player_8003be6c(const uint8_t* block, L3PlayerCompatWork& player);
+// Story flags between the block's layout (0x8001DA58: flag n is bit 0x80 >> (n & 7) of
+// byte n >> 3) and the runtime's (bit 1 << (n & 7)). The same per-byte bit reversal both ways.
+uint8_t source_flag_byte_layout_swap(uint8_t byte) noexcept;
 
 } // namespace l3
