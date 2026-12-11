@@ -402,6 +402,24 @@ public:
     const std::array<std::optional<St05Actor>,kSt03ObjectSlots>& st05_actors() const noexcept { return st05_actors_; }
     void bind_stage_door_locks(StageDoorLocks locks) noexcept { stage_door_locks_=std::move(locks); stage_door_locks_applied_=false; }
     const St03Event8& st03_event8() const noexcept { return st03_event8_; }
+    // 0x8001E550 over a running stage event's camera block (0x800BC738): the
+    // target is block +8 plus +0x98, or for a tracked block (0x8001E5BC) the
+    // event slot's 16.16 position plus +0xA8. Nothing before the program has
+    // set a distance, after the event ends (0x800A395C = 1) or for an
+    // unsupported program (the gameplay camera stays).
+    std::optional<SourceCameraView> stage_event_camera_view() const noexcept {
+        const auto& ev=st03_event8_;
+        if(!ev.active||!ev.camera_program||ev.camera.unsupported)return stage_static_camera_;
+        auto v=source_camera_view(ev.camera);
+        if(ev.camera.tracked){
+            const size_t slot=ev.camera.tracked_slot;
+            if(slot>=st03_objects_.size()||!st03_objects_[slot].w.live)return std::nullopt;
+            for(size_t i=0;i<3;++i)
+                v.target[i]=int32_t(uint32_t(st03_objects_[slot].w.fixed_1c[i])+uint32_t(ev.camera.word_a8[i]))>>16;
+        }
+        if(v.distance<=0||v.shift>2)return std::nullopt;
+        return v;
+    }
     const St03Event8Step& st03_event8_step() const noexcept { return st03_event8_step_; }
     std::optional<uint8_t> st03_area1_object_set() const noexcept { return st03_area1_object_set_; }
     bool source_post_win_profile_bound(uint8_t event) const noexcept {
@@ -962,6 +980,9 @@ private:
     // 0x800C3571 and wait for 0x80098A72 == 0 before the load. 0 idle,
     // 1 fading, 2 done (the black plane holds until the load commits).
     uint8_t source_leave_fade_=0;
+    // A scene camera block written directly (no program), e.g. S7 Jim's
+    // 0x8001E6C0(0,0,0) + 0x800BC740.. stores, until 0x800A395C = 1.
+    std::optional<SourceCameraView> stage_static_camera_;
     std::array<std::optional<SourcePostWinProfile>,3> source_post_win_profiles_{};   // ST00 event 3, event 2, ST02 event 4
     uint8_t source_stage_visit_800989fc_=0;   // ST02 first-visit byte (0x80100204 increments it)
     SourcePostWinEvent source_post_win_{};

@@ -2130,6 +2130,10 @@ DrawPassFrame draw_source_draw_passes_uv(const l3::ChildRuntime& children,const 
 }
 // The scene view of the current frame (0x8001E550), when bound.
 static std::optional<l3::SourceSceneViewFrame> g_scene_view_frame;
+// InitGeom + 0x80011F48 (OFX/OFY 160/120, H 384): the projection stage scene
+// cameras use (stages never bind the ST00 phase-6 copy).
+static std::optional<l3::SourceProjectionControls> g_boot_projection;
+static bool g_stage_scene_camera = false;
 size_t draw_source_scene_e0_uv(const l3::RuntimeSession& session,const l3::SceneE0Resources& resources) {
     if(!use_uv_renderer()||!resources.resident_in(session.active_area().ebd))return 0;
     configure_immediate_attributes_uv();configure_texenv_uv(false);
@@ -5154,6 +5158,7 @@ int main() {
             l3::SourceProjectionControls player_projection;
             l3::source_projection_init_geom_8007a4f0(player_projection);
             (void)l3::initialize_source_scene_projection_80011f48(player_projection,*actor_metadata.scene_view);
+            g_boot_projection=player_projection;
             hardware_test_trace("# source_player_projection,bound=%u,owner=8007A4F0+80011F48,dq=INITGEOM",
                 unsigned(l3::bind_source_projection_controls(g_source_player_gte,player_projection)));
         }
@@ -8260,6 +8265,28 @@ int main() {
             }
 
 
+            // Stage events (S5-S9): the event's camera program owns the view
+            // while it runs (0x8001EC0C -> 0x8001E550 -> 0x80038324 -> 0x80037FB4),
+            // composed with the boot projection.
+            g_stage_scene_camera=false;
+            if(!source_camera_bound&&!g_source_event_boot&&use_uv_renderer()&&actor_metadata.scene_view&&g_boot_projection) {
+                if(const auto v=session.stage_event_camera_view()) {
+                    const auto f=l3::compose_source_scene_view_frame(*actor_metadata.scene_view,refs,v->target,v->yaw,v->pitch,
+                        v->distance,v->shift,384u,int32_t(160u<<16),int32_t(120u<<16));
+                    g_scene_view_frame=f;
+                    for(size_t row=0;row<4;++row)view.r[row]=FVec4_New(f.native_view_row_major[row*4],
+                        f.native_view_row_major[row*4+1],f.native_view_row_major[row*4+2],f.native_view_row_major[row*4+3]);
+                    Mtx_PerspTilt(&frame_projection,C3D_AngleFromDegrees(f.vertical_fov_degrees),
+                        l3::kFrontendAspect,l3::kFrontendNear,l3::kFrontendFar,false);
+                    source_camera_bound=true;g_stage_scene_camera=true;
+                    if(session.frame_counter()%60u==0u)
+                        hardware_test_trace("# stage_scene_camera,frame=%lu,event=%u,pc=%lu,tracked=%u,target=%ld/%ld/%ld,yaw=%d,pitch=%d,distance=%d,shift=%u",
+                            (unsigned long)session.frame_counter(),unsigned(session.st03_event8().event),(unsigned long)session.st03_event8().camera.pc,
+                            unsigned(session.st03_event8().camera.tracked),(long)v->target[0],(long)v->target[1],(long)v->target[2],
+                            int(v->yaw),int(v->pitch),int(v->distance),unsigned(v->shift));
+                }
+            }
+
             // 0.0.15.8: door objects swap IDX descriptors (0x8003AC24); show
             // the live descriptor without rebuilding the area. The door-leaf
             // rotation of state 2 (0x801126DC) is UNKNOWN/unported, so the
@@ -8305,7 +8332,7 @@ int main() {
                     scene_camera=l3::source_gameplay_camera_80037fb4(refs,f.target,f.distance,f.yaw,f.pitch,
                         f.source_shift,source_follow.retained_pad_1f8000f2);
                     faces=l3::make_scene_face_camera(scene_camera->camera_1f800008,&session.active_area().flow.setup_blob,
-                        session.source_event_phase6_context().projection,f.source_shift);
+                        g_stage_scene_camera?*g_boot_projection:session.source_event_phase6_context().projection,f.source_shift);
                 }
                 if(faces&&!scene_camera){faces->lod_1f800074=source_follow.scratch_shift_1f800074;}
                 if(faces){

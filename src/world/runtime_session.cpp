@@ -223,7 +223,7 @@ bool RuntimeSession::transition_to_location(size_t id,RuntimeVec3i p,uint16_t ya
     // from this native diagnostic transition succeeding.
     source_event_profile_.reset();source_event_stage_.reset();
     source_event_transition_.reset();source_event_busy_.reset();source_event_result_={};
-    source_door_request_.reset();source_exit_request_.reset();source_door_result_={};source_leave_fade_=0;
+    source_door_request_.reset();source_exit_request_.reset();source_door_result_={};source_leave_fade_=0;stage_static_camera_.reset();
     source_fade_profile_.reset();source_fade_context_={};source_fade_intents_={};
     source_fade_callback_={};source_fade_endpoint_hold_.reset();
     source_effect_dispatch_lease_.invalidate();source_effect_dispatch_profile_.reset();source_prop_lift_profile_.reset();invalidate_source_prop_foreign_globals(source_prop_foreign_globals_);source_event_phase5_profile_.reset();source_event_phase5_context_={};source_event_phase5_resources_={};source_event_phase6_context_={};source_handoff_display_.reset();source_scene_actor40_initializer_globals_={};source_event_phase6_profile_.reset();
@@ -2977,7 +2977,16 @@ void RuntimeSession::update_st04_kid(size_t i){
     in.start_pressed=(st03_pressed_psx_mask_&0x0008u)!=0;   // 0x8001DE84
     in.anim_a4=st03_object_cursor_[i].frame_a4;
     in.angle_steps=actor_angle_steps_;
+    const uint8_t state_before=k.state_08;
     const auto x=step_st04_kid(k,in);
+    if(k.kind==St04KidKind::Jim&&x.camera_unported){
+        if(state_before==20){
+            // 0x8001E6C0(0,0,0), then the block: target +0x10.. (-3560,-200,3035),
+            // yaw +0x40 = 0, pitch +0x44 = 384, distance +0x48 = 512.
+            SourceCameraView v;v.target={{-3560,-200,3035}};v.yaw=0;v.pitch=384;v.distance=512;v.shift=0;
+            stage_static_camera_=v;
+        }else if(state_before==29)stage_static_camera_.reset();   // 0x800A395C = 1
+    }
     if(x.init)o.w.flags_00|=2u;
     if(x.heading_add)o.w.rot_54[1]=uint16_t((o.w.rot_54[1]+uint16_t(*x.heading_add))&0xFFFu);
     for(uint8_t f=0;f<x.flag_set_count;++f)set_story_flag(x.flags_set[f],true);
