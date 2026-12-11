@@ -3772,7 +3772,10 @@ void RuntimeSession::update_st05_event5(const RuntimeInputFrame& in){
     if(st.release_tron&&st05_tron_slot_){const size_t s=*st05_tron_slot_;st03_objects_[s]={};st05_pole_trons_[s].reset();st03_object_current_[s]=nullptr;st05_tron_slot_.reset();}
     if(st.release_dog&&st05_dog_slot_){const size_t s=*st05_dog_slot_;st03_objects_[s]={};st05_dogs_[s].reset();st03_object_current_[s]=nullptr;st05_dog_slot_.reset();}
     for(uint8_t m=0;m<step.message_count;++m){
-        if(dialogue_.active)break;
+        // 0x8005382C refuses only on 0x80098A58 & 0x400000 (or 0x80098824 != 0); an open
+        // slot-0 window is replaced (VERIFIED: oracle m3_24, line 8 opens 90 frames after
+        // line 7 and replaces it with no input; G11).
+        if(dialogue_.active)stop_dialogue();
         try{if(map_area_index_<message_banks_->size())start_source_tutorial_dialogue({uint16_t(map_area_index_),step.messages[m]});}catch(const std::exception&){}
     }
     if(step.skipped&&dialogue_.active)stop_dialogue();
