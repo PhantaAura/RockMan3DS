@@ -6056,9 +6056,10 @@ int main() {
                             // via 0x8011D0E8) keep sliding the way it began, to leave the wave's line.
                             static bool wave_was=false;static u32 wave_dir=KEY_DRIGHT;
                             const bool wave=session.st05_mech()&&session.st05_mech()->behaviour_09==7;
-                            if(wave&&!wave_was)wave_dir=((autoplay_tick/40u)&1u)?KEY_DLEFT:KEY_DRIGHT;
+                            const u32 slide=((autoplay_tick/40u)&1u)?u32(KEY_DLEFT):u32(KEY_DRIGHT);
+                            if(wave&&!wave_was)wave_dir=slide;
                             wave_was=wave;
-                            keys|=wave?wave_dir:(((autoplay_tick/40u)&1u)?KEY_DLEFT:KEY_DRIGHT);
+                            keys|=wave?wave_dir:slide;
                         }
                         else keys|=autoplay_fight_keys(tx,tz,heading,0,false,autoplay_tick)&~u32(KEY_DUP|KEY_DDOWN);
                         // Slam (substate 6): the boss's heading is fixed for the whole windup (0x80109638
