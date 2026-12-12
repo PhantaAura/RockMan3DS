@@ -48,6 +48,8 @@ struct SourceStageCarry {
     // writers (0x80013460, 0x800135B8, 0x80013C7C) store 0 or 0x80, so the
     // stage-local flags are cleared on every stage load in normal play.
     uint8_t byte_800c1b92 = 0;
+    // 0x800C1B2C money: an EXE global, so it persists across a stage load.
+    std::optional<int32_t> money_800c1b2c;
 };
 
 // 0x8001D928(keep), called by the stage loader 0x8001F23C (from the main
@@ -69,6 +71,14 @@ struct SourceStageArrival {
     uint16_t heading = 0;
 };
 SourceStageArrival source_stage_arrival(const SourceStageRequest& request) noexcept;
+
+// CONTINUE (title state 5 -> load -> main 0x80015634 "from save"): the stage request
+// 0x80065AA8 writes (saved stage/area/position/heading, mode 2) and what the loads keep:
+// flags 0x8001D8C0 (runtime layout), life = max life (0x8003BE6C), play time 0x800C1B1C,
+// money 0x800C1B2C, and 0x800C1B92 bit 0 set (0x80067768), so 0x8001D928 keeps 0x600..0x7FF.
+struct SourceContinue { SourceStageCarry carry; SourceStageArrival arrival; };
+struct SourceSaveRestore;
+SourceContinue source_continue_from_save(const SourceSaveRestore& restore) noexcept;
 
 // DIAGNOSTIC stage boot (diagnostic_stage_01516.txt), for testing stages past
 // ST00 without playing to them: "stage S area A" with an optional

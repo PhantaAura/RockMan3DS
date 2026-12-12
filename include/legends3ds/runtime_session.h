@@ -650,6 +650,8 @@ public:
     std::vector<uint8_t> raw_message_bank(size_t bank) const;
     // Shop results (0xBD): money 0x800C1B2C and, for item 0x23, max life +16 with life at max.
     void set_money_800c1b2c(int32_t money) noexcept { source_money_800c1b2c_ = money; }
+    // CONTINUE: 0x8003BE6C's from-save stores (parts, weapons, +0x44C.., regions) onto the player work.
+    void restore_player_from_save_block(const uint8_t* block) { restore_source_save_player_8003be6c(block, player_); }
     void raise_life_max(uint16_t add) noexcept;   // the .l3sv state (checkpoint id = marker | stage << 8 | area)
     int save_result() const noexcept { return save_result_; }   // 0 none, 1 written, -1 failed
     // The 0x80065064 inputs from the port's state: play time (+0x0C, the session frame counter,

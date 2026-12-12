@@ -1,4 +1,5 @@
 #include "legends3ds/source_stage_load.h"
+#include "legends3ds/source_save_block.h"
 #include <cstdio>
 
 namespace l3 {
@@ -55,4 +56,19 @@ SourceStageCarry diagnostic_stage_boot_carry() noexcept {
     return c;
 }
 
-} // namespace l3
+SourceContinue source_continue_from_save(const SourceSaveRestore& r) noexcept {
+    SourceContinue out;
+    for (size_t i = 0; i < out.carry.story_flags.size() && i < r.flags_800be378.size(); ++i)
+        out.carry.story_flags[i] = source_flag_byte_layout_swap(r.flags_800be378[i]);
+    out.carry.hp = r.life_max_b0; out.carry.hp_max = r.life_max_b0;
+    const uint8_t* c = r.globals_800c1b10.data();
+    out.carry.frames = uint32_t(c[0x0C]) | uint32_t(c[0x0D]) << 8 | uint32_t(c[0x0E]) << 16 | uint32_t(c[0x0F]) << 24;
+    out.carry.money_800c1b2c = int32_t(uint32_t(c[0x1C]) | uint32_t(c[0x1D]) << 8 | uint32_t(c[0x1E]) << 16 | uint32_t(c[0x1F]) << 24);
+    out.carry.byte_800c1b92 = 1;
+    out.carry.player_00 = 0; out.carry.player_06 = 0;   // fresh player work (0x8003BE6C)
+    out.arrival.stage = r.stage_800c356e; out.arrival.area = r.area_800c356f;
+    out.arrival.position = r.position_800c3560; out.arrival.heading = r.heading_800c356a;
+    return out;
+}
+
+}
