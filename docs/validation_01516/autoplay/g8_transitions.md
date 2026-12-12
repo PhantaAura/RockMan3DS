@@ -50,6 +50,29 @@ byte) is 1 in m3_28 and 0 in m3_06 / m3_15. Host test test_source_st04_doors.
   Fixed in 2f56bfc (jump B+Up onto the ledge). stage2_s5_full / stage2_s5_fight have the same
   approach and the same gap.
 
+### g8r4c (22:2x, boot with stage9_s5_r4.flags): ledge talk, ST09 -> ST03 -> ST04 PASS; junk-shop reward not reached
+- The man's talk: flags 0xC and 0x397 at 3648/3649, player (22626,-577,7563) = oracle m3_11.
+- ST09 door -> ST03 area 2 (7552,-1,20480), local 21 -> 0; ST03 door 1 (6144,24768) -> ST04 area 0
+  (-3584,-1,8704), local 2 -> 0 (the door now opens: flag 14 picks door state 13). ST04 door (-4160,4216)
+  -> the junk shop (-64,-1,416).
+- The junk-shop lady's reward (0x22 etc., gap G10) never fired: the route waited 4500 frames for 0x22
+  and moved on. Everything after that point (ST03 S6 body, S7 flag 0x20) is the G10 / S6 slice, not G8.
+  The route wait for 0x22 is not a G8 transition.
+
+### g8r1c (S8a, S8b, City Hall exit): PASS
+- ST04 gate -> ST05 area 0 (local 12 -> 0): flag 5 and 0x38C at 3873. ST05 door 4 -> ST06 (local 4 -> 0).
+- Guard talk (from the facing step at (726,2222)): 0x605, 0x607, 0x38D (9541), then City Hall area 1
+  flag 0x2 (9544) and 0x38B (11643).
+- City Hall exit -> **stage 15 area 2 at (-896,-1,240) heading 0** (local 4 -> 0): the ST0F request is
+  honoured, so the "stage_data_absent" hold in G2 is stale on this branch's build. Then stage 6 area 0
+  (512,-769,2496) with 0x3E2 at 13432 (= S8c m3_20).
+
+### g8r2c (route had the dog approach at heading 2872): ST06 -> ST05 PASS; dog talk missed again
+- 0x3E2 (691), ST06 south door -> ST05 area 0 (local 3 -> 0), Tron's 0x640 at 3709 (1828,-1,5141).
+- The ffffb 1960 step stopped at (1934,-1,5211) with heading 2872 (the dog talk needs 3072, see
+  FINAL_1_0_COMPARISON S8d note). Route now approaches via (1888,5110) -> (1888,5215) -> ffffe 1960 5215
+  so the walk is straight +x. Rerun queued as g8r2d.
+
 ## Not compared
 Positions other than m3_29's; the hallway's story-variant EBD; temp flags 0x7E*/0x7C* beyond
 what the stage inits set.
