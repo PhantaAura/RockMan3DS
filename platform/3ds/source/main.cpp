@@ -5961,6 +5961,7 @@ int main() {
                     };
                     l3::GameplayClock clock;u64 last=svcGetSystemTick();uint16_t pending=0;uint64_t hash=0;
                     std::optional<std::vector<uint8_t>> block;
+                    std::optional<l3::MessageWindowFrame> last_frame;
                     while(aptMainLoop()){
                         hidScanInput();u32 down=hidKeysDown(),held=hidKeysHeld();
                         if(g_autoplay.active){u32 up=0;circlePosition cp{};if(!diagnostic_autoplay_frame(down,held,up,cp))return std::nullopt;}
@@ -5985,16 +5986,23 @@ int main() {
                                 screen->read_result(result);
                                 hardware_test_trace("# continue,read_slot=%u,result=%d",unsigned(*t.read_slot)+1u,result);
                             }
-                            auto& target=(++hash&1)?subscreen_rgb2:subscreen_rgb;
-                            std::fill(target.begin(),target.end(),0);
-                            (void)l3::rasterize_message_windows(t.frame.packets,subscreen_pages,target.data());
-                            mockup_hud_set_fullscreen(target.data(),hash);
                             if(t.done){
                                 mockup_hud_set_fullscreen(nullptr,0);mockup_hud_invalidate();
                                 hardware_test_trace("# continue,open=0,loaded=%u",unsigned(t.loaded));
                                 if(t.loaded&&block)return block;
                                 return std::nullopt;
                             }
+                            last_frame=std::move(t.frame);
+                        }
+                        // Rasterize once per loop pass, not per update: per-update rasterizing
+                        // cost more than an update's 33 ms on device, so the clock's debt grew
+                        // into ~27 updates per pass (Azahar trace) and the screen ran too fast.
+                        if(last_frame){
+                            auto& target=(++hash&1)?subscreen_rgb2:subscreen_rgb;
+                            std::fill(target.begin(),target.end(),0);
+                            (void)l3::rasterize_message_windows(last_frame->packets,subscreen_pages,target.data());
+                            mockup_hud_set_fullscreen(target.data(),hash);
+                            last_frame.reset();
                         }
                         mockup_hud_draw(l3::MockupUiState{},l3::BottomScreenModel{},l3::MockupMapView{},nullptr);
                         gfxScreenSwapBuffers(GFX_BOTTOM,false);
