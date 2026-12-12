@@ -5967,7 +5967,12 @@ int main() {
                         pending|=pad_bits(down);
                         const u64 now=svcGetSystemTick();clock.advance((now-last)/CPU_TICKS_PER_USEC,false);last=now;
                         while(clock.consume()){
+                            const uint16_t tick_pressed=pending;
                             auto t=screen->tick(pad_bits(held),pending);pending=0;
+                            {static uint32_t ticks=0;++ticks;
+                             if(tick_pressed||ticks%60u==0u)hardware_test_trace("# continue,tick=%lu,held=%04x,pressed=%04x,sub=%u,step=%u,flags=%08lx",
+                                 (unsigned long)ticks,unsigned(pad_bits(held)),unsigned(tick_pressed),unsigned(screen->sub()),unsigned(screen->step()),
+                                 (unsigned long)screen->windows().flags_80098a58);}
                             {static int was=-1;const int ss=screen->sub()*256+screen->step();
                              if(ss!=was){was=ss;hardware_test_trace("# continue,sub=%u,step=%u",unsigned(screen->sub()),unsigned(screen->step()));}}
                             if(t.read_slot){
