@@ -92,6 +92,9 @@ else
     echo "WARNING: no CUE at $CUE; Roll's voice clips are not installed (text stays silent)."
 fi
 
+# Free disk: delete old pass folders nobody is using (PRUNE=0 to skip).
+PROJECT="$PROJECT" KEEP_PASS="$OUT" bash "$ROOT/tools/prune_passes.sh" || echo "WARNING: pass pruning failed (build is fine)."
+
 cat <<EOF
 
 BUILD OK
