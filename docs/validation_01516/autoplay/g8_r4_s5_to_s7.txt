@@ -1,9 +1,9 @@
-# G8 R4 (DIAGNOSTIC boot once at the ST09 entrance, oracle m3_09 spot; defeat flags preset as in stage9_s5_talk, CANDIDATE):
+# G8 R4 (DIAGNOSTIC boot once at the ST09 entrance, oracle m3_09 spot; oracle m3_09 story flags + defeat flags preset, CANDIDATE):
 # S5 approach (stage2_s5_full's ST09 waypoints, up the ramp at x 20736) -> the man's talk (0x60C, event 0x17, flag 12)
 # -> back down -> ST09 door 1 (17152,5184, +z) -> ST03 area 2 (7552,20480) -> door 1 (6144,24768, +z) -> ST04 area 0
 # -> junk shop (door 2, (-4160,4216), faces -x) -> the wife's reward (set 6, gap G10: 0x22) -> out -> door 7 (+z) -> ST03 area 2
 # -> Roll at the car: stage3_s6 body (0x45, 0x46, 0x52A, 0x3E1) -> door 1 -> ST04 -> the kids' line: stage4_s7 body (0x60F, 0x20).
-# Boot: STAGE="stage 9 area 0 17152 -769 4992 2048" FLAGS=stage9_s5_talk.flags.
+# Boot: STAGE="stage 9 area 0 17152 -769 4992 2048" FLAGS=stage9_s5_r4.flags (oracle m3_09 story flags below 0x600 + the defeat flags 0x611..0x621).
 120 0 0 0
 600 ffffb 17664 4450
 600 ffffb 19200 4450
