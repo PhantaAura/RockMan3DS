@@ -24,9 +24,19 @@ struct OverlayProfile {
 // owner profile verifies SHA-256, this guard rejects a changed size/CRC.
 //   R3_ST00 SHA-256 9490c200edc3a8045af4629e983bed83cab56a9a53b178ac067ea76af3ce413c
 //   R3_ST03 SHA-256 9a38cdafb8d22e621f9e5386291348756aa85a7cae62a6d15e502b4e1051abb0
+// The other stages' addresses come from the same call sequence (one
+// jal 0x800371A0 per overlay; the lui/addiu pair gives TABLE, lui at/lw a0
+// gives SELECTOR); areas = the stage's map areas.
 constexpr OverlayProfile kProfiles[] = {
     {"ST00", 141056u, 0x46628af1u, 0x8011AD1Cu, 0x8011ADE4u, 5},
+    {"ST02",  42616u, 0xa94ce65eu, 0x80106A18u, 0x80106C18u, 4},   // call 0x801001E0
     {"ST03", 117616u, 0x3de25854u, 0x80114D08u, 0x80114F08u, 9},
+    {"ST04",  73176u, 0xa254ef62u, 0x8010AD54u, 0x8010AD9Cu, 6},   // call 0x8010041C
+    {"ST05", 229572u, 0x418d191bu, 0x8012E2D0u, 0x8012E438u, 5},   // call 0x80100B30
+    {"ST06", 179920u, 0x2b6a88bau, 0x80122310u, 0x801224F0u, 6},   // call 0x8010068C
+    {"ST09", 125600u, 0x7bbb7718u, 0x8011DC38u, 0x8011DC90u, 9},   // call 0x801005AC
+    {"ST0C",  76224u, 0x35e8a9e9u, 0x8010C588u, 0x8010C788u, 1},   // call 0x80100DBC
+    {"ST0F",  25024u, 0xbec471dbu, 0x80104D04u, 0x80104D14u, 4},   // call 0x801001E4
 };
 constexpr uint32_t kBase = 0x80100000u;
 }
@@ -62,7 +72,10 @@ int main(int argc, char** argv) {
                 const uint32_t s = word_at(profile->selector + uint32_t(next) * 4u);
                 if (s > selector) { end = s; break; }
             }
-            if (selector > end || end > authored_rows || end - selector > 32)
+            // 0x800371A0 copies 32 rows: a longer authored run (ST0C's one area
+            // has 64) is seen only through its first 32.
+            if (end > selector + 32u) end = selector + 32u;
+            if (selector > end || end > authored_rows)
                 throw std::runtime_error("negative material selector range invalid");
             for (uint32_t slot = 0; slot < end - selector; ++slot) {
                 const uint32_t row = profile->table + (selector + slot) * 8u;
