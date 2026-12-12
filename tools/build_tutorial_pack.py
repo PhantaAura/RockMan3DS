@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse, ctypes, hashlib, json, os, struct, subprocess, tempfile, sys
 from dataclasses import dataclass
 from pathlib import Path
-from mml_pipeline import known_negative_material_overlay, known_stage_negative_overlay, NEGATIVE_OVERLAY_SHA256
+from mml_pipeline import known_negative_material_overlay, known_stage_negative_overlay, NEGATIVE_OVERLAY_SHA256, OPTIONAL_LOADS
 from cook_actor_combat import OwnerExe, build_metadata
 import cook_intro_bg
 from cook_source_fade import cook as cook_source_fade
@@ -743,10 +743,19 @@ def _cook_extra_stage(dat:Path,tools:Path,td:Path,runtime:Path,out:Path,manifest
             (work/key.strip('._')).write_bytes(data); got[key]=r
     missing=[k for k in wanted.values() if k not in got]
     if missing: raise RuntimeError(f'{code}: missing stage resources {missing}')
+    # STxx.HD2 (0x80139F00, ahead of the HED) carries the bit-7 negative cells'
+    # descriptor slots, as ST00.HD2 does; ST04/ST05/ST06 ship one.
+    hd2_args=[]
+    for r in iter_resources(stage_container):
+        if r.internal.upper().endswith(f'\\{code}.HD2'.upper()):
+            if r.typ!=0 or r.load!=OPTIONAL_LOADS['hd2']: raise RuntimeError(f'{code} {r.internal}: unsupported HD2 load layout')
+            data=raw[r.payload_start:r.payload_start+r.size]
+            if len(data)!=r.size: raise RuntimeError(f'{code} {r.internal}: payload out of bounds')
+            (work/'HD2').write_bytes(data); hd2_args=[work/'HD2']; break
     quartet=[work/'MAP.MDT',work/'MAP.IDX',work/'STG',work/'HED']
-    run(tools,'l3cook_st00',*quartet,sout/'map.l3map')
-    run(tools,'l3cook_render',*quartet,sout/'render.l3render')
-    run(tools,'l3cook_map_init',*quartet,sout/'map.l3map',sout/'render.l3render',sout/'init.l3init','--stage0-startup')
+    run(tools,'l3cook_st00',*quartet,sout/'map.l3map',*hd2_args)
+    run(tools,'l3cook_render',*quartet,sout/'render.l3render',*hd2_args)
+    run(tools,'l3cook_map_init',*quartet,sout/'map.l3map',sout/'render.l3render',sout/'init.l3init','--stage0-startup',*hd2_args)
     run(tools,'l3cook_st00_flow',work/'overlay',sout/'flow.l3flow','--stage',str(number))
     if 'spawn' in spec:
         slots,areas=spec['spawn']

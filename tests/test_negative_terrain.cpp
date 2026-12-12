@@ -127,7 +127,12 @@ int main() {
     rejects([&]{(void)l3::count_area_negative_mid_primitives(render,mixed,3);});
     for (size_t i=0;i<3;++i) {
         const auto special=l3::expand_negative_terrain_mid(render,mixed.instances[i],&binding);
-        assert(special.size()==1 && !special[0].texture_binding_known && special[0].material_word==0);
+        // 0x80021B14: a bit-7 cell takes its stream's own material word and UVs.
+        const auto stream_material=[&](const l3::St00RenderSource& rs,const l3::AreaNegativeRenderInstance& in){
+            const auto ri=rs.descriptors[in.descriptor_index].record_indices[l3::st00_descriptor_slot(l3::St00RenderBank::Primary,l3::St00Lod::Mid)];
+            const auto& rec=rs.records[ri];return rec.materials[rs.streams[rec.stream_indices[0]].material_slot];};
+        assert(special.size()==1 && special[0].texture_binding_known &&
+               special[0].material_word==stream_material(render,mixed.instances[i]));
         assert(special[0].uv==p.uv);
         for (int32_t y:special[0].world_y) assert(y==mixed.instances[i].origin.y);
     }
