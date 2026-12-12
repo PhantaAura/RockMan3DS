@@ -6193,9 +6193,12 @@ int main() {
                         const bool slam_now=autoplay_step.keys==kAutoplayFight&&g_autoplay_boss_slam&&!g_option_settings.turn_800c1b64;
                         if(slam_now){
                             if(!slam_was){sx=int(pp.x);slide_frames=0;}
-                            if(++slide_frames%6==0){
+                            // Judge every 18 frames, not 6: at the 30 Hz update a slide had not started
+                            // within 6 frames, so dx read 0, the key flipped every 6 frames and Mega Man
+                            // never left the slam line (Azahar, 1e75a3b: x stayed -256 for 40 frames).
+                            if(++slide_frames%18==0){
                                 const int dx=int(pp.x)-sx;
-                                if(dx>=-12&&dx<=12){want=-want;key_left=!key_left;}   // blocked: go the other way
+                                if(dx>=-4&&dx<=4){want=-want;key_left=!key_left;}     // blocked: go the other way
                                 else if((dx>0)!=(want>0))key_left=!key_left;          // wrong way: other key
                                 sx=int(pp.x);
                             }
