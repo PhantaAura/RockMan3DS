@@ -38,3 +38,13 @@ FINAL_1_0_COMPARISON.md says the oracle's in-mission death "returns to the missi
   title load.
 So both game-over routines go to the title, which is what the port does. The mission-start
 claim is UNKNOWN until its oracle trace is re-read; nothing is ported for it.
+
+## Azahar check (2026-12-12, c7ba071, pass-20261212-173226)
+Route `tutorial-boss-work/route_continue.txt` (title Start, Down, A; then A on card 1, slot 1,
+Yes), with `save_01516_slot1.blk` made by `l3make_save_block` (stage 3 area 1,
+(-5010,-1,1299) heading 1255, life 80, flags `autoplay/stage3_s6.flags`). Trace:
+`continue,read_slot=1,result=0` → `continue,open=0,loaded=1` →
+`stage_arrival,stage=3,area=1,x=-5010,y=-1,z=1299,heading=1255,applied=1,hp=80`.
+Fixed during the check: the load screen rasterized the bottom screen on every 30 Hz update, which
+cost more than an update on device, so it ran ~27 updates per frame; it now rasterizes once
+per loop pass (c7ba071). Still not compared with an oracle-written card (SOURCE_BACKED_PARTIAL).
