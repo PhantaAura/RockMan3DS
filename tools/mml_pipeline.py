@@ -43,7 +43,14 @@ def known_negative_material_overlay(data):
 # Other stage overlays whose negative-material table l3cook_negative_materials
 # reads (same 0x800371A0 call shape as ST00): stage -> (bytes, CRC-32, SHA-256).
 STAGE_NEGATIVE_OVERLAYS = {
+    2: (42616, 0xA94CE65E, 'bb9fc0bad2e2da5970d65cf4eb5a1e3afbfe105726590fb4c3e82e0a5b9909dd'),
     3: (117616, 0x3DE25854, '9a38cdafb8d22e621f9e5386291348756aa85a7cae62a6d15e502b4e1051abb0'),
+    4: (73176, 0xA254EF62, 'f184276036a4d7ef1a7caba8bf6cbcccce7a805f3fcfe166f163eb50ca7a786a'),
+    5: (229572, 0x418D191B, '5b84044be613701155f03bd36f5d898e0057ac17da98824a8ad98bb93be4507e'),
+    6: (179920, 0x2B6A88BA, 'e7c699ad7b704942173cd77a7ff638cbeca603518a86357b4ca225a89fa94e63'),
+    9: (125600, 0x7BBB7718, 'e43fc564cbe23cbdfcf136f5f19d1eee4f5558b79933808bce5243c9e1d47490'),
+    12: (76224, 0x35E8A9E9, '84da62d095854175020308aa27c9165aca6a6e35e5fe34c91011037da8a437ab'),
+    15: (25024, 0xBEC471DB, '6208fec8b40d838a5d31a64fc048cf430d67a0353dc57ae05198c8f30b00ce30'),
 }
 
 

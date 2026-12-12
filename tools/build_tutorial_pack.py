@@ -119,7 +119,10 @@ EXTRA_STAGES={
        'area_variants':{0:(('b','ST05_00B.BIN',r'..\EMBIN\ST05_00B.EBD'),),
                         1:(('c','ST05_01C.BIN',r'..\EMBIN\ST05_01c.EBD'),)},
        # Stage init 0x80106B28: 0x8001E4C4(0x801309B4, 0x801309BC + 8 * 0x800C1B62); flag 1 -> row 13, flag 2 -> row 12.
-       'door_locks':(0x801309B4,14,((1,13),(2,12))),
+       # Rows 14 (0x80130A2C: area 1's lockdown, 0x80106F00 / 0x80106F94) and 15 (0x80130A34: after
+       # the fight, 0x80106FEC) are passed explicitly, so 16 rows are copied (14 left the S9/S10
+       # lockdown unapplied: gap G12; checked against the oracle m3_29: row 13 then 14 = 7e1..7e6, 7e8).
+       'door_locks':(0x801309B4,16,((1,13),(2,12))),
        # 0x80105C18's set table (28 sets) and records, ST05's generic NPC tables (ST03's bytes).
        'stage_data':['80130668:224','8012F464:3360','8013106C:112','80131128:64','80131194:112','80131448:920'],
        # Classes whose variant 0 (1F800058 table 0x8012D9C4) is the generic NPC 0x8010D400.

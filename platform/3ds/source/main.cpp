@@ -1236,7 +1236,9 @@ void rebuild_terrain_batches(const l3::RuntimeMap& map,
         // Face-test index lists need the original quad order (6 vertices each)
         // and 16-bit indices.
         auto q = quads.find(kv.first);
-        if (q != quads.end() && q->second.size() * 6u == owned_batch.vertex_count && owned_batch.vertex_count <= 65535u) {
+        // Batches above 65535 vertices (one ground material covering an area,
+        // e.g. ST06 area 0: 14040 Near quads) draw in 16-bit index chunks.
+        if (q != quads.end() && q->second.size() * 6u == owned_batch.vertex_count) {
             const size_t index_bytes = q->second.size() * 12u * sizeof(uint16_t);
             owned_batch.indices = static_cast<uint16_t*>(linearAlloc(index_bytes));
             if (owned_batch.indices) {
@@ -3417,7 +3419,24 @@ void draw_terrain(const l3::TerrainFaceCamera* faces = nullptr, uint8_t positive
             // rules) with the 0x1F800008 camera; see terrain_visibility.h.
             const size_t q = batch.quads.size();
             size_t drawn = 0, black = 0, see = 0;
+            // 16-bit indices: an oversized batch draws chunk by chunk with the
+            // vertex/colour streams rebased; its black and see-through faces
+            // join the main list there (CANDIDATE).
+            constexpr size_t kChunkQuads = 65532u / 6u;
+            const bool chunked = q > kChunkQuads;
+            size_t chunk_base = 0, chunk_first_drawn = 0;
+            const auto flush_chunk = [&] {
+                if (drawn > chunk_first_drawn) {
+                    configure_terrain_attributes_uv(batch.vbo + 6u * chunk_base, face_colors ? batch.colors + 18u * chunk_base : nullptr);
+                    ++g_runtime_diag.draw_calls;
+                    g_submitted_vertices += static_cast<uint32_t>(6u * (drawn - chunk_first_drawn));
+                    C3D_DrawElements(GPU_TRIANGLES, int(6u * (drawn - chunk_first_drawn)), C3D_UNSIGNED_SHORT,
+                                     batch.indices + 6u * chunk_first_drawn);
+                }
+                chunk_first_drawn = drawn;
+            };
             for (size_t k = 0; k < q; ++k) {
+                if (chunked && k - chunk_base == kChunkQuads) { flush_chunk(); chunk_base = k; }
                 const auto& quad = batch.quads[k];
                 if (cells && cells->valid) {
                     const auto& bits = quad.negative ? cells->negative_visible : cells->idx_visible;
@@ -3499,19 +3518,22 @@ void draw_terrain(const l3::TerrainFaceCamera* faces = nullptr, uint8_t positive
                 switch (r.face) {
                 case l3::TerrainFace::Draw:
                     // 0x1F80007C faces wait for draw_terrain_see_through.
-                    if (r.see_through) { out = batch.indices + 6u * (q - 1u - see++); ++g_terrain_face_stats.see_through; }
+                    if (r.see_through && !chunked) { out = batch.indices + 6u * (q - 1u - see++); ++g_terrain_face_stats.see_through; }
                     else out = batch.indices + 6u * drawn++;
                     ++g_terrain_face_stats.drawn; break;
                 case l3::TerrainFace::Unsupported: out = batch.indices + 6u * drawn++; ++g_terrain_face_stats.unsupported; break;
-                case l3::TerrainFace::Black: out = batch.indices + 6u * (q + black++); ++g_terrain_face_stats.black; break;
+                case l3::TerrainFace::Black:
+                    out = chunked ? batch.indices + 6u * drawn++ : batch.indices + 6u * (q + black++);
+                    ++g_terrain_face_stats.black; break;
                 case l3::TerrainFace::Skip: ++g_terrain_face_stats.skipped; if (r.off_screen) ++g_terrain_face_stats.off_screen; break;
                 }
-                if (out) for (unsigned i = 0; i < 6u; ++i) out[i] = uint16_t(6u * k + i);
+                if (out) for (unsigned i = 0; i < 6u; ++i) out[i] = uint16_t(6u * (k - chunk_base) + i);
             }
             GSPGPU_FlushDataCache(batch.indices, q * 12u * sizeof(uint16_t));
             if (face_colors) GSPGPU_FlushDataCache(batch.colors, q * 18u * sizeof(float));
             batch.black_count = black;
             batch.see_through_count = see;
+            if (chunked) { flush_chunk(); continue; }
             if (drawn) {
                 ++g_runtime_diag.draw_calls;
                 g_submitted_vertices += static_cast<uint32_t>(6u * drawn);

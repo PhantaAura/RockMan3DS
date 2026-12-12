@@ -3815,7 +3815,10 @@ void RuntimeSession::update_st05_event5(const RuntimeInputFrame& in){
     if(st.release_tron&&st05_tron_slot_){const size_t s=*st05_tron_slot_;st03_objects_[s]={};st05_pole_trons_[s].reset();st03_object_current_[s]=nullptr;st05_tron_slot_.reset();}
     if(st.release_dog&&st05_dog_slot_){const size_t s=*st05_dog_slot_;st03_objects_[s]={};st05_dogs_[s].reset();st03_object_current_[s]=nullptr;st05_dog_slot_.reset();}
     for(uint8_t m=0;m<step.message_count;++m){
-        if(dialogue_.active)break;
+        // 0x8005382C refuses only on 0x80098A58 & 0x400000 (or 0x80098824 != 0); an open
+        // slot-0 window is replaced (VERIFIED: oracle m3_24, line 8 opens 90 frames after
+        // line 7 and replaces it with no input; G11).
+        if(dialogue_.active)stop_dialogue();
         try{if(map_area_index_<message_banks_->size())start_source_tutorial_dialogue({uint16_t(map_area_index_),step.messages[m]});}catch(const std::exception&){}
     }
     if(step.skipped&&dialogue_.active)stop_dialogue();
@@ -4730,6 +4733,11 @@ void RuntimeSession::set_story_flag(uint16_t bit,bool value){
     const uint8_t mask=uint8_t(1u<<(bit&7u));auto& v=story_flags_[bit>>3u];if(value)v=uint8_t(v|mask);else v=uint8_t(v&uint8_t(~mask));
     if(bit<2048){auto& known=source_event_flags_.known[bit>>3u];known=uint8_t(known|mask);
         auto& source=source_event_flags_.values[bit>>3u];if(value)source=uint8_t(source|mask);else source=uint8_t(source&uint8_t(~mask));}
+    if(value){   // 0x8001DA8C's extra writes (a clear has none): e.g. 0x558 also sets 0x5D8
+        const auto fx=source_story_flag_set_effects_8001da8c(bit);
+        for(uint8_t i=0;i<fx.clear_count;++i)set_story_flag(fx.clear[i],false);
+        for(uint8_t i=0;i<fx.set_count;++i)set_story_flag(fx.set[i],true);
+    }
 }
 bool RuntimeSession::story_flag(uint16_t bit)const{return bit<kL3StoryFlagBytes*8u && (story_flags_[bit>>3u]&(1u<<(bit&7u)))!=0;}
 std::vector<uint8_t> RuntimeSession::raw_message_bank(size_t bank) const{
