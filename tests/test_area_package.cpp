@@ -226,7 +226,12 @@ void exercise_negative_package(const std::filesystem::path& path,
     assert(geometry.size() == 1 && geometry[0].texture_binding_known && geometry[0].material_word == 0x0010001du);
     assert(!l3::find_negative_material_binding(package.negative_materials, 0, placement.instances[1].packed_cell));
     const auto special = l3::expand_negative_terrain_mid(package.render, placement.instances[1], binding);
-    assert(special.size() == 1 && !special[0].texture_binding_known && special[0].material_word == 0);
+    // 0x80021B14: a bit-7 cell takes its stream's own material word and UVs.
+    const auto stream_material=[&](const l3::St00RenderSource& rs,const l3::AreaNegativeRenderInstance& in){
+            const auto ri=rs.descriptors[in.descriptor_index].record_indices[l3::st00_descriptor_slot(l3::St00RenderBank::Primary,l3::St00Lod::Mid)];
+            const auto& rec=rs.records[ri];return rec.materials[rs.streams[rec.stream_indices[0]].material_slot];};
+    assert(special.size() == 1 && special[0].texture_binding_known &&
+           special[0].material_word == stream_material(package.render, placement.instances[1]));
 
     // Decoded and peak admission include the optional material allocation.
     auto bounded = limits;
@@ -291,7 +296,9 @@ void exercise_negative_package(const std::filesystem::path& path,
         assert(available.special_cells_unbound == (mode == 2 ? 0u : 1u));
         if (!available.instances.empty()) {
             const auto fallback = l3::expand_negative_terrain_mid(compatible.render, available.instances[0], nullptr);
-            assert(fallback.size() == 1 && !fallback[0].texture_binding_known);
+            // Without a table only a bit-7 cell (its own stream material) is textured.
+            const bool special_cell = (available.instances[0].packed_cell & 0x80u) != 0;
+            assert(fallback.size() == 1 && fallback[0].texture_binding_known == special_cell);
         }
     }
     package.unload();

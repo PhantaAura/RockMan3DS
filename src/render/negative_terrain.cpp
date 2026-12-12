@@ -129,9 +129,24 @@ std::vector<ExpandedRenderPrimitive> expand_negative_terrain_lod(
             const auto local = positive_terrain_consecutive_xyz(source);
             ExpandedRenderPrimitive primitive;
             primitive.prefix = source.prefix;
-            // HD2 establishes geometry identity only. The default atlas table
-            // must not lend its palette/UV state to the special branch.
-            primitive.texture_binding_known = !(instance.packed_cell & 0x80u) && binding && binding->known;
+            // 0x80021B14: a bit-7 (special, HD2) cell takes the stream's own
+            // material word (lw -4(stream) -> 0x1F80013C) and its UVs, as
+            // positive geometry does; other cells take the 0x800BADB0 table
+            // row (| 0x1D) and its atlas tile.
+            if (instance.packed_cell & 0x80u) {
+                primitive.texture_binding_known = true;
+                primitive.material_word = record.materials[stream.material_slot];
+                primitive.uv = source.uv;
+                for (size_t v = 0; v < 4; ++v) {
+                    const auto xz = legends_tile_transform_xz(wrap16(instance.origin.x),
+                        wrap16(instance.origin.z), local.x[v], local.z[v], stream.base_shift,
+                        instance.packed_cell);
+                    primitive.world_x[v] = xz.x; primitive.world_y[v] = instance.origin.y; primitive.world_z[v] = xz.z;
+                }
+                out.push_back(primitive);
+                continue;
+            }
+            primitive.texture_binding_known = binding && binding->known;
             primitive.material_word = primitive.texture_binding_known ? binding->material_word : 0;
             // Mid/Far clear packed bit 15 (0x8002196C): the fixed atlas tile.
             // Near keeps it: stream UVs plus per-face tiles, which need the v2
