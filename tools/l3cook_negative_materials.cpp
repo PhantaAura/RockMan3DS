@@ -35,7 +35,7 @@ constexpr OverlayProfile kProfiles[] = {
     {"ST05", 229572u, 0x418d191bu, 0x8012E2D0u, 0x8012E438u, 5},   // call 0x80100B30
     {"ST06", 179920u, 0x2b6a88bau, 0x80122310u, 0x801224F0u, 6},   // call 0x8010068C
     {"ST09", 125600u, 0x7bbb7718u, 0x8011DC38u, 0x8011DC90u, 9},   // call 0x801005AC
-    {"ST0C",  76224u, 0x35e8a9e9u, 0x8010C588u, 0x8010C788u, 1},   // call 0x80100DBC
+    {"ST0C",  76224u, 0x35e8a9e9u, 0x8010C588u, 0x8010C788u, 4},   // call 0x80100DBC
     {"ST0F",  25024u, 0xbec471dbu, 0x80104D04u, 0x80104D14u, 4},   // call 0x801001E4
 };
 constexpr uint32_t kBase = 0x80100000u;
@@ -72,8 +72,8 @@ int main(int argc, char** argv) {
                 const uint32_t s = word_at(profile->selector + uint32_t(next) * 4u);
                 if (s > selector) { end = s; break; }
             }
-            // 0x800371A0 copies 32 rows: a longer authored run (ST0C's one area
-            // has 64) is seen only through its first 32.
+            // 0x800371A0 copies 32 rows: a longer authored run (the last area's,
+            // which runs to the end of the table) is seen only through its first 32.
             if (end > selector + 32u) end = selector + 32u;
             if (selector > end || end > authored_rows)
                 throw std::runtime_error("negative material selector range invalid");
