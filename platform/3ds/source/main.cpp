@@ -1593,6 +1593,8 @@ struct DiagnosticAutoplay {
     bool active=false; std::vector<DiagnosticAutoplayStep> steps;
     size_t index=0; uint32_t used=0; u32 previous=0;
     int turn_sign=1; int last_gap=-1; bool last_turned=false;
+    // Fight steps: the turn key sent last frame (-1 none, 0 right, 1 left) and the heading then.
+    int fight_last_left=-1; int fight_last_heading=0;
 };
 static DiagnosticAutoplay g_autoplay;
 // Autoplay only: the Area 3 boss is winding up a slam (substate 6, phase <= 3).
@@ -1612,11 +1614,20 @@ static u32 autoplay_fight_keys(int tx,int tz,int heading,int approach,bool slam,
     const int want=int(std::lround(std::atan2(double(-tx),double(-tz))*4096.0/6.283185307179586))&0xfff;
     int gap=(want-heading)&0xfff;if(gap>2048)gap-=4096;
     const int mag=gap<0?-gap:gap;
-    if(g_autoplay.last_turned&&g_autoplay.last_gap>=0&&mag>g_autoplay.last_gap+2)g_autoplay.turn_sign=-g_autoplay.turn_sign;
-    g_autoplay.last_gap=mag;g_autoplay.last_turned=mag>64;
+    // Learn which key raises the heading from the heading's own motion after a turn key.
+    // (Learning from the target gap thrashed against moving Reaverbots: the gap grows while
+    // they walk, the sign flipped every update at 30 Hz, and the turn keys cancelled out.)
+    if(g_autoplay.fight_last_left>=0){
+        int dh=(heading-g_autoplay.fight_last_heading)&0xfff;if(dh>2048)dh-=4096;
+        if(dh!=0)g_autoplay.turn_sign=((dh>0)==(g_autoplay.fight_last_left==1))?1:-1;
+    }
+    g_autoplay.fight_last_heading=heading;g_autoplay.fight_last_left=-1;
     u32 keys=0;
     // The Turn setting picks the turn buttons (L/R by default, D-pad when swapped).
-    if(mag>64)keys|=autoplay_turn_key((gap>0)==(g_autoplay.turn_sign>0));
+    if(mag>64){
+        const bool left=(gap>0)==(g_autoplay.turn_sign>0);
+        keys|=autoplay_turn_key(left);g_autoplay.fight_last_left=left?1:0;
+    }
     else if(tick%4u<2u)keys|=KEY_Y;  // fire on every non-slam frame window (aligned)
     const long d2=long(tx)*tx+long(tz)*tz;
     long lo=380,hi=-1;
