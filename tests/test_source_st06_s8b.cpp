@@ -57,6 +57,27 @@ int main() {
         if (s.base.ended) done = s.place_npcs && s.release11;
     }
     CHECK((m11 == std::vector<uint8_t>{12, 13, 14, 15, 16, 17, 18}) && done);
+    // Event 0x0B's camera programs (table 0x80122894): program 0 from the scene
+    // start, then 1 / 2 / 3 / 0 at the timeline switches of subs 3 / 6 / 13 / 16;
+    // the record callback 0x80101A38 runs each one (op 16 stores the target).
+    {
+        St06EventProfile c = p; c.cameras11 = true;
+        for (size_t k = 0; k < 4; ++k)   // op 16 target (k, 0, 0) << 16, then the end marker
+            c.c11[k].words = {0x10000000u, uint32_t(k + 1) << 16, 0u, 0u, 0xFFFFFFFFu};
+        auto e = start_st03_s6_event(11);
+        std::vector<int32_t> seen; size_t last = 99;
+        for (int fr = 0; fr < 2000 && e.active; ++fr) {
+            (void)step_st06_event11_801012cc(e, c, i11);
+            if (!e.camera_program) continue;
+            const size_t k = size_t(e.camera_program - c.c11.data());
+            if (k != last) { last = k; seen.push_back(int32_t(k)); }
+            CHECK(e.camera.pc == 0 || e.camera.target[0] == int32_t((k + 1) << 16));
+        }
+        CHECK((seen == std::vector<int32_t>{0, 1, 2, 3, 0}));
+        // Without cooked cameras the event leaves no stale program behind.
+        auto f = start_st03_s6_event(11); f.camera_program = &p.c13;
+        (void)step_st06_event11_801012cc(f, p, i11); CHECK(!f.camera_program);
+    }
     // Event 0x62: Tron's lines 18 / 20 around the player's 19, then the end.
     {
         St06EventProfile q; q.loaded98 = true;

@@ -1496,6 +1496,37 @@ bool draw_source_subtract_uv(uint8_t r,uint8_t g,uint8_t b,uint16_t width,uint16
     return true;
 }
 
+// Fade type 21's bands (0x80019210): per-row summed B - F subtraction over
+// the 400-pixel row, drawn in 2-pixel strips in screen space.
+void draw_source_subtract_rows_uv(const std::array<uint16_t,240>& rows) {
+    if(!use_uv_renderer())return;
+    C3D_Mtx tilt;Mtx_OrthoTilt(&tilt,0.f,400.f,240.f,0.f,-1.f,1.f,true);
+    C3D_Mtx identity;Mtx_Identity(&identity);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,g_u_projection,&tilt);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,g_u_model_view,&identity);
+    configure_immediate_attributes_uv();configure_texenv_uv(false);
+    C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
+    C3D_AlphaTest(false,GPU_ALWAYS,0);
+    C3D_AlphaBlend(GPU_BLEND_REVERSE_SUBTRACT,GPU_BLEND_ADD,GPU_ONE,GPU_ONE,GPU_ONE,GPU_ZERO);
+    ++g_runtime_diag.draw_calls;
+    C3D_ImmDrawBegin(GPU_TRIANGLES);
+    for(int y=0;y<240;y+=2){
+        const unsigned v=std::min<unsigned>(255u,rows[size_t(y)]);
+        if(!v)continue;
+        const unsigned five=v>>3;const float c=float((five<<3)|(five>>2))/255.f;
+        const float y0=float(y),y1=float(y+2);
+        const float quad[6][2]={{0,y0},{400,y0},{400,y1},{0,y0},{400,y1},{0,y1}};
+        for(const auto& q:quad){
+            C3D_ImmSendAttrib(q[0],q[1],0.0f,1.0f);C3D_ImmSendAttrib(c,c,c,1.0f);C3D_ImmSendAttrib(0.0f,0.0f,0.0f,0.0f);
+            ++g_submitted_vertices;
+        }
+    }
+    C3D_ImmDrawEnd();
+    C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_ONE,GPU_ZERO,GPU_ONE,GPU_ZERO);
+    C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_ALL);
+    if(alpha_requested())C3D_AlphaTest(true,GPU_GREATER,0);
+}
+
 void draw_source_fade_uv(const l3::SourceFadePresentation& fade) {
     if(fade.visible&&fade.subtract_from_scene)
         (void)draw_source_subtract_uv(fade.grayscale,fade.grayscale,fade.grayscale,fade.width,fade.height);
@@ -2147,6 +2178,10 @@ DrawPassFrame draw_source_draw_passes_uv(const l3::ChildRuntime& children,const 
 }
 // The scene view of the current frame (0x8001E550), when bound.
 static std::optional<l3::SourceSceneViewFrame> g_scene_view_frame;
+// InitGeom + 0x80011F48 (OFX/OFY 160/120, H 384): the projection stage scene
+// cameras use (stages never bind the ST00 phase-6 copy).
+static std::optional<l3::SourceProjectionControls> g_boot_projection;
+static bool g_stage_scene_camera = false;
 size_t draw_source_scene_e0_uv(const l3::RuntimeSession& session,const l3::SceneE0Resources& resources) {
     if(!use_uv_renderer()||!resources.resident_in(session.active_area().ebd))return 0;
     configure_immediate_attributes_uv();configure_texenv_uv(false);
@@ -5193,6 +5228,7 @@ int main() {
             l3::SourceProjectionControls player_projection;
             l3::source_projection_init_geom_8007a4f0(player_projection);
             (void)l3::initialize_source_scene_projection_80011f48(player_projection,*actor_metadata.scene_view);
+            g_boot_projection=player_projection;
             hardware_test_trace("# source_player_projection,bound=%u,owner=8007A4F0+80011F48,dq=INITGEOM",
                 unsigned(l3::bind_source_projection_controls(g_source_player_gte,player_projection)));
         }
@@ -8415,6 +8451,28 @@ int main() {
             }
 
 
+            // Stage events (S5-S9): the event's camera program owns the view
+            // while it runs (0x8001EC0C -> 0x8001E550 -> 0x80038324 -> 0x80037FB4),
+            // composed with the boot projection.
+            g_stage_scene_camera=false;
+            if(!source_camera_bound&&!g_source_event_boot&&use_uv_renderer()&&actor_metadata.scene_view&&g_boot_projection) {
+                if(const auto v=session.stage_event_camera_view()) {
+                    const auto f=l3::compose_source_scene_view_frame(*actor_metadata.scene_view,refs,v->target,v->yaw,v->pitch,
+                        v->distance,v->shift,384u,int32_t(160u<<16),int32_t(120u<<16));
+                    g_scene_view_frame=f;
+                    for(size_t row=0;row<4;++row)view.r[row]=FVec4_New(f.native_view_row_major[row*4],
+                        f.native_view_row_major[row*4+1],f.native_view_row_major[row*4+2],f.native_view_row_major[row*4+3]);
+                    Mtx_PerspTilt(&frame_projection,C3D_AngleFromDegrees(f.vertical_fov_degrees),
+                        l3::kFrontendAspect,l3::kFrontendNear,l3::kFrontendFar,false);
+                    source_camera_bound=true;g_stage_scene_camera=true;
+                    if(session.frame_counter()%60u==0u)
+                        hardware_test_trace("# stage_scene_camera,frame=%lu,event=%u,pc=%lu,tracked=%u,target=%ld/%ld/%ld,yaw=%d,pitch=%d,distance=%d,shift=%u",
+                            (unsigned long)session.frame_counter(),unsigned(session.st03_event8().event),(unsigned long)session.st03_event8().camera.pc,
+                            unsigned(session.st03_event8().camera.tracked),(long)v->target[0],(long)v->target[1],(long)v->target[2],
+                            int(v->yaw),int(v->pitch),int(v->distance),unsigned(v->shift));
+                }
+            }
+
             // 0.0.15.8: door objects swap IDX descriptors (0x8003AC24); show
             // the live descriptor without rebuilding the area. The door-leaf
             // rotation of state 2 (0x801126DC) is UNKNOWN/unported, so the
@@ -8460,7 +8518,7 @@ int main() {
                     scene_camera=l3::source_gameplay_camera_80037fb4(refs,f.target,f.distance,f.yaw,f.pitch,
                         f.source_shift,source_follow.retained_pad_1f8000f2);
                     faces=l3::make_scene_face_camera(scene_camera->camera_1f800008,&session.active_area().flow.setup_blob,
-                        session.source_event_phase6_context().projection,f.source_shift);
+                        g_stage_scene_camera?*g_boot_projection:session.source_event_phase6_context().projection,f.source_shift);
                 }
                 if(faces&&!scene_camera){faces->lod_1f800074=source_follow.scratch_shift_1f800074;}
                 if(faces){
@@ -8828,9 +8886,14 @@ int main() {
                 draw_source_subtract_uv(scene_overlay->r,scene_overlay->g,scene_overlay->b,
                     scene_overlay->width,scene_overlay->height);
             if(g_game_over.active&&use_uv_renderer())draw_game_over_overlay(g_game_over);
+            // A door's fade-out holds black until its load commits; a queued
+            // fade keeps the plane until the scheduler takes it.
             if((g_source_event_boot||g_game_over.active||session.source_post_win_event().active||session.source_post_win_handoff()||
-                session.source_fade_callback_state().running)&&use_uv_renderer()&&g_hardware_scene_draw==HardwareSceneDraw::All)
+                session.source_fade_callback_state().running||session.source_fade_intents().count||session.source_fade_holds_screen())&&
+                use_uv_renderer()&&g_hardware_scene_draw==HardwareSceneDraw::All){
+                if(const auto* bands=session.source_fade_bands())draw_source_subtract_rows_uv(*bands);
                 draw_source_fade_uv(session.source_fade_presentation());
+            }
             submit_gpu_frame();
             if(g_render_submissions==0)boot_log(MML_BOOT_FIRST_FRAME,"first 3D GPU submission queued; completion pending");
             ++g_render_submissions;

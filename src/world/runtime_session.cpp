@@ -223,7 +223,8 @@ bool RuntimeSession::transition_to_location(size_t id,RuntimeVec3i p,uint16_t ya
     // from this native diagnostic transition succeeding.
     source_event_profile_.reset();source_event_stage_.reset();
     source_event_transition_.reset();source_event_busy_.reset();source_event_result_={};
-    source_door_request_.reset();source_exit_request_.reset();source_door_result_={};
+    source_door_request_.reset();source_exit_request_.reset();source_door_result_={};source_leave_fade_=0;stage_static_camera_.reset();
+    source_fade_type21_={};source_fade_bands_=nullptr;
     source_fade_profile_.reset();source_fade_context_={};source_fade_intents_={};
     source_fade_callback_={};source_fade_endpoint_hold_.reset();
     source_effect_dispatch_lease_.invalidate();source_effect_dispatch_profile_.reset();source_prop_lift_profile_.reset();invalidate_source_prop_foreign_globals(source_prop_foreign_globals_);source_event_phase5_profile_.reset();source_event_phase5_context_={};source_event_phase5_resources_={};source_event_phase6_context_={};source_handoff_display_.reset();source_scene_actor40_initializer_globals_={};source_event_phase6_profile_.reset();
@@ -1963,6 +1964,15 @@ void RuntimeSession::update_source_door_event(){
         // Type 1 (walk-through exit): 356C = 0xFF, no event 0; the main loop
         // loads the area at once.
         source_exit_request_=source_door_result_.request;++source_door_generation_;
+        if(source_door_result_.status==SourceDoorStatus::LoadRequested&&source_exit_request_->raw[25]==21){
+            // Phase 3 subphase 3 with 356C = 2 and 3571 = 21 (>= 0x10): player
+            // +6 |= 3, +0x110/+0x111 = 0, then fade 21; subphase 4 waits for it.
+            source_fade_type21_player_06_=player_.bytes[6];
+            player_.bytes[6]=uint8_t(player_.bytes[6]|3u);player_.bytes[0x110]=0;player_.bytes[0x111]=0;
+            start_source_fade_type21(source_fade_type21_);source_leave_fade_=1;
+            auto& w=source_fade_context_.work_80098a68;
+            w.raw[10]=w.raw[11]=0xFF;w.known[10]=w.known[11]=1;   // busy 0xFFFF
+        }
         return;
     }
     if(source_door_result_.request){
@@ -1976,13 +1986,14 @@ void RuntimeSession::update_source_door_event(){
 std::optional<SourceEventHandoffTransitionIntent> RuntimeSession::source_door_transition() const noexcept {
     // A walk-through exit (356C = 0xFF) is offered at once, same stage only.
     if(source_exit_request_){
+        if(source_exit_request_->raw[20]==2&&source_leave_fade_==1)return std::nullopt;   // fade 21 running
         auto t=source_door_transition_intent(*source_exit_request_,source_door_generation_);
         if(t.source_stage!=stage_)return std::nullopt;
         return t;
     }
     // Offered while event 0 substate 6 waits for the loader (356C == 1).
     const auto& e=source_door_event0_;
-    if(!source_door_request_||!e.active||e.phase!=1||e.substate!=6||e.status_356c!=1)return std::nullopt;
+    if(!source_door_request_||!e.active||e.phase!=1||e.substate!=6||e.status_356c!=1||source_leave_fade_!=2)return std::nullopt;
     return source_door_transition_intent(*source_door_request_,source_door_generation_);
 }
 bool RuntimeSession::can_commit_source_door_transition() const noexcept {
@@ -2004,7 +2015,19 @@ bool RuntimeSession::commit_source_door_transition() {
     if(source_exit_request_){
         // Walk-through exit: the spawn is the arrival; the player keeps its state.
         const RuntimeVec3i at{rds16w(prepared,0x14),rds16w(prepared,0x16),rds16w(prepared,0x18)};
+        const bool load=source_exit_request_->raw[20]==2;const uint8_t arrival=source_exit_request_->raw[24];
+        const auto fade_profile=source_fade_profile_;const auto fade_context=source_fade_context_;
+        const auto fade_intents=source_fade_intents_;const auto fade_callback=source_fade_callback_;
+        const auto fade_hold=source_fade_endpoint_hold_;
         if(!transition_to_area(intent.destination_area,at,rd16w(prepared,0x56)))return false;
+        source_fade_profile_=fade_profile;source_fade_context_=fade_context;source_fade_intents_=fade_intents;
+        source_fade_callback_=fade_callback;source_fade_endpoint_hold_=fade_hold;
+        if(load){
+            // The load respawns the player (CANDIDATE: +6 restored); subphase 0
+            // of the new area fades 0x3570 (2).
+            prepared.bytes[6]=source_fade_type21_player_06_;
+            if(arrival!=0xFF)(void)start_source_fade_80017c30(arrival);
+        }
         player_=prepared;
         if(source_event_consumers_bound_)source_event_player_known_=known;
         sync_primary_position_from_fixed();player_contact_={};
@@ -2018,7 +2041,17 @@ bool RuntimeSession::commit_source_door_transition() {
     prepared.bytes[8]=3;prepared.bytes[9]=1;
     const RuntimeVec3i spawn{rds16w(prepared,0x14),rds16w(prepared,0x16),rds16w(prepared,0x18)};
     auto event=source_door_event0_;
+    // The fade work 0x80098A68 is global: the leave fade's black plane stays
+    // through the load.
+    const auto fade_profile=source_fade_profile_;const auto fade_context=source_fade_context_;
+    const auto fade_intents=source_fade_intents_;const auto fade_callback=source_fade_callback_;
+    const auto fade_hold=source_fade_endpoint_hold_;
     if(!transition_to_area(intent.destination_area,spawn,rd16w(prepared,0x56)))return false;
+    source_fade_profile_=fade_profile;source_fade_context_=fade_context;source_fade_intents_=fade_intents;
+    source_fade_callback_=fade_callback;source_fade_endpoint_hold_=fade_hold;
+    source_leave_fade_=0;
+    // Phase 3 subphase 0 of the new area (0x8001594C): fade 0x3570 unless 0xFF.
+    if(event.lanes[24]!=0xFF)(void)start_source_fade_80017c30(event.lanes[24]);
     player_=prepared;
     if(source_event_consumers_bound_){
         for(const size_t at:{size_t(8),size_t(9)})known[at]=1;
@@ -2969,7 +3002,16 @@ void RuntimeSession::update_st04_kid(size_t i){
     in.start_pressed=(st03_pressed_psx_mask_&0x0008u)!=0;   // 0x8001DE84
     in.anim_a4=st03_object_cursor_[i].frame_a4;
     in.angle_steps=actor_angle_steps_;
+    const uint8_t state_before=k.state_08;
     const auto x=step_st04_kid(k,in);
+    if(k.kind==St04KidKind::Jim&&x.camera_unported){
+        if(state_before==20){
+            // 0x8001E6C0(0,0,0), then the block: target +0x10.. (-3560,-200,3035),
+            // yaw +0x40 = 0, pitch +0x44 = 384, distance +0x48 = 512.
+            SourceCameraView v;v.target={{-3560,-200,3035}};v.yaw=0;v.pitch=384;v.distance=512;v.shift=0;
+            stage_static_camera_=v;
+        }else if(state_before==29)stage_static_camera_.reset();   // 0x800A395C = 1
+    }
     if(x.init)o.w.flags_00|=2u;
     if(x.heading_add)o.w.rot_54[1]=uint16_t((o.w.rot_54[1]+uint16_t(*x.heading_add))&0xFFFu);
     for(uint8_t f=0;f<x.flag_set_count;++f)set_story_flag(x.flags_set[f],true);
@@ -3102,13 +3144,14 @@ void RuntimeSession::update_st06_event(const RuntimeInputFrame& in){
     auto& ev=st03_event8_;const auto& p=*st06_event_profile_;
     St06EventInputs e;
     {const auto ready=source_player_event_ready_80042238(player_,source_event_byte_800c1b93_);e.player_ready=ready&&*ready;}
-    e.window_open=dialogue_.active;e.fade_busy=false;   // CANDIDATE: fades are not waited on
+    e.window_open=dialogue_.active;e.fade_busy=!source_fade_idle();   // 0x80098A72 != 0
     e.subphase_2=!source_fade_callback_.running&&!source_fade_intents_.count;
     e.start_pressed=(in.pressed_psx_mask&0x0008u)!=0;e.flag_604=story_flag(0x604);
     e.actors_ready=st03_objects_[0].w.live&&st03_objects_[1].w.live;
     const uint8_t id=ev.event;
     const auto st=id==13?step_st06_event13_80101af4(ev,p,e):id==98?step_st06_event98_801081b0(ev,p,e):step_st06_event11_801012cc(ev,p,e);
     const auto& step=st.base;
+    if(st.fade)(void)start_source_fade_80017c30(*st.fade);   // 0x80017C30 (0x0D: 10; 0x0B skip: 9, then 1)
     for(uint8_t i=0;i<st.flag_clear_count;++i)set_story_flag(st.flags_clear[i],false);
     if(step.player){
         const auto& t=*step.player;
@@ -3799,7 +3842,7 @@ void RuntimeSession::update_st05_event5(const RuntimeInputFrame& in){
 void RuntimeSession::update_st06_chaser(size_t i){
     // Event 0x62's Tron (0x80113EA0) / dog (0x801142A8): action +9, walk +0x44 every tick.
     auto& o=st03_objects_[i];auto& c=*st06_chasers_[i];
-    St06ChaserInputs in;in.fade_busy=false;in.window_open=dialogue_.active;in.event_e9=st03_event8_.counters.e9;
+    St06ChaserInputs in;in.fade_busy=!source_fade_idle();in.window_open=dialogue_.active;in.event_e9=st03_event8_.counters.e9;
     in.anim_a6=int8_t(st03_object_cursor_[i].opaque_a6);
     st03_npc_seed_=st03_npc_seed_*1103515245u+12345u;in.rand=uint16_t((st03_npc_seed_>>16)&0x7FFFu);   // CANDIDATE: local seed
     const auto x=step_st06_chaser(c,in);
@@ -3916,7 +3959,7 @@ std::optional<SourceStageRequest> RuntimeSession::source_stage_request() const n
     // A door / exit request (types 1 and 8) to another stage.
     if(source_exit_request_){
         const auto& q=*source_exit_request_;
-        if(q.raw[22]!=stage_){
+        if(q.raw[22]!=stage_&&!(q.raw[20]==2&&source_leave_fade_==1)){
             std::array<uint8_t,18> lanes{};
             for(size_t i=0;i<lanes.size();++i)lanes[i]=q.raw[8+i];
             return source_stage_request_from_lanes(lanes,0x80050C2Cu,source_door_generation_);
@@ -3995,9 +4038,13 @@ bool RuntimeSession::commit_source_post_win_transition() {
     const auto fade_profile=source_fade_profile_;const auto fade_context=source_fade_context_;
     const auto fade_intents=source_fade_intents_;const auto fade_callback=source_fade_callback_;
     const auto fade_hold=source_fade_endpoint_hold_;
+    const uint8_t arrival_fade=source_post_win_handoff_->raw[16];   // 0x800C3570
     if(!transition_to_area(intent.destination_area,spawn,rd16w(prepared,0x56)))return false;
     source_fade_profile_=fade_profile;source_fade_context_=fade_context;source_fade_intents_=fade_intents;
     source_fade_callback_=fade_callback;source_fade_endpoint_hold_=fade_hold;
+    // Phase 3 subphase 0 of the new area: fade 0x3570 unless 0xFF (ST00
+    // events 3/2 store 0xFF; ST06 event 0x0D stores 2).
+    if(arrival_fade!=0xFF)(void)start_source_fade_80017c30(arrival_fade);
     player_=prepared;
     if(intent.destination_area==4)set_story_flag(0x605,true);   // the prefix's 0x8001DA8C
     sync_primary_position_from_fixed();
@@ -4005,6 +4052,15 @@ bool RuntimeSession::commit_source_post_win_transition() {
     update_gameplay_camera_target();camera_.current=camera_.target;
     source_post_win_handoff_.reset();   // the loader clears 356C
     return true;
+}
+void RuntimeSession::update_source_fade_type21() noexcept {
+    source_fade_bands_=nullptr;
+    if(!source_fade_type21_.step)return;
+    const auto f=step_source_fade_type21(source_fade_type21_);
+    source_fade_bands_=f.rows;
+    auto& w=source_fade_context_.work_80098a68;
+    if(f.black){hold_source_fade_black(source_fade_context_);w.raw[10]=w.raw[11]=0xFF;}   // busy stays 0xFFFF
+    if(f.done){w.raw[10]=w.raw[11]=0;source_fade_type21_={};source_leave_fade_=2;}
 }
 void RuntimeSession::update_source_door_event0(){
     auto& e=source_door_event0_;
@@ -4050,8 +4106,16 @@ void RuntimeSession::update_source_door_event0(){
         case 2:case 10:if(!story_flag(0x7B2)){++player_.bytes[9];if(e.substate==2)e.walk_state=0;++e.substate;}break;
         case 3:case 11:source_event0_forced_walk_80048a9c(e,player_,stage);break;
         case 4:case 12:set_story_flag(0x7B1,false);++e.substate;break;
-        case 5:if(!story_flag(0x7B2)){e.status_356c=1;e.lanes[25]=10;e.lanes[24]=2;++e.substate;}break;
-        case 6:if(e.status_356c==2)++e.substate;break;
+        case 5:if(!story_flag(0x7B2)){
+            e.status_356c=1;e.lanes[25]=10;e.lanes[24]=2;++e.substate;
+            // Phase 3 subphase 3 sees 356C = 1: fade 0x3571 (10 here); subphase
+            // 4 waits for 0x80098A72 == 0 before the load is offered.
+            source_leave_fade_=start_source_fade_80017c30(e.lanes[25]).pending_scheduler_intent?1:2;
+        }break;
+        case 6:
+            if(e.status_356c==1&&source_leave_fade_==1&&source_fade_idle())source_leave_fade_=2;
+            if(e.status_356c==2)++e.substate;
+            break;
         case 7:if(!story_flag(0x7B2)){e.status_356c=3;++e.substate;}break;
         case 8:if(e.status_356c==0){targets(lane16(8),int16_t(lane16(10)-1),lane16(12),uint16_t(lane16(18)));++e.substate;}break;
         case 13:if(!story_flag(0x7B2)){set_story_flag(0x7B0,false);set_story_flag(0x7B3,true);e.phase=2;e.substate=0;}break;
@@ -4486,7 +4550,7 @@ void RuntimeSession::tick(const RuntimeInputFrame& in,SourceRngService* candidat
         else{update_player_motion();update_player_contact();}
         update_source_door_event();
         // CANDIDATE order: event 0 after the player, then the door objects.
-        update_source_door_event0();update_source_door_objects();
+        update_source_door_event0();update_source_door_objects();update_source_fade_type21();
         // 0x8003F5D8/0x8003F7F0 call 0x800411DC from the idle/walk states.
         update_action_check_800411dc();
         if(candidate_combat_enabled_){update_lock_on(in);if(in.fire_pressed)spawn_buster_projectile();}

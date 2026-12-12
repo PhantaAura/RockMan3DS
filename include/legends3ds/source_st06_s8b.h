@@ -13,6 +13,9 @@ namespace l3 {
 
 constexpr uint32_t kSt06Event13Timeline = 0x80123130u, kSt06Event13Camera = 0x80123140u;
 constexpr uint32_t kSt06Event11HoldTimeline = 0x80122744u, kSt06Event11Timeline = 0x80122754u;
+// Event 0x0B's camera programs: pointer table 0x80122894, loaded at the scene
+// start (0x80101370) and at the timeline switches of subs 0/3/6/13/16.
+constexpr std::array<uint32_t,4> kSt06Event11Cameras{{0x80122764u, 0x801227B0u, 0x801227FCu, 0x80122848u}};
 constexpr uint32_t kSt06Event11Spawns = 0x8012271Cu;   // the Mayor (0x25 v0x0B), Barrell (0x14 v0x0B)
 
 // ---- Area updates -----------------------------------------------------------
@@ -95,6 +98,7 @@ struct St06EventProfile {
     SourceSceneTimeline t13, t11hold, t11;
     SourceSceneCameraProgram c13;
     std::array<St03ObjectRecord,2> spawns11{};
+    std::array<SourceSceneCameraProgram,4> c11{}; bool cameras11 = false;   // optional: older packs lack them
     bool loaded98 = false;
     SourceSceneTimeline t98; SourceSceneCameraProgram c98;
     std::array<St03ObjectRecord,4> spawns98{};

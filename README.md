@@ -19,10 +19,14 @@ with the original contact-list rule and sloped diagonals (verification pending
 merge), the shop message commands (not yet checked in Azahar).
 
 Fixed since 2026-12-04: enemy attacks drawn, grey NPCs textured, arm swap per
-area, sky layers, ST03 path, tutorial boss arms, tutorial C0 palettes on area
-change. Known gaps: darker atmosphere (actor shading still a diagnostic white),
-ST03 sky still black, tutorial camera framing, C0 palettes only on a new game,
-Reaverbot detection. Performance: about 24–30 FPS in Azahar; no real
+area, sky layers, ST03 path and sky, tutorial boss arms, tutorial C0 palettes
+on area change and on Continue/autoplay starts, PS1 texture modulation above
+0x80 (hit flashes). Tutorial framing matches the original (H = 384, the
+400-pixel view adds 40 pixels per side). On claude/g13-presentation: door and
+S8 event fades, the door-load closing bands, stage cutscene cameras (S5-S9,
+event 0x0B, the S7 kids). Known gaps: Roll's workshop interior, the S9 ships,
+C0/04 variants 1-3 (mirror palette words), Reaverbot detection. Actor colour goes
+through the GP0 depth cue (0x80028540); not yet rechecked on screen. Performance: about 24–30 FPS in Azahar; no real
 Old 3DS measurement yet.
 
 ## Start here
