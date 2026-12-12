@@ -1570,6 +1570,7 @@ constexpr u32 kAutoplaySteerToPoint=0xffffeu;
 //          ends within 64 units.
 // 0xFFFFA: face the nearest visible class-0x20 actor within cx units and fire
 //          (Y) every 8 frames; ends after 60 frames with none in range.
+//          cy: approach band (> 0 backpedal inside it, < 0 sidestep inside it).
 // 0xFFFF9: face point (cx, cy) and fire every 8 frames for the whole step.
 // 0xFFFF8: door: steer to (cx, cy) like 0xFFFFE and tap A every 16 frames,
 //          until z >= cy or the area changes.
@@ -1630,12 +1631,19 @@ static u32 autoplay_fight_keys(int tx,int tz,int heading,int approach,bool slam,
     }
     else if(tick%4u<2u)keys|=KEY_Y;  // fire on every non-slam frame window (aligned)
     const long d2=long(tx)*tx+long(tz)*tz;
+    // approach < 0: strafe mode. Walk in to |approach| like approach > 0, but inside the band
+    // slide sideways (profile-0 D-pad left/right; the D-pad turns when Turn is swapped, so
+    // fall back to the backpedal there) in 48-update legs instead of backpedalling: the
+    // trap-room backpedal pinned Mega Man in the (-4063,-4641) corner under the Reaverbots'
+    // jumps (Azahar, c7ba071). CANDIDATE route behaviour, not a source constant.
+    const bool strafe=approach<0&&!g_option_settings.turn_800c1b64;
+    if(approach<0)approach=-approach;
     long lo=380,hi=-1;
     if(approach>0){hi=approach;lo=std::max(260,approach-200);}
     (void)slam;  // stepping inside the slam band hit the boss body (Azahar check)
     if(mag<=256){
         if(hi>0&&d2>hi*hi)keys|=KEY_DUP;
-        else if(d2<lo*lo)keys|=KEY_DDOWN;
+        else if(d2<lo*lo)keys|=strafe?((tick/48u)&1u?KEY_DLEFT:KEY_DRIGHT):KEY_DDOWN;
     }
     return keys;
 }
