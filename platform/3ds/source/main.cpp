@@ -1891,7 +1891,8 @@ void draw_imported_actors_uv(const l3::ActorAreaRuntime& area) {
 // mesh parts through their float hierarchy matrices and the area actor
 // material cache, like the imported actors above. Shading, GTE rounding and
 // OT order are CANDIDATE (same gates as draw_imported_actors_uv).
-size_t draw_scene_actor_list_uv(const l3::RuntimeSession::St02ActorDraw* draws, size_t count, uint16_t& slots);
+bool psx_emit_posed_mesh(const l3::ActorMeshResource& mesh, const l3::ImportedActorPoseMatrices& pose, uint8_t source_class, uint16_t c15);
+size_t draw_scene_actor_list_uv(const l3::RuntimeSession::St02ActorDraw* draws, size_t count, uint16_t& slots, bool tank_scene=false);
 size_t draw_st02_event4_actors_uv(const l3::RuntimeSession& session, uint8_t& slots) {
     std::array<l3::RuntimeSession::St02ActorDraw,5> draws{};
     uint16_t s16=0;const size_t n=draw_scene_actor_list_uv(draws.data(),session.source_st02_event4_draws(draws),s16);
@@ -1900,15 +1901,25 @@ size_t draw_st02_event4_actors_uv(const l3::RuntimeSession& session, uint8_t& sl
 // ST03's scene objects (generic NPCs) through the same path.
 size_t draw_st03_objects_uv(const l3::RuntimeSession& session, uint16_t& slots) {
     l3::RuntimeSession::SceneDraws draws{};
-    return draw_scene_actor_list_uv(draws.data(),session.source_st03_object_draws(draws),slots);
+    return draw_scene_actor_list_uv(draws.data(),session.source_st03_object_draws(draws),slots,
+                                    session.stage()==5 && session.st05_key_live());
 }
-size_t draw_scene_actor_list_uv(const l3::RuntimeSession::St02ActorDraw* draws, size_t count, uint16_t& slots) {
+size_t draw_scene_actor_list_uv(const l3::RuntimeSession::St02ActorDraw* draws, size_t count, uint16_t& slots, bool tank_scene) {
     slots=0;
     if(!count)return 0;
     configure_immediate_attributes_uv();
     for(size_t d=0;d<count;++d){
         const auto& draw=draws[d];const auto& mesh=*draw.mesh;const auto& pose=draw.matrices;
         slots=uint16_t(slots|(1u<<draw.slot));
+        // S10 crews share the player's GTE projection and terrain depth order.
+        // Older packs omit these pages. The GP0 walker skips unresolved
+        // packets, so retain the immediate fallback for those packs.
+        if(tank_scene && !mesh.bindings.empty()){
+            const auto word=mesh.bindings.front().material_word;
+            const bool resident=std::any_of(g_actor_materials.begin(),g_actor_materials.end(),
+                [word](const GpuMaterial& m){return m.material_word==word && m.texture_ready;});
+            if(resident && psx_emit_posed_mesh(mesh,pose,0x20,0x4210))continue;
+        }
         bool open=false,textured=false;uint32_t active_word=0;
         for(size_t i=0;i<pose.part_count&&i<mesh.model.parts.size();++i){
             if(!pose.draw_enabled[i])continue;
@@ -3093,13 +3104,21 @@ bool psx_emit_class20(const l3::ImportedActorInstance& actor, const l3::Imported
     // original draw path is 0x80028F90 rather than this class20 packet path.
     // Class 0x40 cutscene actors (ST07 Teisel) share this flat class-0x20 packet
     // path, with 0x80028F90's unshifted actor point for colour and ramp.
-    if ((actor.source_class != 0x20 && actor.source_class != 0x40) || !g_psx_actors || !g_psx_camera || !g_psx_ot.size() || pose.part_count == 0) return false;
+    if (!actor.resource) return false;
+    uint16_t c15 = 0x4210;
+    if (actor.source_behavior) c15 = actor.source_behavior->work_15e;
+    else if (actor.source_reaverbot19) c15 = actor.source_reaverbot19->shade_15e;
+    return psx_emit_posed_mesh(*actor.resource, pose, actor.source_class, c15);
+}
+
+bool psx_emit_posed_mesh(const l3::ActorMeshResource& mesh, const l3::ImportedActorPoseMatrices& pose, uint8_t source_class, uint16_t c15) {
+    if ((source_class != 0x20 && source_class != 0x40) || !g_psx_actors || !g_psx_camera || !g_psx_ot.size() || pose.part_count == 0) return false;
     ++g_psx_stats.class20_actors;
     const auto& cam = *g_psx_camera;
     const auto& root = pose.world[0];
     int16_t ax = 0, ay = 0; uint16_t asz = 0, air0 = 0;
     const int32_t rx = int32_t(std::lround(root.m[3])), ry = int32_t(std::lround(root.m[7])), rz = int32_t(std::lround(root.m[11]));
-    if (actor.source_class == 0x40 && g_psx_tr_1f800030) {
+    if (source_class == 0x40 && g_psx_tr_1f800030) {
         // 0x80028F90: the actor point is raw (not shifted) with translation
         // 0x1F800030; colour/ramp come from its IR0 and SZ (oracle: ST07
         // Teisel +0x15E = 0x4210 at 0x800C3580).
@@ -3111,16 +3130,13 @@ bool psx_emit_class20(const l3::ImportedActorInstance& actor, const l3::Imported
         if (p.status != l3::SourcePlayerProxyStatus::SourceBackedPartial || p.depth == 0) return false;
         asz = p.depth; air0 = uint16_t(gte.data[8]);
     } else if (!psx_rtps(rx, ry, rz, ax, ay, asz, &air0)) return false;
-    uint16_t c15 = 0x4210;
-    if (actor.source_behavior) c15 = actor.source_behavior->work_15e;
-    else if (actor.source_reaverbot19) c15 = actor.source_reaverbot19->shade_15e;
     const uint32_t colour = psx_depth_cue(l3::psxgpu::class20_colour_8002831c(c15), air0);
     const uint8_t ramp = cam.area_record ? l3::psxgpu::actor_ramp_80027f78(int32_t(asz) >> 2, *cam.area_record) : 0;
     static std::vector<PsxVert> verts;
     for (size_t i = 0; i < pose.part_count; ++i) {
         if (!pose.draw_enabled[i]) continue;
-        const auto& part = actor.resource->model.parts[i];
-        const uint32_t word = actor.resource->bindings[i].material_word;
+        const auto& part = mesh.model.parts[i];
+        const uint32_t word = mesh.bindings[i].material_word;
         verts.assign(part.vertices.size(), PsxVert{});
         const auto vert = [&](uint8_t index) -> const PsxVert* {
             auto& pv = verts[index];
