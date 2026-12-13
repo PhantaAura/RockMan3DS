@@ -36,7 +36,35 @@ Anything not listed here goes in the 1.x backlog at the bottom.
 | B3 | S10 tank fight (gap 3) and Tron win (gap 9) confirmed on Azahar | Claude (S6) | merged | DONE (7567398), with route-only diagnostic armor |
 | B4 | Human-playable 1.0 candidate build for the Old 3DS XL | Claude | main | after B1-B3 |
 | B5 | Final recomp-vs-3DS comparison on that build: logic **and graphics** | Claude | main | last |
-| B6 | Visual pass: side-by-side screenshots, recomp vs 3DS, for every 1.0 area and cutscene | **GPT** | `gpt/visual-pass` | open |
+| B6 | Visual pass: side-by-side screenshots, recomp vs 3DS, for every 1.0 area and cutscene | **GPT** | `gpt/visual-pass` | on hold until B7 reports |
+
+| B7 | Decomp-port trial: compile the matching decomp for the 3DS | **GPT** (after B1) | `gpt/decomp-trial` | open |
+
+### B7: decomp-port trial (GPT, after B1)
+
+**Why.** The matching decomp (`~/Desktop/3DSPORTS/MegaManLegendsDecomp`, MIT)
+rebuilds both executables and all 44 overlays byte-for-byte, nearly all from C:
+only 18 functions are still `INCLUDE_ASM`, several of them drawing code a port
+replaces anyway. Compiling that C for the 3DS, with a PS1 hardware layer
+(GPU/GTE, CD, SPU, pad), would run the original logic instead of our rewrite:
+more accurate, the full game sooner, and easier for fans to mod. The user wants
+this route if it proves out. Both CPUs are 32-bit little-endian.
+
+**Trial scope (small).** On the Mac host first:
+1. Build the decomp's `ROCK_NEO.EXE` C and one overlay (ST00, the tutorial) with
+   the host compiler, PsyQ calls stubbed.
+2. Give each overlay its own symbol namespace (they all link at the same address)
+   and a loader; remap the fixed PS1 addresses (2 MB main RAM, scratchpad).
+3. Reuse this repo's renderer, texture cache, audio and save code as the
+   hardware layer where they fit.
+4. Goal: reach the title screen, then ST00 area 1 with control.
+
+**Budget rules.** GPT has a 5-hour window and Claude is near its weekly limit.
+End every window with a commit and a short note at the bottom of this section
+on how far it got and what's next. No game data in git.
+
+**Decision.** If it boots, 1.0 and 1.x move to the decomp port, and B6/B5 run on
+that build. If it hits a wall, write down why; B6 resumes on the hand port.
 
 ### B1: S10 Servbot riders and key visible (GPT)
 
