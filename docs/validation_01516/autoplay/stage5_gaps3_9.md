@@ -23,3 +23,12 @@ Branch claude/gaps-5-3-9. Routes: stage5_s10.txt / stage5_s11.txt / stage5_s11_w
 ## Autoplay changes on the way
 757f8c5 (0xFFFF7 no raw keys), 14e9749 (S10 targets the key holder's tank), 18c34bb + 3d7b87d
 (hold the slide through the wave; S10 stand-off 700).
+
+## Update 2026-12-13: post-fight chains verified with DIAGNOSTIC / CANDIDATE armor
+Route step "1 ffff6 4 0" (9d2add7) sets player armor +0x16C = 4 (each hit 1; damage logic
+0x8004174C unchanged; autoplay routes only). Real difficulty is for a human on hardware.
+- Gap 9, run13o (9d2add7): S11 win route, mech behaviour 11 (defeat), 0x660 by play at 10121.
+- Gap 3, runs10i (0a806e2 + 265225d: key holder targeted within 4000, 20 fight cycles):
+  0x605 / 0x610 at 4677, 0x611 (key picked up) at 41952, 0x52d / 0x620 / 0x621 (scene 2) at
+  41962..41963, 0x386 (event 6) at 45950. Tanks 0 and 2 destroyed; player at 34 hp.
+- Not covered here: the S10 riders and the key are not drawn (docs/1_0_BLOCKERS.md B1).
