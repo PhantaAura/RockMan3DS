@@ -30,7 +30,8 @@ Anything not listed here goes in the 1.x backlog at the bottom.
 | B2 | Tron fight (ST05 S11) and City Hall floors are untextured | Claude (render-fixes) | `claude/great-goldstine-633666` | in progress |
 | B3 | S10 tank fight (gap 3) and Tron win (gap 9) confirmed on Azahar | Claude (S6) | `claude/gaps-5-3-9` | gap 9 done, gap 3 in progress |
 | B4 | Human-playable 1.0 candidate build for the Old 3DS XL | Claude | main | after B1-B3 |
-| B5 | Final recomp-vs-3DS comparison on that build | Claude | main | last |
+| B5 | Final recomp-vs-3DS comparison on that build: logic **and graphics** | Claude | main | last |
+| B6 | Visual pass: side-by-side screenshots, recomp vs 3DS, for every 1.0 area and cutscene | Claude | `claude/visual-pass` | open |
 
 ### B1: S10 Servbot riders and key visible (GPT)
 
@@ -126,6 +127,22 @@ before/after screenshots match the oracle.
 
 Gap 9: run13o set 0x660 by play with the test-only armor (9d2add7). Gap 3:
 runs10h in progress. Uses test-only armor; no further autoplay polish.
+
+### B6: visual pass (Claude)
+
+The user keeps seeing areas and textures that look off when testing, so a 1.0
+check must compare what is *drawn*, not only functions and flags.
+- For each 1.0 area (tutorial ruins, Apple Market, the Flutter, the Gesellschaft
+  plaza, City Hall, the ST02-ST0F areas on the route, the S10 field, the Tron
+  fight) and each cutscene, take a screenshot from the recomp oracle and from
+  Azahar at the same spot and camera.
+- Put each pair side by side in `docs/validation_01516/visual/` (index only; the
+  images are cooked from retail data, so they stay out of git under
+  `.gitignore` and live in the shared notes folder).
+- Mark each pair: matches / missing texture / wrong texture or CLUT / missing
+  model / wrong lighting or colour / geometry gap / 3DS-only issue (widescreen
+  edges are deliberate).
+- Every mismatch becomes a fix item here, or is marked 1.x with a reason.
 
 ## 1.x backlog (not blocking 1.0)
 
