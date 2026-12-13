@@ -766,6 +766,8 @@ public:
     // port does not maintain for the player.
     // Diagnostic: the three inputs of player_hit_proxy_admitted (+8, +0x110, 0x800B55F9).
     uint32_t player_hit_gate_bits() const noexcept { return (uint32_t(player_.bytes[8])<<16)|(uint32_t(player_.bytes[0x110])<<8)|uint32_t(player_lock_800b55f9_); }
+    // DIAGNOSTIC / CANDIDATE (autoplay routes only): the armor byte 0x8004174C reads; not ported otherwise.
+    void set_diagnostic_armor_16c(int8_t armor) noexcept { player_.bytes[0x16C]=uint8_t(armor); }
     bool player_hit_proxy_admitted() const noexcept {
         return player_.bytes[0x110]==0 && !player_lock_800b55f9_ && player_.bytes[8]==1;
     }

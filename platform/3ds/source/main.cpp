@@ -1571,8 +1571,10 @@ constexpr u32 kAutoplaySteerToPoint=0xffffeu;
 //          until z >= cy or the area changes.
 // 0xFFFF7: as 0xFFFFA, sliding left / right (D-pad, Turn setting profile 0) and
 //          switching every 40 frames, to step out of aimed shots (S11).
+// 0xFFFF6: DIAGNOSTIC / CANDIDATE: player armor +0x16C = cx from now on (damage - damage*armor/4,
+//          at least 1; 0x8004174C), for routes that only check what follows a fight.
 constexpr u32 kAutoplayTalk=0xffffdu,kAutoplayWaitFlag=0xffffcu,kAutoplaySteerUntil=0xffffbu,kAutoplayFight=0xffffau,
-              kAutoplayShootAt=0xffff9u,kAutoplayDoor=0xffff8u,kAutoplayFightDodge=0xffff7u;
+              kAutoplayShootAt=0xffff9u,kAutoplayDoor=0xffff8u,kAutoplayFightDodge=0xffff7u,kAutoplayArmor=0xffff6u;
 static std::vector<std::array<int,2>> g_autoplay_enemies;
 // Player hit box 0x8003C36C: target +0x188 (0x800B5338) and the last pose
 // part-8 point (+0x3E8) from the integer pose pass.
@@ -1593,6 +1595,9 @@ struct DiagnosticAutoplay {
     int turn_sign=1; int last_gap=-1; bool last_turned=false;
 };
 static DiagnosticAutoplay g_autoplay;
+// DIAGNOSTIC / CANDIDATE: player armor (+0x16C) set by a route's 0xFFFF6 step; 0 = untouched.
+// Only an autoplay route file can set it, so a normal boot never does.
+static int8_t g_autoplay_armor=0;
 // Autoplay only: the Area 3 boss is winding up a slam (substate 6, phase <= 3).
 static bool g_autoplay_boss_slam=false;
 // DIAGNOSTIC (diagnostic_padlog.txt present): the PSX pad mask the session got on each
@@ -1649,7 +1654,7 @@ static bool diagnostic_autoplay_frame(u32& down, u32& held, u32& up, circlePosit
     ++g_autoplay.used;
     held=step.keys;cp.dx=step.cx;cp.dy=step.cy;
     // Steering steps are resolved by the caller; their circle fields are a goal.
-    if(held>=kAutoplayFightDodge){held=0;cp={};}   // the lowest special mask
+    if(held>=kAutoplayArmor){held=0;cp={};}   // the lowest special mask
     down=held&~g_autoplay.previous;up=g_autoplay.previous&~held;g_autoplay.previous=held;
     return true;
 }
@@ -6023,6 +6028,11 @@ int main() {
                     held=talk_keys();
                     if(session.dialogue().active)autoplay_quiet=0;else if(++autoplay_quiet>=20)finish_step();
                     down=held&~g_autoplay.previous;up_keys=g_autoplay.previous&~held;g_autoplay.previous=held;
+                } else if(autoplay_step.keys==kAutoplayArmor){
+                    // DIAGNOSTIC / CANDIDATE: armor for routes that must get past a fight.
+                    g_autoplay_armor=int8_t(autoplay_step.cx);finish_step();held=0;down=0;
+                    up_keys=g_autoplay.previous;g_autoplay.previous=0;
+                    hardware_test_trace("# autoplay_armor,frame=%lu,armor=%d,evidence=DIAGNOSTIC_CANDIDATE",(unsigned long)session.frame_counter(),int(g_autoplay_armor));
                 } else if(autoplay_step.keys==kAutoplayWaitFlag){
                     held=talk_keys();
                     if(session.story_flag(uint16_t(autoplay_step.cx)))finish_step();
@@ -6961,6 +6971,7 @@ int main() {
                         enemies.push_back({{a.source_origin[0],a.source_origin[2]}});
                     session.set_field_enemies(std::move(enemies));
                 }
+                if(g_autoplay.active&&g_autoplay_armor)session.set_diagnostic_armor_16c(g_autoplay_armor);
                 if(!g_game_over_freeze)session.tick(in,g_actor_rng.admitted()&&!g_source_scene_rng_replay?&g_actor_rng:nullptr);
                 // S10 trace: tank states / life, the key and the player's life on every change.
                 if(session.stage()==5&&session.map_area_index()==1){
