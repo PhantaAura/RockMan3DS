@@ -73,6 +73,14 @@ byte) is 1 in m3_28 and 0 in m3_06 / m3_15. Host test test_source_st04_doors.
   FINAL_1_0_COMPARISON S8d note). Route now approaches via (1888,5110) -> (1888,5215) -> ffffe 1960 5215
   so the walk is straight +x. Rerun queued as g8r2d.
 
+### g8r2d / g8r2e (dog talk, two more tries): ST06 -> ST05 and Tron's 0x640 pass; the dog talk is still not reached
+- g8r2d (approach (1888,5215), then ffffe 1960 5215): stopped at (1981,-1,5226) heading 2928; no 0x641.
+- g8r2e (ffffe toward (2300,5215)): the player walked on to (2321,5219) heading 3228 without the dog blocking,
+  so the dog is not standing at (2028,5215) when Tron's talk ends (it moves). No 0x641.
+- The dog talk itself (0x641, flag 1, 0x47F) is verified by g8r3 from a boot at the dog; what is open is only
+  the route's approach to a moving dog (G11 "S8d heading"). A fix needs the dog's position from the trace
+  (the trace has no NPC positions): next step is a shorter probe that logs it. Route left at the g8r2e version.
+
 ## Not compared
 Positions other than m3_29's; the hallway's story-variant EBD; temp flags 0x7E*/0x7C* beyond
 what the stage inits set.
