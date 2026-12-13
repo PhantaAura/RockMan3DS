@@ -3,6 +3,11 @@
 One page. The full log of this checkpoint is in
 [docs/archive/resume/RESUME_01516_log.md](docs/archive/resume/RESUME_01516_log.md).
 
+## G8 slice (claude/gaps-8-1, 2026-12-13) — slice ready
+- Traced on Azahar with no diagnostic boot between transitions: ST04 gate -> ST05 area 1 (m3_29), S8a, ST05 -> ST06, ST06 -> ST05, ST05 -> ST04 -> ST03 area 2 (S9), the man's ledge, ST03 -> ST04, City Hall -> ST0F area 2 -> plaza. Port fix: 56a024b (ST04 door area setup). Details: docs/validation_01516/autoplay/g8_transitions.md.
+- Known route gap: the dog talk in the R2 route (the dog moves; talk itself verified in R3). Not worth autoplay polish.
+- G1: g1_post_tutorial_to_tron.txt is ready, not run; waits for S6's gaps 3/9 (dodge/armor step) and the tutorial fixes on claude/gaps-6-7. Title lines are unchecked.
+
 ## Where it stands
 - **main** has M2 (title/opening), the M1 tutorial and boss port, and M3 story
   steps S1–S4 verified in Azahar: ST02 event 4 → ST03 crash site, event 8
