@@ -6928,8 +6928,13 @@ int main() {
                     // Autoplay only: S10's live tanks are fight targets too (their pool works, not class-0x20 actors).
                     if(g_autoplay.active&&session.stage()==5){
                         const auto& tanks=session.st05_tanks();const auto& objs=session.st03_objects();
-                        // Only the key holder's tank while a rider holds the key (killing it drops the key).
-                        const auto holder=session.st05_key_holder_slot();
+                        // Only the key holder's tank while a rider holds the key (killing it drops the key)
+                        // and it is within 4000; otherwise every tank (the holder drives off out of range).
+                        auto holder=session.st05_key_holder_slot();
+                        if(holder&&objs[*holder].w.live){
+                            const long dx=objs[*holder].w.raw_14[0]-int(session.player_position().x),dz=objs[*holder].w.raw_14[2]-int(session.player_position().z);
+                            if(dx*dx+dz*dz>4000L*4000L)holder.reset();
+                        }
                         for(size_t q=0;q<tanks.size();++q)if(tanks[q]&&tanks[q]->state_08!=0xFF&&objs[q].w.live&&(!holder||*holder==q))
                             g_autoplay_enemies.push_back({{int(objs[q].w.raw_14[0]),int(objs[q].w.raw_14[2])}});
                     }
