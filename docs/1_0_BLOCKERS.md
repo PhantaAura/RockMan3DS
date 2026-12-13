@@ -18,7 +18,12 @@ Anything not listed here goes in the 1.x backlog at the bottom.
   (MIT) first, Ghidra second. The local recomp oracle and its m3_* saves are the
   behaviour reference.
 - When a blocker is done: push the branch and mark it DONE here, with the commit
-  and the evidence. Claude (the coordinator) merges into main.
+  and the evidence.
+- **Merging (from 2026-12-13): GPT merges finished, tested branches into main**
+  while Claude is near its weekly limit. Before each merge: `git pull`, host
+  `cmake --build` + `ctest` and `tests/test_source_tools.py` on the merged
+  tree; put the results in the merge commit. Never merge a branch whose owner
+  hasn't marked it DONE or sent "slice ready".
 - No game spoilers past the first Tron fight in docs or messages; the user hasn't
   played further.
 
@@ -27,11 +32,11 @@ Anything not listed here goes in the 1.x backlog at the bottom.
 | ID | Blocker | Owner | Branch | Status |
 |---|---|---|---|---|
 | B1 | S10: Servbot riders and the key are never drawn | **GPT** | `gpt/s10-riders` | open |
-| B2 | Tron fight (ST05 S11) and City Hall floors are untextured | Claude (render-fixes) | `claude/great-goldstine-633666` | in progress |
-| B3 | S10 tank fight (gap 3) and Tron win (gap 9) confirmed on Azahar | Claude (S6) | `claude/gaps-5-3-9` | gap 9 done, gap 3 in progress |
+| B2 | Tron fight (ST05 S11) and City Hall floors are untextured | Claude (render-fixes) | merged | DONE: ST05 actor page budget fix (959c6a2); City Hall no fault found, recheck in B6 |
+| B3 | S10 tank fight (gap 3) and Tron win (gap 9) confirmed on Azahar | Claude (S6) | merged | DONE (7567398), with route-only diagnostic armor |
 | B4 | Human-playable 1.0 candidate build for the Old 3DS XL | Claude | main | after B1-B3 |
 | B5 | Final recomp-vs-3DS comparison on that build: logic **and graphics** | Claude | main | last |
-| B6 | Visual pass: side-by-side screenshots, recomp vs 3DS, for every 1.0 area and cutscene | Claude | `claude/visual-pass` | open |
+| B6 | Visual pass: side-by-side screenshots, recomp vs 3DS, for every 1.0 area and cutscene | **GPT** | `gpt/visual-pass` | open |
 
 ### B1: S10 Servbot riders and key visible (GPT)
 
