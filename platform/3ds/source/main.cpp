@@ -1909,7 +1909,7 @@ size_t draw_st02_event4_actors_uv(const l3::RuntimeSession& session, uint8_t& sl
 }
 // ST03's scene objects (generic NPCs) through the same path.
 size_t draw_st03_objects_uv(const l3::RuntimeSession& session, uint16_t& slots) {
-    std::array<l3::RuntimeSession::St02ActorDraw,l3::kSt03ObjectSlots> draws{};
+    l3::RuntimeSession::SceneDraws draws{};
     return draw_scene_actor_list_uv(draws.data(),session.source_st03_object_draws(draws),slots);
 }
 size_t draw_scene_actor_list_uv(const l3::RuntimeSession::St02ActorDraw* draws, size_t count, uint16_t& slots) {

@@ -119,7 +119,7 @@ struct St05Key {
     int16_t count_c0 = 0, bob_c4 = 0, base_y = 0, spin_66 = 0;
     int16_t y = 0; int32_t fixed_y = 0;
     std::array<int16_t,3> vel{}, acc{};
-    uint16_t heading = 0;
+    uint16_t heading = 0, pitch = 0x400, roll = 0;
 };
 struct St05KeyInputs {
     std::array<int16_t,3> pos{};           // +0x14
@@ -145,14 +145,19 @@ namespace l3 {
 // 0 (0x80112264, runs 1), 1 (0x80112284: sit facing the tank's heading; done on
 // a hit / alert), 2 (0x80112444: the tank wrecked: animation 10, at tick 43 the
 // second object is thrown out (sound 228), at 0 the key drops at the rider when
-// +0x0F has bit 0x40, explosion, gone). Not ported (CANDIDATE: the rider stays
-// in 1): 3 / 6 (0x801126CC / 0x80112B58, aim and throw), 4 / 5, and the key
-// pass 7 / 8 (0x80113100 / 0x801132AC with the thrown second object).
+// +0x0F has bit 0x40, explosion, gone). SOURCE_BACKED_PARTIAL: dispatch
+// 0x80131398[4..8] = 134E0,1366C,12B58,13100,132AC (m3_30 RAM).
+// 4/5 take cues from tank +0x0F; 6 tracks and shoots independently.
 struct St05Rider {
     uint8_t state_08 = 0, behaviour_09 = 1, sub_0a = 0, index_03 = 0;
     uint8_t byte_0e = 0, byte_0f = 0;      // +0x0F bit 0x40: holds the key; bit 1: hit
     int16_t count_04 = 0;
     uint16_t heading = 0;
+    uint16_t aim_heading = 0, aim_pitch = 0, partner_heading = 0;
+    std::array<uint16_t,2> arm_pitch{};
+    uint8_t arm = 0, tank_flags = 0, throw_phase = 0;
+    int16_t throw_wait = 0, throw_timer = 0;
+    bool no_throw = false;
     bool block_100 = false;                // +0x328 bit 0x100 (0x800364B0's result)
     uint8_t partner = 0;                   // +0x0D
     int16_t catch_ca = 0, hop = -1;        // +0xCA (receiver), the hop's tick (holder; -1 none)
@@ -165,10 +170,12 @@ struct St05Rider {
 struct St05RiderStep {
     std::optional<uint8_t> anim_request;
     std::optional<uint16_t> sound_at;      // 0x8001A050(n, +0x14)
+    std::optional<uint16_t> second_sound;
+    bool caught = false;
     bool eject_second = false;             // tick 43: the second object flies out (0x8002FEA4 -768 / -1024)
     bool drop_key = false;                 // the key: +9 = 3 at the rider's position
     bool explode = false, release = false;
-    bool throw_key = false;                // the hop's tick 15: key +9 = 2 toward the partner, holder loses the key bit
+    bool throw_key = false;                // after 15 rising ticks: key +9 = 2 toward the partner, holder loses the key bit
     bool pass_done = false;                // 0x80112030: 0x80138078 = 0, 0x80138080 = 240
     bool alert_all = false;                // behaviour 3 start: every rider's +0x0F |= 1
     bool fire = false;                     // a class-46 bullet (0x80031518, +2 = 46, +3 = 64 / 65), sound 227
@@ -190,8 +197,9 @@ namespace l3 {
 // tanks +9 = 10. The holder's Servbot hops (0x8010A21C: 15 ticks up, then the
 // key is thrown (0x80030934) and the holder loses the key bit, 8 + 8 ticks to
 // land, +0x0D = 1); the receiver takes the key bit when its +0xCA countdown
-// ends (CANDIDATE: the flight's 16 ticks; its writer is untraced). Riders' turns
-// to the partner are immediate (CANDIDATE: they are not drawn).
+// ends. 0x80030934 writes +0xCA and initializes 8.8 velocities.
+int16_t launch_st05_key(St05Key& key, const std::array<int16_t,3>& from,
+                        const std::array<int16_t,3>& to) noexcept;
 struct St05KeyPass { bool active = false; int32_t cooldown = 0; uint32_t last_frame = 0xFFFFFFFFu; };
 struct St05KeyPassPair { size_t a = 0, b = 0; };   // rider indices
 // Returns the pair that starts passing this frame (0x80113ED0 .. 0x801141E8).
@@ -211,7 +219,7 @@ std::optional<St05KeyPassPair> st05_key_pass_80113e74(St05KeyPass& p, const St05
             r->byte_0e |= 2;
             const bool holder = (r->byte_0f & 0x40) != 0;
             if (holder) r->byte_0e |= 0x80;
-            r->behaviour_09 = holder ? 8 : 7; r->sub_0a = 0; r->partner_done = false; r->partner_threw = false; r->partner_ready = false; r->catch_ca = 0;
+            r->behaviour_09 = holder ? 8 : 7; r->sub_0a = 0; r->hop = -1; r->throw_phase = 0; r->partner_done = false; r->partner_threw = false; r->partner_ready = false; r->catch_ca = 0;
         }
         ra->partner = uint8_t(b); rb->partner = uint8_t(a);
         p.active = true;

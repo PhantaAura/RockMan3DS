@@ -1,5 +1,7 @@
 #include "legends3ds/source_st05_tanks.h"
+#include "legends3ds/class20_03_behavior.h"
 #include <cstdlib>
+#include <cmath>
 
 namespace l3 {
 namespace {
@@ -372,6 +374,8 @@ St05KeyStep step_st05_key(St05Key& k, const St05KeyInputs& in) noexcept {
         }
         if (k.sub_0a == 2) {
             if (k.bob_c4 == 64) k.bob_c4 = 0;
+            if (k.pitch) k.pitch=uint16_t((k.pitch-16)&4095);
+            if (k.roll!=0x400) k.roll=uint16_t((k.roll+16)&4095);
             k.heading = uint16_t((k.heading + 32) & 0xFFF);
             out.y_set = int16_t(k.base_y + ((int32_t(k.vel[1]) * in.sin_800bbcf8) >> 12));
             k.bob_c4 = int16_t((k.bob_c4 + 1) & 63);
@@ -382,7 +386,7 @@ St05KeyStep step_st05_key(St05Key& k, const St05KeyInputs& in) noexcept {
     case 2:   // 0x80122E88
         if (k.sub_0a == 0) { k.sub_0a = 1; k.spin_66 = 1024; k.drawn = true; }
         for (size_t c = 0; c < 3; ++c) k.vel[c] = int16_t(k.vel[c] + k.acc[c]);
-        out.move = std::array<int32_t,3>{{int32_t(k.vel[0]) << 8, int32_t(k.vel[1]) << 8, int32_t(k.vel[2]) << 8}};
+        out.move = std::array<int32_t,3>{{int32_t(k.vel[0]) * 256, int32_t(k.vel[1]) * 256, int32_t(k.vel[2]) * 256}};
         if (in.ground) {
             if (k.spin_66 == 0) { k.done_bc1 = true; break; }
             k.acc[0] = k.acc[2] = 0; k.vel[0] = int16_t(k.vel[0] >> 1); k.vel[2] = int16_t(k.vel[2] >> 1);
@@ -412,6 +416,31 @@ St05KeyStep step_st05_key(St05Key& k, const St05KeyInputs& in) noexcept {
 } // namespace l3
 
 namespace l3 {
+// 0x8010A21C -> 0x80030934 / 0x800309E0, speed 24, no distance cap.
+// CANDIDATE: integer magnitude via sqrt in place of the PS1 SquareRoot0.
+int16_t launch_st05_key(St05Key& k, const std::array<int16_t,3>& from,
+                        const std::array<int16_t,3>& to) noexcept {
+    const int32_t x=to[0]-from[0], y=to[1]-from[1], z=to[2]-from[2];
+    const double planar=double(x)*x+double(z)*z;
+    const int32_t dist=int32_t(std::sqrt(planar+double(y)*y)), flat=int32_t(std::sqrt(planar));
+    k.state_08=1; k.behaviour_09=2; k.sub_0a=0;
+    k.acc={{0,256,0}}; k.vel={};
+    if (!dist) return 0;
+    k.vel[0]=int16_t(24*x*256/dist);
+    k.vel[1]=int16_t(flat ? 24*y*256/flat - 256*(flat>>1)/24 : 24*y*256);
+    k.vel[2]=int16_t(24*z*256/dist);
+    return int16_t(dist/24);
+}
+
+namespace {
+// Muku and 0x80031CA4 snap within two steps of the target.
+int turn_rider(uint16_t& angle, uint16_t target, int step) noexcept {
+    const int d=class20_03_turn_step(target,angle,int16_t(step));
+    angle=uint16_t((angle+d)&4095);
+    return d;
+}
+}
+
 St05RiderStep init_st05_rider_80111cec(St05Rider& r, uint8_t index, bool tank_0f_bit4) noexcept {
     St05RiderStep out;
     r = {}; r.index_03 = uint8_t(index & 31);
@@ -427,21 +456,32 @@ St05RiderStep step_st05_rider(St05Rider& r, uint16_t tank_heading, uint8_t shoot
     case 0:   // 0x80112264 -> 0x80112284
     case 1:   // 0x80112284 (the turn to the tank's seat via 0x8002FFC4 is reduced to its end state)
         if (r.sub_0a == 0) { r.sub_0a = 1; out.anim_request = 0; r.count_04 = 32; }
-        if (r.sub_0a == 1) { if (--r.count_04 >= 0) break; r.sub_0a = 2; r.heading = tank_heading; }
+        if (r.sub_0a == 1) { if (--r.count_04 < 0) { r.sub_0a = 2; r.heading = tank_heading; } }
         if (r.block_100 || (r.byte_0f & 1) || (r.byte_0e & 1)) r.done = true;
         break;
     case 2:   // 0x80112444
-        if (r.sub_0a == 0) { r.sub_0a = 1; out.anim_request = 10; r.count_04 = 60; r.heading = tank_heading; }
+        if (r.sub_0a == 0) { r.hop=-1; r.sub_0a = 1; out.anim_request = 10; r.count_04 = 60; r.heading = tank_heading; }
         if (r.count_04 == 43) { out.eject_second = true; out.sound_at = 228; }
         if (--r.count_04 >= 0) break;
         if (r.byte_0f & 0x40) out.drop_key = true;
         out.explode = true; r.byte_0f = 0; r.gone = true; out.release = true;
         return out;
-    case 3:   // 0x801126CC: aim and fire (subs 0x8010045C); the aim itself is immediate (CANDIDATE)
-        if (r.sub_0a == 0) { r.sub_0a = 1; out.alert_all = true; }   // + 0x80036470, +0x32E = 90
-        if (r.sub_0a == 1) r.sub_0a = 2;                              // the arm (pose point 3 / 5) by the turn's sign
-        if (r.sub_0a == 2) { if (r.cool_360 != 0) break; r.sub_0a = 3; r.count_04 = kSt05RiderBurst[r.index_03 < 3 ? r.index_03 : 0]; }
+    case 3:   // 0x801126CC: the initial, rotating shooter
+        if (!r.sub_0a) { r.sub_0a=1; out.alert_all=true; }
+        if (r.sub_0a==1) {
+            r.arm=class20_03_turn_step(r.aim_heading,r.heading,2048)<0 ? 0 : 1;
+            r.sub_0a=2;
+        }
+        if (r.sub_0a==2) {
+            const int turn=turn_rider(r.heading,r.aim_heading,32);
+            const int pitch=turn_rider(r.arm_pitch[r.arm],r.aim_pitch,16);
+            if (!r.cool_360 && std::abs(turn)<32 && std::abs(pitch)<16) {
+                r.sub_0a=3; r.count_04=kSt05RiderBurst[r.index_03<3 ? r.index_03 : 0];
+            }
+            break;
+        }
         if (r.sub_0a == 3) {
+            turn_rider(r.arm_pitch[r.arm],r.aim_pitch,16);
             if (shooter == r.index_03 && r.cool_360 == 0 && r.player_dist2 <= 0xC7FFFFu) { out.fire = true; out.sound_at = 227; r.cool_360 = 5; }
             if (r.count_04) { --r.count_04; break; }
             if (shooter == r.index_03) { r.sub_0a = 4; r.count_04 = 30; break; }
@@ -453,18 +493,85 @@ St05RiderStep step_st05_rider(St05Rider& r, uint16_t tank_heading, uint8_t shoot
             out.next_shooter = true; r.done = true; r.byte_0f = uint8_t(r.byte_0f & ~1u);
         }
         break;
+    case 4: { // 0x801134E0
+        if (!r.sub_0a && !(r.tank_flags & 8)) break;
+        if (r.sub_0a<2) {
+            ++r.sub_0a; r.cool_360=7;
+            out.sound_at=0xe1; out.second_sound=0xe2;
+        }
+        const int turn=turn_rider(r.heading,r.aim_heading,128);
+        const int left=turn_rider(r.arm_pitch[0],r.aim_pitch,128);
+        const int right=turn_rider(r.arm_pitch[1],r.aim_pitch,128);
+        if (!turn && !left && !right) { r.behaviour_09=5; r.sub_0a=0; }
+        break;
+    }
+    case 5: // 0x8011366C: the two cues are separate writes by the tank.
+        if (!r.sub_0a) {
+            if (r.tank_flags&32) { r.state_08=1; r.behaviour_09=3; break; }
+            if (!(r.tank_flags&16)) break;
+        }
+        if (r.sub_0a<2) {
+            ++r.sub_0a; out.anim_request=1; r.count_04=8;
+            r.tank_flags &= ~16u; out.sound_at=0xdf; break;
+        }
+        if (r.sub_0a==2) {
+            if (!(r.tank_flags&16)) break;
+            r.tank_flags &= ~16u;
+        }
+        if (r.sub_0a<4) { r.sub_0a=4; out.anim_request=2; r.count_04=8; out.sound_at=0xe0; }
+        if (--r.count_04<0) { out.anim_request=0; r.sub_0a=0; }
+        break;
+    case 6: { // 0x80112B58, range and burst tables 0x801313C8 and 0x801313D8
+        constexpr uint32_t range[]={0x480000,0xc80000,0x320000};
+        const unsigned i=r.index_03<3 ? r.index_03 : 0;
+        if (!r.sub_0a) { r.sub_0a=1; r.throw_wait=90; }
+        if (r.sub_0a==1) {
+            r.arm=class20_03_turn_step(r.aim_heading,r.heading,2048)<0 ? 0 : 1;
+            r.sub_0a=2;
+        }
+        const int pitch=turn_rider(r.arm_pitch[r.arm],r.aim_pitch,16);
+        if (r.sub_0a==2) {
+            const int turn=turn_rider(r.heading,r.aim_heading,32);
+            if (!r.cool_360 && std::abs(turn)<32 && std::abs(pitch)<16) {
+                r.sub_0a=3; r.count_04=kSt05RiderBurst[i];
+            }
+        } else {
+            if (!r.cool_360 && r.player_dist2<range[i]) {
+                out.fire=true; out.sound_at=227; r.cool_360=5;
+            }
+            if (--r.count_04<0) { r.sub_0a=1; r.cool_360=45; r.done=!r.block_100; }
+        }
+        // 0x80031DCC: the player's half angle is 0x800 (full circle).
+        if (!(r.byte_0f&0x40) && !r.no_throw && !r.throw_wait) {
+            if (!r.throw_phase && r.player_dist2<=0x200000 &&
+                ((0x600+r.aim_heading-tank_heading)&4095)>0xc00) {
+                r.throw_phase=1; r.byte_0e|=0x88; r.throw_timer=8;
+                out.anim_request=1; out.second_sound=0xdf;
+            }
+            if (r.throw_phase==1 && --r.throw_timer==0) {
+                r.throw_phase=2; r.hop=1;
+            } else if (r.throw_phase==2 && ++r.hop>31) {
+                r.hop=-1; r.throw_phase=3; r.throw_timer=8; out.anim_request=2;
+            } else if (r.throw_phase==3 && --r.throw_timer==0) {
+                r.throw_phase=0; r.throw_wait=90; r.byte_0e&=~0x88u; out.anim_request=0;
+            }
+        }
+        if (r.throw_wait) --r.throw_wait;
+        break;
+    }
     case 8:   // 0x801132AC: the holder
         if (r.sub_0a == 0) { r.sub_0a = 1; out.anim_request = 1; r.byte_0e |= 0x80; r.count_04 = 8; }
         if (r.sub_0a == 1) {
+            const int turn=turn_rider(r.heading,r.partner_heading,32);
             if (r.count_04) { --r.count_04; break; }
-            if (!r.partner_ready) break;                 // partner +0x0E & 0x50
+            if (turn || !r.partner_ready) break;                 // partner +0x0E & 0x50
             r.sub_0a = 2; r.hop = 0;                     // the second object: +9 = 18
         }
         if (r.sub_0a == 2) {   // 0x8010A21C, run here: 15 up, throw, 8, 8, +0x0D = 1
             ++r.hop;
-            if (r.hop == 15) { out.throw_key = true; r.byte_0f = uint8_t(r.byte_0f & ~0x40u); }
-            if (r.hop < 31) break;
-            r.hop = -1; r.sub_0a = 3; out.anim_request = 2; r.count_04 = 8; r.byte_0e |= 0x10;
+            if (r.hop == 16) { out.throw_key = true; r.byte_0f = uint8_t(r.byte_0f & ~0x40u); }
+            if (r.hop <= 31) break;
+            r.hop = -1; r.sub_0a = 3; out.anim_request = 2; r.count_04 = 8; r.byte_0e |= 0x10; break;
         }
         if (r.sub_0a == 3) {
             if (--r.count_04 >= 0) break;
@@ -473,22 +580,32 @@ St05RiderStep step_st05_rider(St05Rider& r, uint16_t tank_heading, uint8_t shoot
         break;
     case 7:   // 0x80113100: the receiver (subs 0x8010048C)
         if (r.sub_0a == 0) { r.sub_0a = 1; out.anim_request = 1; }
-        if (r.sub_0a == 1) { r.sub_0a = 2; r.byte_0e |= 0x10; }   // turned to the partner (CANDIDATE: at once)
-        if (r.sub_0a == 2) { if (!r.partner_ready) break; r.sub_0a = 3; }   // partner +0x0E & 0x10
+        if (r.sub_0a == 1) {
+            if (turn_rider(r.heading,r.partner_heading,32)) break;
+            r.sub_0a = 2; r.byte_0e |= 0x10;
+        }
+        if (r.sub_0a == 2) {
+            if (r.partner_ready) r.sub_0a=3;
+            if (r.catch_ca) --r.catch_ca;
+            break;
+        }
         if (r.sub_0a == 3) {
             if (r.catch_ca) { --r.catch_ca; break; }
             if (!r.partner_threw) break;
-            r.sub_0a = 4; out.anim_request = 2; r.byte_0f |= 0x40; r.count_04 = 8;   // + key +9 = 1 (hidden)
+            out.caught=true; r.sub_0a = 4; out.anim_request = 2; r.byte_0f |= 0x40; r.count_04 = 8; break;   // + key +9 = 1 (hidden)
         }
         if (r.sub_0a == 4) {
             if (--r.count_04 >= 0) break;
             out.anim_request = 0; r.byte_0e = uint8_t(r.byte_0e & 0xED); r.done = true;
         }
         break;
-    default: break;   // 4 / 5 / 6: not ported (CANDIDATE)
+    default: break;
     }
     if (r.cool_360) --r.cool_360;   // 0x8011211C
     if (r.done) {   // 0x80100434
+        if (r.throw_phase) {
+            r.hop=-1; r.throw_phase=0; r.byte_0e&=~0x88u; out.anim_request=0;
+        }
         const bool alert = (r.byte_0e & 1) || r.block_100 || (r.byte_0f & 1);
         switch (r.behaviour_09) {
         case 0: case 6: case 8: r.behaviour_09 = alert ? 6 : 0; break;
@@ -497,7 +614,7 @@ St05RiderStep step_st05_rider(St05Rider& r, uint16_t tank_heading, uint8_t shoot
         default: break;
         }
         r.byte_0f = uint8_t(r.byte_0f & ~1u); r.sub_0a = 0; r.done = false;
-        if (r.behaviour_09 == 6) r.behaviour_09 = 1;   // CANDIDATE: 6 (0x80112B58) is not ported, keep riding
+        if (r.state_08==5) r.behaviour_09=1;
     }
     return out;
 }

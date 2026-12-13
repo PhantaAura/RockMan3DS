@@ -82,6 +82,7 @@ void RuntimeSession::reset_player(RuntimeVec3i p,uint16_t yaw,uint16_t hp,uint16
     l3_pl00_shot_enable_on(&player_); sync_primary_position_to_compat();
     reset_player_contact();
     locked_target_index_.reset(); projectiles_.clear(); frame_counter_=0; aux_triggers_.clear(); source_st02_actors_={}; source_st02_actor_ticks_={}; source_st02_sequence_={}; source_st02_banks_tried_=false; source_st02_models_={}; source_st02_prop_models_={}; st03_event8_={}; st03_event8_step_={}; st03_area1_setup_done_=false; st03_area1_setup_state_=0; st03_area_key_=-1; st03_area_enter_ported_=true; st0c_area0_state_=0; st04_area0_state_=0; st04_area1_state_=0; st09_area0_state_=0; st03_area1_object_set_.reset(); st03_objects_={}; st03_object_ticks_={}; st09_trapped_={}; st09_trapped_ticks_={}; field_enemies_.clear(); st03_object_models_={}; st03_static_pose_={}; st03_object_current_.fill(nullptr); st03_npc_seed_=0; st03_talk_active_=false; player_check_npc_.reset();
+    release_st03_objects();
     source_door_event0_={};source_door_objects_.clear();
     update_gameplay_camera_target(); camera_.current=camera_.target;
 }
@@ -2572,16 +2573,58 @@ void RuntimeSession::release_st03_objects() noexcept {
     st03_object_current_.fill(nullptr);st03_object_ticks_={};st09_trapped_={};st09_trapped_ticks_={};st03_s6_actors_={};st04_kids_={};st05_actors_={};st06_guards_={};st06_chasers_={};
     st05_pole_trons_={};st05_dogs_={};st03_roll_v2_={};st04_roll_v1_={};st05_roll_v3_={};st05_tanks_={};st05_tank_hit_targets_={};st05_tank_proxy_requests_.clear();st05_riders_={};st05_key_.reset();st05_key_pass_={};st05_shooter_=0;st05_bullets_.clear();st05_tron_slot_.reset();st05_dog_slot_.reset();st05_event_busy_=false;
     st05_mech_.reset();st05_mech_slot_.reset();st05_mech_hit_targets_={};st05_mech_proxy_requests_.clear();st05_mech_shots_.clear();
+    st05_rider_models_={}; st05_hop_model_={}; st05_key_model_={}; st05_key_rest_={};
 }
 void RuntimeSession::spawn_st03_object_set(uint8_t n){
     // 0x80103AB0(n): 0x8001EAE8 for each record of set n into its slot.
     if(!st03_event8_profile_||n>=st03_event8_profile_->object_sets.size())return;
     for(const auto& r:st03_event8_profile_->object_sets[n])spawn_st03_record(r);
 }
+void RuntimeSession::load_st05_companions(size_t& budget, uint8_t variant) {
+    auto& rider=st05_rider_models_[variant];
+    if (!rider.mesh) {
+        rider=decode_st03_npc_model(area_.ebd,0x1a,budget,{2,10},0x20,variant);
+        budget-=std::min(budget,rider.decoded_bytes);
+    }
+    if (!st05_hop_model_.mesh) {
+        st05_hop_model_=decode_st03_npc_model(area_.ebd,0,budget,{0x30,0x11});
+        budget-=std::min(budget,st05_hop_model_.decoded_bytes);
+    }
+    // m3_30: *0x80138094 is family 60, kind 0D. One rigid part, no bank.
+    if (st05_key_model_.mesh) return;
+    try {
+        const auto rows=find_ebd_entries(area_.ebd,0x60,0x0d);
+        if (rows.empty()) return;
+        auto mesh=decode_ebd_class60_mesh(area_.ebd,rows.front(),ActorMeshTier::NEAR,budget);
+        st05_key_rest_.base_translation.resize(mesh.bindings.size());
+        st05_key_model_.mesh=std::make_shared<const ActorMeshResource>(std::move(mesh));
+        st05_key_model_.decoded_bytes=st05_key_model_.mesh->footprint.decoded_bytes;
+        budget-=std::min(budget,st05_key_model_.decoded_bytes);
+    } catch (const std::exception&) { st05_key_model_={}; }
+}
+
+void RuntimeSession::RiderAnim::tick(const St02ActorModel& model,uint8_t next) {
+    if (!model.bank) return;
+    const auto* anim=find_actor_animation_request(*model.bank,next);
+    if (!anim) return;
+    const auto& records=anim->sequence.records;
+    if (request!=next) {
+        if (actor_sequence_reset(cursor,records.data(),records.size())==ActorSequenceStatus::SourceBackedPartial)
+            request=next;
+    } else {
+        (void)actor_sequence_step(cursor,records.data(),records.size());
+    }
+}
+const ActorPoseResource* RuntimeSession::RiderAnim::pose(const St02ActorModel& model) const noexcept {
+    return model.bank ? select_st02_event4_actor_pose(*model.bank,request,cursor) : nullptr;
+}
+
 void RuntimeSession::spawn_st03_record(const St03ObjectRecord& r,int index){
     // 0x8001EAE8 for one record into its slot (object sets and the S6 records).
     if(!st03_event8_profile_)return;
     size_t budget=1024u*1024u;
+    for (const auto& rider:st05_rider_models_) budget-=std::min(budget,rider.decoded_bytes);
+    budget-=std::min(budget,st05_hop_model_.decoded_bytes+st05_key_model_.decoded_bytes);
     for(const auto& m:st03_object_models_)budget-=std::min(budget,m.decoded_bytes);
     {
         const size_t slot=index>=0?size_t(index):size_t(r.slot);
@@ -2594,7 +2637,7 @@ void RuntimeSession::spawn_st03_record(const St03ObjectRecord& r,int index){
         const bool trapped=stage_==9&&r.family==0x20&&r.object_class==0x13&&r.subtype==1;
         st09_trapped_[slot].reset();st09_trapped_ticks_[slot]={};
         // S6: Roll at the car (5 v6), Roll and the officer of event 0x61 (5 v7, 0x24 v5).
-        st03_s6_actors_[slot].reset();st04_kids_[slot].reset();st05_actors_[slot].reset();st06_guards_[slot].reset();st06_chasers_[slot].reset();st05_pole_trons_[slot].reset();st05_dogs_[slot].reset();st03_roll_v2_[slot].reset();st04_roll_v1_[slot].reset();st05_roll_v3_[slot].reset();st05_tanks_[slot].reset();st05_tank_hit_targets_[slot]={};
+        st03_s6_actors_[slot].reset();st04_kids_[slot].reset();st05_actors_[slot].reset();st06_guards_[slot].reset();st06_chasers_[slot].reset();st05_pole_trons_[slot].reset();st05_dogs_[slot].reset();st03_roll_v2_[slot].reset();st04_roll_v1_[slot].reset();st05_roll_v3_[slot].reset();st05_tanks_[slot].reset();st05_riders_[slot].reset();st05_tank_hit_targets_[slot]={};
         if(stage_==5&&r.family==0x20&&r.object_class==0x1C&&st05_tank_data_){   // S10: 0x801137AC
             St05Tank tk;(void)init_st05_tank_801139ec(tk,r.byte_04,r.word_08[0],*st05_tank_data_);
             tk.life_6e=kSt05TankLife[tk.index_03<3?tk.index_03:0];
@@ -2603,7 +2646,14 @@ void RuntimeSession::spawn_st03_record(const St03ObjectRecord& r,int index){
             st05_tank_hit_targets_[slot].source_address=0x8009F108u+uint32_t(slot)*0x3C0u+0x31Cu;
             // 0x80031418: the rider (class 0x1A, +3 = the tank's); index 2 also makes the key (0x80031518)
             // and gives rider[1] (0x801380A4) the key bit (+0x0F |= 0x40).
-            St05RiderRuntime rr;(void)init_st05_rider_80111cec(rr.r,tk.index_03,false);rr.pos=r.position;rr.tank_heading=tk.heading_56;
+            if (tk.index_03>=st05_rider_models_.size()) { st05_tanks_[slot].reset(); return; }
+            load_st05_companions(budget,tk.index_03);
+            St05RiderRuntime rr;
+            (void)init_st05_rider_80111cec(rr.r,tk.index_03,(r.word_08[3]&4)!=0);
+            rr.r.no_throw=(r.byte_04&0x40)!=0;
+            rr.pos=r.position; rr.floor_y=r.position[1];
+            rr.r.heading=rr.tank_heading=tk.heading_56;
+            rr.rider.tick(st05_rider_models_[tk.index_03],0);
             st05_riders_[slot]=rr;
             if(tk.index_03==2)st05_shooter_=2;   // 0x80111E84: 0x80138024 = 2
             if(tk.index_03==2){
@@ -2654,6 +2704,12 @@ void RuntimeSession::spawn_st03_record(const St03ObjectRecord& r,int index){
         if(pole_tron){
             budget+=m.decoded_bytes;m=decode_st03_npc_model(area_.ebd,9,budget,{2,3,4,5,6,7,8,9,10},0x40);
             st03_model_class_[slot]=0xFF;budget-=std::min(budget,m.decoded_bytes);return;
+        }
+        if (st05_tanks_[slot]) {
+            budget+=m.decoded_bytes;
+            m=decode_st03_npc_model(area_.ebd,0x1c,budget,{2,3,4,5,6,13},0x20,st05_tanks_[slot]->index_03);
+            st03_model_class_[slot]=0xff;
+            return;
         }
         if(!same){
             st03_model_class_[slot]=r.object_class;
@@ -3432,15 +3488,45 @@ void RuntimeSession::update_st05_riders_and_key(){
     for(auto& rr:st05_riders_){   // partner inputs for the pass
         if(!rr||rr->r.gone||(rr->r.behaviour_09!=7&&rr->r.behaviour_09!=8))continue;
         const auto q=rider_slot(rr->r.partner);
+        if (q) {
+            const auto& other=st05_riders_[*q]->pos;
+            if (auto h=source_heading_80031198(rr->pos[0],rr->pos[2],other[0],other[2],actor_angle_steps_))
+                rr->r.partner_heading=uint16_t(*h&4095);
+        }
         const uint8_t pe=q?st05_riders_[*q]->r.byte_0e:0;
         rr->r.partner_ready=(pe&(rr->r.behaviour_09==8?0x50u:0x10u))!=0;
     }
     const int32_t ppx=rds16w(player_,0x14),ppy=rds16w(player_,0x16),ppz=rds16w(player_,0x18);
     bool alert_all=false;
-    for(auto& rr:st05_riders_){
+    for(size_t slot=0;slot<st05_riders_.size();++slot){
+        auto& rr=st05_riders_[slot];
         if(!rr||rr->r.gone)continue;
         {const int32_t dx=ppx-rr->pos[0],dz=ppz-rr->pos[2];rr->r.player_dist2=uint32_t(dx*dx+dz*dz);}   // CANDIDATE: +0x80 planar
+        // CANDIDATE: player chest and seat stand in for player joint 8 and the two gun pivots.
+        if (rr->r.behaviour_09>=3 && rr->r.behaviour_09<=6) {
+            if (auto h=source_heading_80031198(rr->pos[0],rr->pos[2],ppx,ppz,actor_angle_steps_))
+                rr->r.aim_heading=uint16_t(*h&4095);
+            const auto planar=int16_t(std::min(32767.,std::sqrt(double(rr->r.player_dist2))));
+            if (auto pitch=source_heading_80031198(0,0,planar,int16_t(rr->pos[1]-ppy+128),actor_angle_steps_))
+                rr->r.aim_pitch=uint16_t(*pitch&4095);
+        }
         const auto s=step_st05_rider(rr->r,rr->tank_heading,st05_shooter_);
+        st03_objects_[slot].byte_0f=rr->r.tank_flags;
+        rr->rider.tick(st05_rider_models_[rr->r.index_03],s.anim_request.value_or(rr->rider.request));
+        if (s.second_sound) queue_object_sound(*s.second_sound,rr->pos);
+        if (rr->r.hop>0) {
+            // 0x8010A21C and 0x80109F84: 15 ticks up, hold 8, down 8.
+            const int t=rr->r.hop;
+            rr->hop_pos=rr->pos;
+            if (auto pose=rr->rider.pose(st05_rider_models_[rr->r.index_03])) rr->hop_pos[1]+=pose->root_translation[1];
+            rr->hop_pos[1]+=int16_t(-0xd0-4*std::min(t,15)+8*std::max(t-23,0));
+            rr->hop.tick(st05_hop_model_,t<=23?0x30:0x11);
+            if (rr->r.behaviour_09==8 && t<=15 && st05_key_) {
+                auto& key=*st05_key_;
+                key.pos=rr->hop_pos; key.pos[1]-=0x50;
+                key.k.state_08=1; key.k.behaviour_09=5; key.k.heading=rr->r.heading;
+            }
+        }
         if(s.alert_all)alert_all=true;
         if(s.next_shooter)st05_shooter_=uint8_t((st05_shooter_+1)%3);
         if(s.fire){   // 0x80112990: a class-46 bullet from the gun arm (CANDIDATE: the rider at y - 160), aimed at the player
@@ -3455,11 +3541,22 @@ void RuntimeSession::update_st05_riders_and_key(){
             }
         }
         if(s.sound_at)queue_object_sound(*s.sound_at,rr->pos);
-        if(s.throw_key)if(const auto q=rider_slot(rr->r.partner)){   // the receiver's +0xCA (CANDIDATE: 16 ticks of flight)
-            st05_riders_[*q]->r.partner_threw=true;st05_riders_[*q]->r.catch_ca=16;}
+        if (s.throw_key && st05_key_) {
+            if (auto q=rider_slot(rr->r.partner)) {
+                auto& receiver=*st05_riders_[*q];
+                auto target=receiver.pos;
+                if (auto pose=receiver.rider.pose(st05_rider_models_[receiver.r.index_03])) target[1]+=pose->root_translation[1];
+                target[1]-=0x140;
+                auto& key=*st05_key_;
+                for (size_t c=0;c<3;++c) key.fixed[c]=int32_t(key.pos[c])*65536;
+                receiver.r.partner_threw=true;
+                receiver.r.catch_ca=launch_st05_key(key.k,key.pos,target);
+            }
+        }
+        if (s.caught && st05_key_) { st05_key_->k.behaviour_09=1; st05_key_->k.sub_0a=0; }
         if(s.pass_done){st05_key_pass_.active=false;st05_key_pass_.cooldown=240;}
         if(s.drop_key&&st05_key_){   // 0x801125C8: key +9 = 3 at the rider (+0x1C..)
-            st05_key_->pos=rr->pos;st05_key_->floor_y=rr->pos[1];st05_key_->live=true;
+            st05_key_->pos=rr->pos;st05_key_->floor_y=rr->floor_y;st05_key_->live=true;
             st05_key_->k.behaviour_09=3;st05_key_->k.sub_0a=0;
         }
         if(s.release)rr.reset();
@@ -3471,10 +3568,22 @@ void RuntimeSession::update_st05_riders_and_key(){
         auto& key=*st05_key_;
         St05KeyInputs in;in.pos=key.pos;
         in.player={{rds16w(player_,0x14),rds16w(player_,0x16),rds16w(player_,0x18)}};
-        in.ground=key.k.behaviour_09==3&&key.k.sub_0a==1&&key.pos[1]>=key.floor_y;   // CANDIDATE: 0x8004B414 as the tank's floor height
+        // A wrecked receiver cannot catch. Keep running 0x80122E88 until
+        // the key settles, then enter the same pickup path as a direct drop.
+        // CANDIDATE: use the tank floor for 0x8004B414 in the flat plaza.
+        in.ground=(key.k.behaviour_09==3 || key.k.behaviour_09==2) &&
+            key.k.sub_0a==1 && key.pos[1]>=key.floor_y;
         if(reference_tables_)in.sin_800bbcf8=int16_t(reference_rsin_8007a060(*reference_tables_,uint16_t(key.k.bob_c4*64)));   // CANDIDATE: 0x800BBCF8 as rsin
         const auto s=step_st05_key(key.k,in);
-        if(s.y_set)key.pos[1]=std::min<int16_t>(*s.y_set,int16_t(key.k.behaviour_09==3?key.floor_y:32767));
+        if (s.move) for (size_t c=0;c<3;++c) {
+            key.fixed[c]=int32_t(uint32_t(key.fixed[c])+uint32_t((*s.move)[c]));
+            key.pos[c]=reference_fixed_to_short_80030150(key.fixed[c]);
+        }
+        if (s.move && key.pos[1]>=key.floor_y) {
+            key.pos[1]=key.floor_y; key.fixed[1]=int32_t(key.floor_y)*65536;
+            if (key.k.behaviour_09==0) st05_key_pass_.active=false;
+        }
+        if(s.y_set)key.pos[1]=std::min<int16_t>(*s.y_set,key.floor_y);
         if(s.sound_8001a008)(void)enqueue_source_audio_8001a008(source_audio_queue_,*s.sound_8001a008,0,0);
         if(s.flag_set)set_story_flag(*s.flag_set,true);
         if(s.release)key.live=false;
@@ -3513,7 +3622,8 @@ void RuntimeSession::update_st05_tank(size_t i){
         rd.byte_0f=uint8_t(rd.byte_0f|w.byte_0f_or);
         if(w.behaviour_09){rd.behaviour_09=*w.behaviour_09;rd.sub_0a=0;}
         if(w.state_08)rd.state_08=*w.state_08;
-        st05_riders_[i]->pos=o.w.raw_14;st05_riders_[i]->tank_heading=k.heading_56;
+        rd.heading=uint16_t((rd.heading+k.heading_56-st05_riders_[i]->tank_heading)&4095);
+        st05_riders_[i]->tank_heading=k.heading_56;
     }
     if(s.walk&&reference_tables_){   // 0x8002FEA4(work, n, 0, 0)
         const auto d=reference_player_motion_delta(*reference_tables_,k.heading_56,*s.walk,0,0);
@@ -3525,7 +3635,7 @@ void RuntimeSession::update_st05_tank(size_t i){
     if(s.reset_key_pass){st05_key_pass_.active=false;st05_key_pass_.cooldown=8;}   // 0x80116444
     if(s.message&&!dialogue_.active)try{if(map_area_index_<message_banks_->size())start_source_tutorial_dialogue({uint16_t(map_area_index_),*s.message});}catch(const std::exception&){}
     // s.gauge (0x8005D620), s.flash (+0x15E), s.explode (0x80031618 / 0x80047148) are presentation: not shown yet (CANDIDATE).
-    if(s.release_self||k.state_08==0xFF){if(st05_riders_[i])st05_riders_[i]->tank_live=false;o={};st05_tanks_[i].reset();st03_object_current_[i]=nullptr;return;}
+    if(s.release_self||k.state_08==0xFF){if(s.rider.state_08)st05_riders_[i].reset();o={};st05_tanks_[i].reset();st03_object_current_[i]=nullptr;return;}
     // 0x800341BC on the seat point (+0x180, y - 64): CANDIDATE: the pose point is not available, the
     // tank's position at y - 192 stands in. Only while drawn and block bit 8 is set.
     if(k.blk.flags&0x8u)st05_tank_proxy_requests_.push_back({{o.w.raw_14[0],int16_t(o.w.raw_14[1]-192),o.w.raw_14[2]},i});
@@ -3542,6 +3652,19 @@ void RuntimeSession::update_st05_tank(size_t i){
         const auto& rr=st03_object_current_[i]->sequence.records;
         if(actor_sequence_step(st03_object_cursor_[i],rr.data(),rr.size()).status!=ActorSequenceStatus::SourceBackedPartial)
             st03_object_current_[i]=nullptr;
+    }
+    if (st05_riders_[i]) {
+        auto& rr=*st05_riders_[i];
+        rr.pos=o.w.raw_14; rr.floor_y=rr.pos[1];
+        // 0x80111898 follows tank joint 0. At scale 512 the root units are 1:1.
+        const auto* pose=bank ? select_st02_event4_actor_pose(*bank,o.w.pose_ac,st03_object_cursor_[i]) : nullptr;
+        if (pose) {
+            const auto& root=pose->root_translation;
+            const auto d=player_pose_transform_point(player_pose_rotation_xyz(0,k.heading_56,0),
+                {float(root[0]),float(root[1]),float(root[2])});
+            rr.pos[0]+=int16_t(d.x); rr.pos[1]+=int16_t(d.y); rr.pos[2]+=int16_t(d.z);
+        } else rr.pos[1]-=125; // CANDIDATE: m3_30 tank y=-1, seat y=-126
+        rr.r.tank_flags=o.byte_0f;
     }
 }
 namespace {
@@ -3755,7 +3878,7 @@ void RuntimeSession::update_st05_event14(const RuntimeInputFrame& in){
             if(const auto h=source_heading_80031198(o.w.raw_14[0],o.w.raw_14[2],px,pz,actor_angle_steps_))o.w.rot_54[1]=uint16_t(*h&0xFFF);
         }
     }
-    for(size_t i=0;i<st03_objects_.size();++i)if(st.release_slots&(1u<<i)){st03_objects_[i]={};st03_object_current_[i]=nullptr;st05_roll_v3_[i].reset();}   // 0x80105F2C(i)
+    for(size_t i=0;i<st03_objects_.size();++i)if(st.release_slots&(1u<<i)){st03_objects_[i]={};st03_object_current_[i]=nullptr;st05_roll_v3_[i].reset();st05_riders_[i].reset();st05_tanks_[i].reset();}   // 0x80105F2C(i)
     if(st.release_set)release_st03_objects();   // 0x80105D08
     if(st.spawn_set){st03_area1_object_set_=*st.spawn_set;spawn_st03_object_set(*st.spawn_set);}   // 0x80105C18
     if(st.player_release)source_player_event_release_80042314(player_);
@@ -3928,7 +4051,7 @@ void RuntimeSession::update_st09_trapped_man(size_t i){
             st03_object_current_[i]=nullptr;
     }
 }
-size_t RuntimeSession::source_st03_object_draws(std::array<St02ActorDraw,kSt03ObjectSlots>& out) const noexcept {
+size_t RuntimeSession::source_st03_object_draws(SceneDraws& out) const noexcept {
     size_t n=0;
     for(size_t i=0;i<st03_objects_.size();++i){
         const auto& o=st03_objects_[i];const auto& m=st03_object_models_[i];
@@ -3944,6 +4067,51 @@ size_t RuntimeSession::source_st03_object_draws(std::array<St02ActorDraw,kSt03Ob
         auto mx=build_st02_event4_actor_matrices(*m.mesh,*pose,o.w);
         if(!mx.part_count)continue;
         out[n++]={uint8_t(i),m.mesh.get(),mx};
+    }
+    if (stage_==5) {
+        auto emit=[&](uint8_t slot,const St02ActorModel& model,const ActorPoseResource* pose,
+                      std::array<int16_t,3> pos,uint16_t yaw,uint16_t pitch=0,const St05Rider* rider=nullptr) {
+            if (!model.mesh || !pose || n>=out.size()) return;
+            St02EventActorWork w{};
+            w.raw_14=pos; w.rot_54[1]=yaw;
+            if (&model==&st05_key_model_) {
+                w.rot_54[1]=0; // key uses YXZ instead of the actor XYZ
+                w.rot_54[0]=pitch; w.rot_54[2]=st05_key_->k.roll;
+            }
+            w.word_158=0x02000200; w.word_15c=0x200;
+            auto mx=build_st02_event4_actor_matrices(*model.mesh,*pose,w);
+            if (&model==&st05_key_model_ && mx.part_count) {
+                auto& m=mx.world[0];
+                m=player_pose_mul(player_pose_rotation_xyz(0,yaw,0),m);
+                m.m[3]=pos[0]; m.m[7]=pos[1]; m.m[11]=pos[2];
+            }
+            // 0x80111898 pivots joints 3 and 5 in root space, leaving the
+            // joint origins where the pose placed them. CANDIDATE float bridge.
+            if (rider && mx.part_count>5) {
+                auto root=player_pose_mul(player_pose_rotation_xyz(0,yaw,0),
+                    player_pose_rotation_xyz(pose->rotations[0][0],pose->rotations[0][1],pose->rotations[0][2]));
+                auto inverse=root;
+                for (size_t i=0;i<3;++i) for (size_t j=0;j<3;++j) inverse.m[i*4+j]=root.m[j*4+i];
+                for (size_t i=0;i<2;++i) if (rider->arm_pitch[i]) {
+                    auto& joint=mx.world[3+i*2];
+                    const auto rotation=player_pose_mul(root,player_pose_rotation_xyz(rider->arm_pitch[i],0,0));
+                    const auto aimed=player_pose_mul(rotation,player_pose_mul(inverse,joint));
+                    for (size_t row=0;row<3;++row) for (size_t c=0;c<3;++c)
+                        joint.m[row*4+c]=aimed.m[row*4+c];
+                }
+            }
+            if (mx.part_count) out[n++]={slot,model.mesh.get(),mx};
+        };
+        for (size_t i=0;i<st05_riders_.size();++i) {
+            const auto& rr=st05_riders_[i];
+            if (!rr || rr->r.gone) continue;
+            const auto& model=st05_rider_models_[rr->r.index_03];
+            emit(uint8_t(i),model,rr->rider.pose(model),rr->pos,rr->r.heading,0,&rr->r);
+            if (rr->r.hop>0)
+                emit(uint8_t(i),st05_hop_model_,rr->hop.pose(st05_hop_model_),rr->hop_pos,rr->r.heading);
+        }
+        if (st05_key_ && st05_key_->live && st05_key_->k.drawn)
+            emit(0,st05_key_model_,&st05_key_rest_,st05_key_->pos,st05_key_->k.heading,st05_key_->k.pitch);
     }
     return n;
 }
