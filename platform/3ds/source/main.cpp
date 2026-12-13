@@ -116,7 +116,10 @@ constexpr size_t kRuntimeFileLimit = 4u * 1024u * 1024u;
 constexpr uint64_t kTerrainBufferLimit = 4u * 1024u * 1024u;
 // Candidate admission policies, not measured physical Old3DS RAM budgets.
 constexpr uint64_t kAreaMaterialDecodedLimit = 8u * 1024u * 1024u;
-constexpr uint32_t kAreaTextureLimit = 8u * 1024u * 1024u;
+// 48 texture pages per area (was 32): ST05 area 1's terrain/player/BG used 29,
+// leaving the S11 Tron mech's actor pages out (untextured). The S11 fight keeps
+// >= 19 MB linear free in Azahar; real Old 3DS headroom is CANDIDATE.
+constexpr uint32_t kAreaTextureLimit = 12u * 1024u * 1024u;
 constexpr float kWorldScale = l3::kFrontendWorldScale;
 static l3::FrontendViewSettings g_view_settings{};
 // FUN_8001215c sets both DRAWENVs (0x800C0C5C/0x800C0CEC) to isbg=1 with

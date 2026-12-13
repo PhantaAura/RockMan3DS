@@ -867,11 +867,11 @@ def _cook_extra_stage(dat:Path,tools:Path,td:Path,runtime:Path,out:Path,manifest
                             print(f'bg: stage {number:02x} area {area_index}: sky pages unresolved, background skipped (CANDIDATE)')
                             (sout/'bg'/f'area_{area_index:02d}.l3bg').unlink(missing_ok=True)
                             (mout/f'bg_area_{area_index:02d}.l3mc').unlink(missing_ok=True)
-            # Actor pages share the area's 32 GPU texture pages (kAreaTextureLimit)
+            # Actor pages share the area's 48 GPU texture pages (kAreaTextureLimit)
             # with terrain, player and background pages; uploaded after the first
             # two and before the background (rebuild_actor_materials).
             used=sum(_l3mc_count(mout/f'{k}area_{area_index:02d}.l3mc') for k in ('','player_','bg_'))
-            budget=['--page-budget',str(max(0,32-used))] if used else []
+            budget=['--page-budget',str(max(0,48-used))] if used else []
             run(tools,'l3cook_actor_material_cache',sout/'ebd'/f'area_{area_index:02d}.l3ebd',
                 mout/f'actor_area_{area_index:02d}.l3mc',dat/'EXIT_SUP.BIN',*upload_prefix,area_container,*budget)
         for area_index,variants in spec.get('area_variants',{}).items():

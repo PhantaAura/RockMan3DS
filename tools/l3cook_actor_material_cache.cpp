@@ -1,6 +1,7 @@
 #include "legends3ds/actor_material.h"
 #include "legends3ds/st00_source.h"
 #include <algorithm>
+#include <set>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -43,6 +44,25 @@ int main(int argc,char** argv){
         std::cout<<"word=0x"<<std::hex<<e.material_word<<std::dec<<" resolved="<<e.resolved
           <<" image_written="<<coverage[i].image_words_written<<'/'<<coverage[i].image_words_total
           <<" clut_written="<<coverage[i].palette_words_written<<'/'<<coverage[i].palette_words_total<<'\n';}
+    // Rows whose words did not all make the cache draw (partly) untextured:
+    // report them with the reason (the page budget, or a mesh the decoders reject).
+    {
+        const std::set<uint32_t> have(words.begin(),words.end());
+        for(size_t i=0;i<ebd.entries.size();++i){
+            const auto& row=ebd.entries[i];
+            if(row.object_class!=0x20&&row.object_class!=0x40&&row.object_class!=0x60)continue;
+            std::vector<uint32_t> need;const char* reason="page_budget";
+            try{
+                if(row.object_class==0x20)need=l3::collect_actor_material_words(l3::decode_ebd_actor_mesh(ebd,i));
+                else if(row.object_class==0x40)need=l3::collect_actor_material_words(l3::decode_ebd_scene_actor40_mesh(ebd,i,l3::ActorMeshTier::NEAR,512*1024));
+                else need=l3::collect_actor_material_words(l3::decode_ebd_class60_mesh(ebd,i,l3::ActorMeshTier::NEAR,512*1024));
+            }catch(const std::exception&){reason="decoder_rejected";}
+            size_t missing=0;for(const auto w:need)missing+=!have.count(w);
+            if(missing||std::string(reason)=="decoder_rejected")
+                std::cout<<"dropped row="<<i<<" class=0x"<<std::hex<<unsigned(row.object_class)<<" subtype=0x"<<unsigned(row.subtype)<<std::dec
+                  <<" words="<<need.size()<<" missing="<<missing<<" reason="<<reason<<" page_budget="<<page_budget<<'\n';
+        }
+    }
     std::cout<<"actor_materials="<<cache.entries.size()<<" resolved="<<resolved<<" bytes="<<bytes.size()
       <<" shade=UNKNOWN upload_order=INHERITED_SOURCE_BACKED_PARTIAL retail_vram_comparison=UNKNOWN\n";
     return 0;

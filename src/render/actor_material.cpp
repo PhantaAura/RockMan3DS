@@ -81,6 +81,18 @@ std::vector<uint32_t> collect_admitted_actor_material_words(const EbdDirectory& 
         if(words.size()>kActorMaterialEntryLimit)
             throw std::runtime_error("actor material area count policy exceeded");
     }
+    // Other family-0x40 rows draw through the same pages: the S11 Tron mech
+    // (40/00, ST05 area 1, 0x8011A9EC) and the stage bosses. Optional within
+    // the cap, NEAR scene decode as for 40/02; rejected rows stay untextured.
+    if(!ebd.source_payload.empty())for(size_t i=0;i<ebd.entries.size();++i){
+        if(ebd.entries[i].object_class!=0x40||(!boss.empty()&&i==boss.front()))continue;
+        try{
+            const auto mesh=decode_ebd_scene_actor40_mesh(ebd,i,ActorMeshTier::NEAR,512*1024);
+            const auto row_words=collect_actor_material_words(mesh);
+            auto grown=words;grown.insert(row_words.begin(),row_words.end());
+            if(fits(grown))words=std::move(grown);
+        }catch(const std::runtime_error&){}
+    }
     return {words.begin(),words.end()};
 }
 std::vector<uint32_t> collect_admitted_e0_object_material_words(const EbdDirectory& ebd) {
