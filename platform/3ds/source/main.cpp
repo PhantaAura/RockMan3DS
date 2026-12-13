@@ -1607,8 +1607,12 @@ constexpr u32 kAutoplaySteerToPoint=0xffffeu;
 // 0xFFFF9: face point (cx, cy) and fire every 8 frames for the whole step.
 // 0xFFFF8: door: steer to (cx, cy) like 0xFFFFE and tap A every 16 frames,
 //          until z >= cy or the area changes.
+// 0xFFFF7: as 0xFFFFA, sliding left / right (D-pad, Turn setting profile 0) and
+//          switching every 40 frames, to step out of aimed shots (S11).
+// 0xFFFF6: DIAGNOSTIC / CANDIDATE: player armor +0x16C = cx from now on (damage - damage*armor/4,
+//          at least 1; 0x8004174C), for routes that only check what follows a fight.
 constexpr u32 kAutoplayTalk=0xffffdu,kAutoplayWaitFlag=0xffffcu,kAutoplaySteerUntil=0xffffbu,kAutoplayFight=0xffffau,
-              kAutoplayShootAt=0xffff9u,kAutoplayDoor=0xffff8u;
+              kAutoplayShootAt=0xffff9u,kAutoplayDoor=0xffff8u,kAutoplayFightDodge=0xffff7u,kAutoplayArmor=0xffff6u;
 static std::vector<std::array<int,2>> g_autoplay_enemies;
 // Player hit box 0x8003C36C: target +0x188 (0x800B5338) and the last pose
 // part-8 point (+0x3E8) from the integer pose pass.
@@ -1631,6 +1635,9 @@ struct DiagnosticAutoplay {
     int fight_last_left=-1; int fight_last_heading=0;
 };
 static DiagnosticAutoplay g_autoplay;
+// DIAGNOSTIC / CANDIDATE: player armor (+0x16C) set by a route's 0xFFFF6 step; 0 = untouched.
+// Only an autoplay route file can set it, so a normal boot never does.
+static int8_t g_autoplay_armor=0;
 // Autoplay only: the Area 3 boss is winding up a slam (substate 6, phase <= 3).
 static bool g_autoplay_boss_slam=false;
 // DIAGNOSTIC (diagnostic_padlog.txt present): the PSX pad mask the session got on each
@@ -1703,7 +1710,7 @@ static bool diagnostic_autoplay_frame(u32& down, u32& held, u32& up, circlePosit
     ++g_autoplay.used;
     held=step.keys;cp.dx=step.cx;cp.dy=step.cy;
     // Steering steps are resolved by the caller; their circle fields are a goal.
-    if(held>=kAutoplayDoor){held=0;cp={};}
+    if(held>=kAutoplayArmor){held=0;cp={};}   // the lowest special mask
     down=held&~g_autoplay.previous;up=g_autoplay.previous&~held;g_autoplay.previous=held;
     return true;
 }
@@ -6220,11 +6227,16 @@ int main() {
                     held=talk_keys();
                     if(session.dialogue().active)autoplay_quiet=0;else if(++autoplay_quiet>=20)finish_step();
                     down=held&~g_autoplay.previous;up_keys=g_autoplay.previous&~held;g_autoplay.previous=held;
+                } else if(autoplay_step.keys==kAutoplayArmor){
+                    // DIAGNOSTIC / CANDIDATE: armor for routes that must get past a fight.
+                    g_autoplay_armor=int8_t(autoplay_step.cx);finish_step();held=0;down=0;
+                    up_keys=g_autoplay.previous;g_autoplay.previous=0;
+                    hardware_test_trace("# autoplay_armor,frame=%lu,armor=%d,evidence=DIAGNOSTIC_CANDIDATE",(unsigned long)session.frame_counter(),int(g_autoplay_armor));
                 } else if(autoplay_step.keys==kAutoplayWaitFlag){
                     held=talk_keys();
                     if(session.story_flag(uint16_t(autoplay_step.cx)))finish_step();
                     down=held&~g_autoplay.previous;up_keys=g_autoplay.previous&~held;g_autoplay.previous=held;
-                } else if(autoplay_step.keys==kAutoplayFight||autoplay_step.keys==kAutoplayShootAt){
+                } else if(autoplay_step.keys==kAutoplayFight||autoplay_step.keys==kAutoplayShootAt||autoplay_step.keys==kAutoplayFightDodge){
                     const auto pp=session.player_position();
                     const auto& pw=session.compat_player().bytes;
                     const int heading=int(uint16_t(pw[0x56]|(uint16_t(pw[0x57])<<8))&0xfff);
@@ -6235,11 +6247,29 @@ int main() {
                         if(d<=best_d){best_d=d;best=e;}
                     }
                     u32 keys=talk_keys();
+                    if(autoplay_tick%60u==0u&&autoplay_step.keys!=kAutoplayShootAt){
+                        char list[160]="";size_t n=0;
+                        for(size_t i=0;i<g_autoplay_enemies.size()&&i<6&&n<sizeof list;++i)
+                            n+=size_t(std::snprintf(list+n,sizeof list-n,"%d:%d;",g_autoplay_enemies[i][0],g_autoplay_enemies[i][1]));
+                        hardware_test_trace("# autoplay_target,frame=%lu,pos=%d:%d,heading=%d,best=%d:%d,enemies=%s,evidence=FRONTEND_DIAGNOSTIC",
+                            (unsigned long)session.frame_counter(),int(pp.x),int(pp.z),heading,best?(*best)[0]:0,best?(*best)[1]:0,list);
+                    }
                     if(best&&!session.dialogue().active){
                         autoplay_quiet=0;
                         const int tx=(*best)[0]-int(pp.x),tz=(*best)[1]-int(pp.z);
                         if(autoplay_step.keys==kAutoplayFight)
                             keys|=autoplay_fight_keys(tx,tz,heading,autoplay_step.cy,g_autoplay_boss_slam,autoplay_tick);
+                        else if(autoplay_step.keys==kAutoplayFightDodge&&!g_option_settings.turn_800c1b64){
+                            keys|=autoplay_fight_keys(tx,tz,heading,autoplay_step.cy,false,autoplay_tick);
+                            // S11: while the mech runs behaviour 7 (ground wave 0x8011BF0C, turning only 2 / tick
+                            // via 0x8011D0E8) keep sliding the way it began, to leave the wave's line.
+                            static bool wave_was=false;static u32 wave_dir=KEY_DRIGHT;
+                            const bool wave=session.st05_mech()&&session.st05_mech()->behaviour_09==7;
+                            const u32 slide=((autoplay_tick/40u)&1u)?u32(KEY_DLEFT):u32(KEY_DRIGHT);
+                            if(wave&&!wave_was)wave_dir=slide;
+                            wave_was=wave;
+                            keys|=wave?wave_dir:slide;
+                        }
                         else keys|=autoplay_fight_keys(tx,tz,heading,0,false,autoplay_tick)&~u32(KEY_DUP|KEY_DDOWN);
                         // Slam (substate 6): the boss's heading is fixed for the whole windup (0x80109638
                         // never turns); its three floor shockwaves lie ahead on that line with radius up to
@@ -6788,6 +6818,16 @@ int main() {
                             unsigned(*go.fade),unsigned(fs.status),unsigned(fs.committed));}
                     if(go.stop_music)music.stop_all();
                     if(go.load_gameover){
+                        // Sub 2 reads GAMEOVER.BIN (Cd_read_comb 0x19) on every stage; its VAB 36 / SEP 41
+                        // carry the jingle request 0x41. The native ST00 bank holds them (cook_music_bank.py
+                        // EXTRA_REQUESTS); stages without a cooked bank open it here, so sub 4 waits for the
+                        // jingle (0x8001A0A8(0)). The stage reverb is not re-applied (CANDIDATE).
+                        if(!music.ready()){
+                            char path[256];std::snprintf(path,sizeof(path),"%saudio/music_st00.l3mu",kDataRoot);
+                            const bool ready=music.open(path);
+                            hardware_test_trace("# game_over_music_open,frame=%lu,ready=%u,reason=%s",
+                                (unsigned long)session.frame_counter(),unsigned(ready),music.error());
+                        }
                         try{
                             const auto cache=l3::load_l3material_cache(read_binary(data_path("materials/gameover.l3mc")),true);
                             for(const auto& e:cache.entries){
@@ -6807,9 +6847,10 @@ int main() {
                         hardware_test_trace("# game_over_front_end,frame=%lu,return_to_title=1",(unsigned long)session.frame_counter());
                     }
                     g_game_over_freeze=!go.update_pass;
+                    static unsigned long game_over_steps=0;++game_over_steps;   // the frame counter holds while frozen
                     if(sub_before!=uint8_t(g_game_over.sub))
-                        hardware_test_trace("# game_over,frame=%lu,sub=%d,timer08=%d,fade=%d,jingle=%u",(unsigned long)session.frame_counter(),
-                            int(g_game_over.sub),int(g_game_over.timer_08),int(go_in.fade_busy_80098a72),unsigned(go_in.jingle_playing));
+                        hardware_test_trace("# game_over,frame=%lu,step=%lu,sub=%d,timer08=%d,fade=%d,jingle=%u",(unsigned long)session.frame_counter(),
+                            game_over_steps,int(g_game_over.sub),int(g_game_over.timer_08),int(go_in.fade_busy_80098a72),unsigned(go_in.jingle_playing));
                 }
                 const auto actor_gameplay_owned=[&]{
                     // Tutorial messages keep gameplay; their handlers pause the
@@ -7089,7 +7130,14 @@ int main() {
                     // Autoplay only: S10's live tanks are fight targets too (their pool works, not class-0x20 actors).
                     if(g_autoplay.active&&session.stage()==5){
                         const auto& tanks=session.st05_tanks();const auto& objs=session.st03_objects();
-                        for(size_t q=0;q<tanks.size();++q)if(tanks[q]&&tanks[q]->state_08!=0xFF&&objs[q].w.live)
+                        // Only the key holder's tank while a rider holds the key (killing it drops the key)
+                        // and it is within 4000; otherwise every tank (the holder drives off out of range).
+                        auto holder=session.st05_key_holder_slot();
+                        if(holder&&objs[*holder].w.live){
+                            const long dx=objs[*holder].w.raw_14[0]-int(session.player_position().x),dz=objs[*holder].w.raw_14[2]-int(session.player_position().z);
+                            if(dx*dx+dz*dz>4000L*4000L)holder.reset();
+                        }
+                        for(size_t q=0;q<tanks.size();++q)if(tanks[q]&&tanks[q]->state_08!=0xFF&&objs[q].w.live&&(!holder||*holder==q))
                             g_autoplay_enemies.push_back({{int(objs[q].w.raw_14[0]),int(objs[q].w.raw_14[2])}});
                     }
                     // Autoplay only: S11's mech is a fight target too.
@@ -7130,6 +7178,7 @@ int main() {
                         enemies.push_back({{a.source_origin[0],a.source_origin[2]}});
                     session.set_field_enemies(std::move(enemies));
                 }
+                if(g_autoplay.active&&g_autoplay_armor)session.set_diagnostic_armor_16c(g_autoplay_armor);
                 if(!g_game_over_freeze)session.tick(in,g_actor_rng.admitted()&&!g_source_scene_rng_replay?&g_actor_rng:nullptr);
                 // S10 trace: tank states / life, the key and the player's life on every change.
                 if(session.stage()==5&&session.map_area_index()==1){
@@ -7138,7 +7187,8 @@ int main() {
                     for(size_t q=0;q<tanks.size()&&at<150;++q)if(tanks[q])
                         at+=size_t(std::snprintf(buf+at,sizeof(buf)-at,"%zu:%u:%u:%u:%d;",q,unsigned(tanks[q]->index_03),unsigned(tanks[q]->state_08),unsigned(tanks[q]->behaviour_09),int(tanks[q]->life_6e)));
                     if(at){
-                        std::snprintf(buf+at,sizeof(buf)-at,",key=%u,hp=%u",unsigned(session.st05_key_behaviour()),unsigned(session.hp()));
+                        const auto holder=session.st05_key_holder_slot();
+                        std::snprintf(buf+at,sizeof(buf)-at,",key=%u,holder=%d,hp=%u",unsigned(session.st05_key_behaviour()),holder?int(*holder):-1,unsigned(session.hp()));
                         if(s10_was!=buf){s10_was=buf;hardware_test_trace("# st05_s10,frame=%lu,tanks=%s",(unsigned long)session.frame_counter(),buf);}
                     }
                 }

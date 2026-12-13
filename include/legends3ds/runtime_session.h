@@ -646,6 +646,10 @@ public:
     bool st05_area1_variant_c() const noexcept { return stage_==5&&story_flag(0x386)&&!story_flag(0x660); }
     const std::array<std::optional<St05Tank>,kSt03ObjectSlots>& st05_tanks() const noexcept { return st05_tanks_; }
     bool st05_key_live() const noexcept { return st05_key_&&st05_key_->live; }
+    // Autoplay / trace only: the tank slot whose rider holds the key (rider +0x0F bit 0x40; riders share their tank's slot).
+    std::optional<size_t> st05_key_holder_slot() const noexcept {
+        for(size_t q=0;q<st05_riders_.size();++q)if(st05_riders_[q]&&!st05_riders_[q]->r.gone&&(st05_riders_[q]->r.byte_0f&0x40u))return q;
+        return std::nullopt;}
     // The key once it is out of the riders' hands (+9 = 3 dropped, 2 thrown, 0 on the ground, 4 taken).
     std::optional<std::array<int16_t,3>> st05_key_free_position() const noexcept {
         if(!st05_key_||!st05_key_->live||st05_key_->k.behaviour_09==1||st05_key_->k.behaviour_09==5)return std::nullopt;
@@ -791,6 +795,8 @@ public:
     // port does not maintain for the player.
     // Diagnostic: the three inputs of player_hit_proxy_admitted (+8, +0x110, 0x800B55F9).
     uint32_t player_hit_gate_bits() const noexcept { return (uint32_t(player_.bytes[8])<<16)|(uint32_t(player_.bytes[0x110])<<8)|uint32_t(player_lock_800b55f9_); }
+    // DIAGNOSTIC / CANDIDATE (autoplay routes only): the armor byte 0x8004174C reads; not ported otherwise.
+    void set_diagnostic_armor_16c(int8_t armor) noexcept { player_.bytes[0x16C]=uint8_t(armor); }
     bool player_hit_proxy_admitted() const noexcept {
         return player_.bytes[0x110]==0 && !player_lock_800b55f9_ && player_.bytes[8]==1;
     }
