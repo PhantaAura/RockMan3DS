@@ -438,7 +438,9 @@ public:
     struct St02ActorDraw { uint8_t slot=0; const ActorMeshResource* mesh=nullptr; ImportedActorPoseMatrices matrices{}; };
     size_t source_st02_event4_draws(std::array<St02ActorDraw,5>& out) const noexcept;
     // ST03 scene objects (generic NPCs) drawn like ST02's scene actors.
-    size_t source_st03_object_draws(std::array<St02ActorDraw,kSt03ObjectSlots>& out) const noexcept;
+    // Tanks keep their gameplay slots. Extra draws reuse the owner's visibility bit.
+    using SceneDraws = std::array<St02ActorDraw,kSt03ObjectSlots+3*2+1>;
+    size_t source_st03_object_draws(SceneDraws& out) const noexcept;
     const std::array<St03Npc,kSt03ObjectSlots>& st03_objects() const noexcept { return st03_objects_; }
     const std::array<St03NpcTick,kSt03ObjectSlots>& st03_object_ticks() const noexcept { return st03_object_ticks_; }
     const std::array<std::optional<St09TrappedMan>,kSt03ObjectSlots>& st09_trapped() const noexcept { return st09_trapped_; }
@@ -1082,10 +1084,32 @@ private:
     std::vector<St05MechShotRuntime> st05_mech_shots_;
     std::vector<St05MechShotEnd> st05_mech_shot_ends_;
     void update_st05_mech_shots();
-    // Riders (class 0x1A) and the key (0x801228EC) as logical companions of the tanks (CANDIDATE: not drawn).
-    struct St05RiderRuntime { St05Rider r; std::array<int16_t,3> pos{}; uint16_t tank_heading = 0; bool tank_live = true; };
+    // Per-tank cursors. Model_work_init selects the class 1A variant by tank index.
+    struct RiderAnim {
+        uint8_t request=0xff;
+        ActorSequenceCursor cursor{};
+        void tick(const St02ActorModel&, uint8_t);
+        const ActorPoseResource* pose(const St02ActorModel&) const noexcept;
+    };
+    std::array<St02ActorModel,4> st05_rider_models_{};
+    St02ActorModel st05_hop_model_, st05_key_model_;
+    ActorPoseResource st05_key_rest_{};
+    void load_st05_companions(size_t& budget, uint8_t variant);
+    struct St05RiderRuntime {
+        St05Rider r;
+        std::array<int16_t,3> pos{}, hop_pos{};
+        uint16_t tank_heading=0;
+        int16_t floor_y=0;
+        RiderAnim rider, hop;
+    };
     std::array<std::optional<St05RiderRuntime>,kSt03ObjectSlots> st05_riders_{};
-    struct St05KeyRuntime { St05Key k; std::array<int16_t,3> pos{}; int16_t floor_y = -1; bool live = false; };
+    struct St05KeyRuntime {
+        St05Key k;
+        std::array<int16_t,3> pos{};
+        std::array<int32_t,3> fixed{};
+        int16_t floor_y=-1;
+        bool live=false;
+    };
     std::optional<St05KeyRuntime> st05_key_;
     St05KeyPass st05_key_pass_{};
     uint8_t st05_shooter_=0;   // 0x80138024

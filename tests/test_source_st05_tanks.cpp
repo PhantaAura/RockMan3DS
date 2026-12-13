@@ -90,7 +90,7 @@ int main() {
         CHECK(ejected && dropped && r.gone);
     }
     // Key pass: riders 0 and 1 (pair 0) close, rider 1 holds the key -> holder 8, receiver 7; the hop
-    // throws at tick 15, the receiver catches after its countdown; both done, the key bit moved.
+    // throws after 15 rising ticks, the receiver catches after its countdown; both done, the key bit moved.
     {
         St05Rider r0, r1; (void)init_st05_rider_80111cec(r0, 0, false); (void)init_st05_rider_80111cec(r1, 1, false);
         r1.byte_0f |= 0x40; St05KeyPass kp;
@@ -100,10 +100,19 @@ int main() {
         CHECK(pr && kp.active && r1.behaviour_09 == 8 && r0.behaviour_09 == 7 && r0.partner == 1 && r1.partner == 0);
         CHECK(!st05_key_pass_80113e74(kp, *d, 2, at));   // one pass at a time
         bool threw = false, passed = false;
+        r0.partner_heading=1024; r1.partner_heading=3072;
+        St05Key flight;
+        int rise=0;
         for (int f = 0; f < 200 && !passed; ++f) {
             r0.partner_ready = (r1.byte_0e & 0x10) != 0; r1.partner_ready = (r0.byte_0e & 0x50) != 0;
             const auto s1 = step_st05_rider(r1, 0); const auto s0 = step_st05_rider(r0, 0);
-            if (s1.throw_key) { threw = true; r0.partner_threw = true; r0.catch_ca = 16; }
+            if (r1.hop>0 && r1.hop<=15) ++rise;
+            if (s1.throw_key) {
+                CHECK(rise==15 && r1.heading==3072 && r0.heading==1024);
+                threw = true; r0.partner_threw = true;
+                r0.catch_ca = launch_st05_key(flight,p1,p0);
+                CHECK(r0.catch_ca==41);
+            }
             if (s0.pass_done) passed = true;
         }
         CHECK(threw && passed && (r0.byte_0f & 0x40) && !(r1.byte_0f & 0x40));
@@ -118,6 +127,53 @@ int main() {
         St05Rider far; (void)init_st05_rider_80111cec(far, 2, false); far.player_dist2 = 0xD00000; int far_shots = 0;
         for (int f = 0; f < 60; ++f) far_shots += step_st05_rider(far, 0, 2).fire;
         CHECK(far_shots == 0);
+    }
+    // The m3_30 dispatch table puts the tank-cued pose pair at 4/5.
+    {
+        St05Rider r; (void)init_st05_rider_80111cec(r, 1, true);
+        CHECK(!step_st05_rider(r,0).sound_at && r.behaviour_09==4);
+        r.tank_flags=8; r.aim_heading=512;
+        auto s=step_st05_rider(r,0);
+        CHECK(s.sound_at==225 && s.second_sound==226 && r.heading==128);
+        for (int i=0;i<6;++i) (void)step_st05_rider(r,0);
+        CHECK(r.behaviour_09==5 && r.heading==512);
+        r.tank_flags=16; CHECK(step_st05_rider(r,0).anim_request==1 && !r.tank_flags);
+        r.tank_flags=16; CHECK(step_st05_rider(r,0).anim_request==1);
+        r.tank_flags=16; CHECK(step_st05_rider(r,0).anim_request==2);
+        for (int i=0;i<8;++i) (void)step_st05_rider(r,0);
+        r.tank_flags=32; (void)step_st05_rider(r,0);
+        CHECK(r.state_08==1 && r.behaviour_09==3);
+    }
+    // Behaviour 6 fires independently of the rotating shooter at strict range.
+    for (int far=0;far<2;++far) {
+        St05Rider r; (void)init_st05_rider_80111cec(r,0,false);
+        r.behaviour_09=6; r.player_dist2=0x47ffff+far;
+        int shots=0;
+        for (int i=0;i<12;++i) shots+=step_st05_rider(r,0).fire;
+        CHECK(shots==(far ? 0 : 3) && r.behaviour_09==0 && r.cool_360==44);
+    }
+    // 0x80030934 writes the receiver timer from distance, with signed motion in 8.8.
+    {
+        St05Key k;
+        CHECK(launch_st05_key(k,{0,0,0},{0,0,0})==0);
+        CHECK(launch_st05_key(k,{0,0,0},{240,0,0})==10);
+        CHECK(launch_st05_key(k,{0,0,0},{-1200,0,0})==50);
+        CHECK(k.vel[0]==-6144 && k.vel[1]==-6400 && k.acc[1]==256);
+        auto s=step_st05_key(k,{});
+        CHECK(k.drawn && s.move && (*s.move)[0]==-24*65536 && (*s.move)[1]==-24*65536);
+    }
+    // With no catch, spin down on the ground and go through the pickup state.
+    {
+        St05Key k; St05KeyInputs in; in.player={{4096,0,0}};
+        (void)launch_st05_key(k,{0,-300,0},{512,-300,0});
+        in.ground=true;
+        for (int f=0;f<33;++f) (void)step_st05_key(k,in);
+        CHECK(k.behaviour_09==0 && k.drawn && k.spin_66==0);
+        for (int f=0;f<124;++f) (void)step_st05_key(k,in);
+        CHECK(k.pitch==0 && k.roll==1024);
+        in.player=in.pos;
+        CHECK(step_st05_key(k,in).sound_8001a008==5);
+        CHECK(step_st05_key(k,in).flag_set==0x611);
     }
     if (failures) { std::printf("%d failures\n", failures); return 1; }
     std::printf("source_st05_tanks: ok\n");

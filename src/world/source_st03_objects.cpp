@@ -775,14 +775,16 @@ St03NpcTick step_st03_npc(St03Npc& n, const St03NpcInputs& in) noexcept {
 }
 
 St02ActorModel decode_st03_npc_model(const EbdDirectory& ebd, uint8_t object_class, size_t cap,
-                                     const std::vector<uint8_t>& extra, uint8_t family) noexcept {
+                                     const std::vector<uint8_t>& extra, uint8_t family,
+                                     std::optional<uint8_t> variant) noexcept {
     // The generic NPC requests 0 / 1 (idle) and 8 / 9 (fidget); a row whose
     // bank lacks some keeps the ones it has (request 0 at least).
     std::vector<uint8_t> all = {0, 1, 8, 9};
     for (const uint8_t r : extra) if (std::find(all.begin(), all.end(), r) == all.end()) all.push_back(r);
     St02ActorModel out;
     try {
-        const auto rows = find_ebd_entries(ebd, family, object_class);
+        const auto rows = variant ? find_ebd_entries(ebd, family, object_class, *variant)
+                                  : find_ebd_entries(ebd, family, object_class);
         if (rows.empty() || ebd.source_payload.empty()) return out;
         // Family 0x40 rows (large actors: S8d's pole Tron, S11's mech) use the class-40 decoders
         // (24-part descriptors); the class-20 ones reject them.
