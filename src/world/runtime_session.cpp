@@ -2642,6 +2642,10 @@ void RuntimeSession::spawn_st03_record(const St03ObjectRecord& r,int index){
             St05Tank tk;(void)init_st05_tank_801139ec(tk,r.byte_04,r.word_08[0],*st05_tank_data_);
             tk.life_6e=kSt05TankLife[tk.index_03<3?tk.index_03:0];
             st05_tanks_[slot]=tk;st03_objects_[slot].w.flags_00|=2u;st03_objects_[slot].w.rot_54[1]=tk.heading_56;
+            // The tank bypasses generic NPC setup. m3_30, slots 2..4:
+            // +0x158..15C = 512 on all axes. Zero collapses the hull to a point.
+            st03_objects_[slot].w.word_158=0x02000200u;
+            st03_objects_[slot].w.word_15c=0x200;
             // +0x31C of the tank's pool work (0x8009F108 + 0x3C0 * slot): distinct proxy identities per tank.
             st05_tank_hit_targets_[slot].source_address=0x8009F108u+uint32_t(slot)*0x3C0u+0x31Cu;
             // 0x80031418: the rider (class 0x1A, +3 = the tank's); index 2 also makes the key (0x80031518)
