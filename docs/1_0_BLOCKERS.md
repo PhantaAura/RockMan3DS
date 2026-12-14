@@ -38,7 +38,7 @@ Anything not listed here goes in the 1.x backlog at the bottom.
 | B5 | Final recomp-vs-3DS comparison on that build: logic **and graphics** | Claude | main | last |
 | B6 | Visual pass: side-by-side screenshots, recomp vs 3DS, for every 1.0 area and cutscene | **GPT** | `gpt/visual-pass` | on hold until B7 reports |
 
-| B7 | Decomp-port trial: compile the matching decomp for the 3DS | **GPT** (after B1) | `gpt/decomp-trial` | open |
+| B7 | Decomp-port trial: compile the matching decomp for the 3DS | **Claude** (GPT silent) | `main` (`decomp_port/`) | verdict: viable, ~3-5 weeks |
 
 ### B7: decomp-port trial (GPT, after B1)
 
@@ -65,6 +65,19 @@ on how far it got and what's next. No game data in git.
 
 **Decision.** If it boots, 1.0 and 1.x move to the decomp port, and B6/B5 run on
 that build. If it hits a wall, write down why; B6 resumes on the hand port.
+
+**Progress 2026-12-13 (Claude).** Compile probe done (`decomp_port/probe.sh`,
+details in `decomp_port/README.md`). ROCK_NEO C + ST00 + its stage_common: 45 files,
+43 compile for ARM32 unchanged, 2 fail only on GTE inline asm. 1026 undefined
+symbols: ~810 data symbols (all data is raw splat blobs with embedded MIPS
+pointers), ~110 PsyQ calls, 51 funcs. Not run: macOS is 64-bit (pointers kept in
+32-bit fields), so runtime tests need devkitARM/Azahar. **Verdict:** no wall
+found, but not cheap. Main cost and risk is data relocation (fixed-address RAM
+image + pointer fixups from splat's symbolized data), then a PS1-GPU-prim
+renderer, libsnd, C GTE. Estimate (CANDIDATE): first frame ~1-2 weeks, title
+~+1, ST00 with control ~+1. Overlays are easy (prefix symbols, link all 44).
+Next if approved: run the decomp's extraction in scratch, generate the RAM-image
+symbol map, and boot to the first frame on Azahar with everything stubbed.
 
 ### B1: S10 Servbot riders and key visible (GPT)
 
