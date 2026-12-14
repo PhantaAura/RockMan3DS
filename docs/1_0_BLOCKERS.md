@@ -163,6 +163,17 @@ pass; the bullet spread and life are simplified. Rider models and animations: no
 (EBD rows for class 0x1A and the key family, in the ST05 area 1 EBD).
 Evidence of the logic: runs10d..g (Azahar) set 0x605/0x610 by play; 0x611 is open (Gap 3).
 
+**Status 2026-12-13 (Claude, took over from GPT): OPEN.** GPT's dfe08e1/586badd are on
+main (cherry-picked): rider/hop/key models, slots 4-6 ported (SOURCE_BACKED_PARTIAL), and
+m3_30 confirms the port's slot numbering (7 = receiver, 8 = holder). Host ctest 212/212,
+test_source_tools.py and the native build pass. Azahar (runs b1-after, b1-after2, pass
+-194159): tank hulls draw at full scale, but **no rider is visible on the tank** (window
+screenshot at the start of the fight). A boot-log line `ST05_CREW riders= meshes= banks= poses=
+hop= key= draws= resident=` now reports whether the crew models decode and reach the draw list;
+the next run (pass-20261213-225827) did not start because the Mac screen was locked. Next: one
+run with that build, read ST05_CREW, fix the failing step (decode budget, pose or culling), then
+take before/after screenshots.
+
 ### B2: textures (Claude)
 
 The Tron mech and models, plus the City Hall floor and surfaces, draw without

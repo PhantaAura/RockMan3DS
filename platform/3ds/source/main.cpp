@@ -1911,8 +1911,22 @@ size_t draw_st02_event4_actors_uv(const l3::RuntimeSession& session, uint8_t& sl
 // ST03's scene objects (generic NPCs) through the same path.
 size_t draw_st03_objects_uv(const l3::RuntimeSession& session, uint16_t& slots) {
     l3::RuntimeSession::SceneDraws draws{};
-    return draw_scene_actor_list_uv(draws.data(),session.source_st03_object_draws(draws),slots,
-                                    session.stage()==5 && session.st05_key_live());
+    const size_t n=session.source_st03_object_draws(draws);
+    const bool tank=session.stage()==5 && session.st05_key_live();
+    static unsigned crew_logs=0;
+    if(tank && crew_logs<3){
+        static unsigned frames=0;
+        if(++frames%300==1){
+            ++crew_logs;const auto d=session.st05_crew_diag();
+            size_t resident=0;
+            for(size_t i=0;i<n;++i){const auto& m=*draws[i].mesh;if(m.bindings.empty())continue;const auto w=m.bindings.front().material_word;
+                if(std::any_of(g_actor_materials.begin(),g_actor_materials.end(),[w](const GpuMaterial& g){return g.material_word==w&&g.texture_ready;}))++resident;}
+            char line[200];std::snprintf(line,sizeof(line),"ST05_CREW riders=%u meshes=%u banks=%u poses=%u hop=%d key=%d key_drawn=%d bytes=%u draws=%u resident=%u",
+                d.riders,d.rider_meshes,d.rider_banks,d.rider_poses,d.hop,d.key,d.key_drawn,unsigned(d.bytes),unsigned(n),unsigned(resident));
+            boot_log(MMLBootStage(4),line);
+        }
+    }
+    return draw_scene_actor_list_uv(draws.data(),n,slots,tank);
 }
 size_t draw_scene_actor_list_uv(const l3::RuntimeSession::St02ActorDraw* draws, size_t count, uint16_t& slots, bool tank_scene) {
     slots=0;

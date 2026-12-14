@@ -648,6 +648,21 @@ public:
     bool st05_area1_variant_c() const noexcept { return stage_==5&&story_flag(0x386)&&!story_flag(0x660); }
     const std::array<std::optional<St05Tank>,kSt03ObjectSlots>& st05_tanks() const noexcept { return st05_tanks_; }
     bool st05_key_live() const noexcept { return st05_key_&&st05_key_->live; }
+    // Boot-log diagnostic for the S10 crews: live riders and decoded models.
+    struct St05CrewDiag { uint8_t riders=0, rider_meshes=0, rider_banks=0, rider_poses=0; bool hop=false, key=false, key_drawn=false; size_t bytes=0; };
+    St05CrewDiag st05_crew_diag() const noexcept {
+        St05CrewDiag d;
+        for (const auto& rr:st05_riders_) if (rr && !rr->r.gone) {
+            ++d.riders; const auto& m=st05_rider_models_[rr->r.index_03];
+            d.rider_meshes+=m.mesh?1:0;
+            d.rider_banks+=m.bank?1:0;
+            d.rider_poses+=rr->rider.pose(m)?1:0;
+        }
+        for (const auto& m:st05_rider_models_) d.bytes+=m.decoded_bytes;
+        d.hop=bool(st05_hop_model_.mesh); d.key=bool(st05_key_model_.mesh);
+        d.key_drawn=st05_key_ && st05_key_->k.drawn;
+        return d;
+    }
     // Autoplay / trace only: the tank slot whose rider holds the key (rider +0x0F bit 0x40; riders share their tank's slot).
     std::optional<size_t> st05_key_holder_slot() const noexcept {
         for(size_t q=0;q<st05_riders_.size();++q)if(st05_riders_[q]&&!st05_riders_[q]->r.gone&&(st05_riders_[q]->r.byte_0f&0x40u))return q;
