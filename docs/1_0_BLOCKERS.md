@@ -79,7 +79,7 @@ renderer, libsnd, C GTE. Estimate (CANDIDATE): first frame ~1-2 weeks, title
 Next if approved: run the decomp's extraction in scratch, generate the RAM-image
 symbol map, and boot to the first frame on Azahar with everything stubbed.
 
-### B1: S10 Servbot riders and key visible (GPT)
+### B1: S10 Servbot riders and key visible (DONE, Claude)
 
 **Problem.** In the S10 tank mission, the tanks draw but the Servbots riding
 them, their key throws between tanks, and the key itself are logic-only: they
@@ -163,7 +163,23 @@ pass; the bullet spread and life are simplified. Rider models and animations: no
 (EBD rows for class 0x1A and the key family, in the ST05 area 1 EBD).
 Evidence of the logic: runs10d..g (Azahar) set 0x605/0x610 by play; 0x611 is open (Gap 3).
 
-**Status 2026-12-13 (Claude, took over from GPT): OPEN.** GPT's dfe08e1/586badd are on
+**Status 2026-12-18 (Claude): DONE by Azahar trace; a screenshot of a throw was not captured.**
+Commits: 1e6b903 + 4f420ee (GPT, crews, key pass, slots 4-6, hull scale), c328835 (ST05_CREW
+diagnostic). Host ctest 212/212, test_source_tools.py OK, native build OK.
+- Class 0x1A ("rider") is the tank's armed skull turret, not a Servbot. Host probe of the ST05
+  area 1 EBD: 0x1C base x[-135..135] y[-168..-1]; 0x1A turret x[-239..239] y[-485..-134], gun
+  joints 3/5. The Azahar screenshot (run b1-after2) shows the turret and its arms on the tracks.
+- The Servbot is the turret's second object (0x80111CEC: class 0, variant 0x40, at joint 0
+  y-0x180). 0x80107E08 gives variant 0x40 behaviour 0x0F with `flags_0 &= ~2` (hidden); only
+  0x80109E84 / 0x80109F84 / 0x8010A21C (the hop) set bit 2 again. So it shows only while it
+  hops to throw the key, as the port does. SOURCE_BACKED_PARTIAL.
+- Azahar run b1-throw (pass-20261213-225827): boot log `ST05_CREW riders=3 meshes=3 banks=3
+  poses=3 hop=1 key=1 draws=6 resident=6`; hardware trace `st03_objects set=5 drawn=6`, and
+  `drawn=7/8` (hop + key) at frames 4320-4800.
+- Not captured: a window screenshot of the hop and the key (the runs ended while the screenshot
+  permission was pending; 3 of 3 runs used). Images stay out of git.
+
+Earlier: **Status 2026-12-13 (Claude, took over from GPT): OPEN.** GPT's dfe08e1/586badd are on
 main (cherry-picked): rider/hop/key models, slots 4-6 ported (SOURCE_BACKED_PARTIAL), and
 m3_30 confirms the port's slot numbering (7 = receiver, 8 = holder). Host ctest 212/212,
 test_source_tools.py and the native build pass. Azahar (runs b1-after, b1-after2, pass
