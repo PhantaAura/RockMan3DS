@@ -1,0 +1,307 @@
+#include "psx_mem.h"
+#include "psyq/libcd.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MAX_DISC_FILES 512
+
+typedef struct {
+    int32_t lba_start;
+    int32_t size;
+    int32_t sectors;
+    char path[160];
+} DiscFileEntry;
+
+static char g_base_dir[192] = "sdmc:/3ds/Legends3DSDecomp";
+static DiscFileEntry g_files[MAX_DISC_FILES];
+static int g_file_count = 0;
+
+/* Cached open file for fast sequential sector reads */
+static int g_open_idx = -1;
+static FILE *g_open_fp = NULL;
+
+/* PsyQ libcd emulation state */
+static CdlCB g_sync_cb = NULL;
+static CdlCB g_ready_cb = NULL;
+static int g_sync_pending = 0;
+static u_char g_sync_status = CdlComplete;
+static u_char g_sync_res[8];
+
+static int g_reading = 0;
+static int g_xa_playing = 0;
+static int32_t g_cur_lba = 0;
+static int32_t g_xa_lba = 0;
+static u_char g_cd_mode = 0;
+
+/* Current sector buffer (12-byte Mode2 header+subheader + 2048-byte user data) */
+static uint8_t g_sec_buf[12 + 2048];
+static size_t g_sec_offset = 0;
+
+static inline u_char to_bcd(int v) {
+    return (u_char)(((v / 10) << 4) | (v % 10));
+}
+
+static inline int from_bcd(u_char b) {
+    return ((b >> 4) * 10) + (b & 0x0F);
+}
+
+CdlLOC *CdIntToPos(int i, CdlLOC *p) {
+    int f = i + 150; /* PS1 2-second pregap */
+    if (f < 0) f = 0;
+    p->minute = to_bcd(f / (60 * 75));
+    p->second = to_bcd((f / 75) % 60);
+    p->sector = to_bcd(f % 75);
+    p->track  = 0;
+    return p;
+}
+
+int CdPosToInt(CdlLOC *p) {
+    int m = from_bcd(p->minute);
+    int s = from_bcd(p->second);
+    int f = from_bcd(p->sector);
+    return (m * 60 + s) * 75 + f - 150;
+}
+
+void psx_cd_init_index(const char *base_dir) {
+    snprintf(g_base_dir, sizeof(g_base_dir), "%s", base_dir);
+    g_file_count = 0;
+    char idx_path[256];
+    snprintf(idx_path, sizeof(idx_path), "%s/disc_lba.txt", g_base_dir);
+    FILE *f = fopen(idx_path, "r");
+    if (!f) {
+        psx_logf("WARN: no disc_lba.txt at %s", idx_path);
+        return;
+    }
+    char line[256];
+    while (fgets(line, sizeof(line), f) && g_file_count < MAX_DISC_FILES) {
+        int32_t lba = 0, sz = 0;
+        char rel[160];
+        if (sscanf(line, "%d\t%d\t%159[^\r\n]", &lba, &sz, rel) == 3) {
+            DiscFileEntry *e = &g_files[g_file_count++];
+            e->lba_start = lba;
+            e->size = sz;
+            e->sectors = (sz + 2047) / 2048;
+            snprintf(e->path, sizeof(e->path), "%s", rel);
+        }
+    }
+    fclose(f);
+    psx_logf("CD index loaded: %d files from %s", g_file_count, idx_path);
+}
+
+static bool read_lba_user_data(int32_t lba, uint8_t *dst2048) {
+    memset(dst2048, 0, 2048);
+    /* Fast path: check cached file */
+    int idx = g_open_idx;
+    if (idx < 0 || idx >= g_file_count ||
+        lba < g_files[idx].lba_start || lba >= g_files[idx].lba_start + g_files[idx].sectors) {
+        idx = -1;
+        for (int i = 0; i < g_file_count; i++) {
+            if (lba >= g_files[i].lba_start && lba < g_files[i].lba_start + g_files[i].sectors) {
+                idx = i;
+                break;
+            }
+        }
+        if (idx != g_open_idx) {
+            if (g_open_fp) { fclose(g_open_fp); g_open_fp = NULL; }
+            g_open_idx = idx;
+            if (idx >= 0) {
+                char full[384];
+                snprintf(full, sizeof(full), "%s/%s", g_base_dir, g_files[idx].path);
+                g_open_fp = fopen(full, "rb");
+                if (!g_open_fp) {
+                    psx_logf("WARN: missing CD file %s (lba=%d)", full, (int)lba);
+                } else {
+                    psx_logf("CD open: %s (lba=%d, %d B)", g_files[idx].path, (int)lba, (int)g_files[idx].size);
+                }
+            }
+        }
+    }
+    if (!g_open_fp || g_open_idx < 0) return false;
+    long off = (long)(lba - g_files[g_open_idx].lba_start) * 2048L;
+    if (fseek(g_open_fp, off, SEEK_SET) != 0) return false;
+    size_t got = fread(dst2048, 1, 2048, g_open_fp);
+    return got > 0;
+}
+
+int CdInit(void) {
+    g_sync_cb = NULL;
+    g_ready_cb = NULL;
+    g_sync_pending = 0;
+    g_reading = 0;
+    g_xa_playing = 0;
+    return 1;
+}
+
+int CdReset(int mode) {
+    (void)mode;
+    g_sync_cb = NULL;
+    g_ready_cb = NULL;
+    g_sync_pending = 0;
+    g_reading = 0;
+    g_xa_playing = 0;
+    return 1;
+}
+
+int CdMix(CdlATV *vol) {
+    (void)vol;
+    return 1;
+}
+
+u_long CdSyncCallback(CdlCB func) {
+    CdlCB prev = g_sync_cb;
+    g_sync_cb = func;
+    return (u_long)(uintptr_t)prev;
+}
+
+u_long CdReadyCallback(CdlCB func) {
+    CdlCB prev = g_ready_cb;
+    g_ready_cb = func;
+    return (u_long)(uintptr_t)prev;
+}
+
+int CdSync(int mode, u_char *result) {
+    (void)mode;
+    if (result) {
+        result[0] = g_xa_playing ? (CdlStatStandby | CdlStatRead) : CdlStatStandby;
+    }
+    return CdlComplete;
+}
+
+static int cd_exec_cmd(u_char com, u_char *param, u_char *result, int blocking) {
+    u_char stat = CdlStatStandby;
+    if (g_xa_playing) stat |= CdlStatRead;
+
+    switch (com) {
+        case CdlNop:
+            if (result) result[0] = stat;
+            break;
+
+        case CdlSetmode:
+            if (param) g_cd_mode = param[0];
+            if (result) result[0] = stat;
+            break;
+
+        case CdlSetfilter:
+            if (result) result[0] = stat;
+            break;
+
+        case CdlSetloc:
+            if (param) g_cur_lba = CdPosToInt((CdlLOC *)param);
+            if (result) result[0] = stat;
+            break;
+
+        case CdlSeekL:
+            if (param) g_cur_lba = CdPosToInt((CdlLOC *)param);
+            g_reading = 0;
+            g_xa_playing = 0;
+            if (result) result[0] = CdlStatStandby;
+            if (!blocking) {
+                g_sync_pending = 1;
+                g_sync_status = CdlComplete;
+                g_sync_res[0] = CdlStatStandby;
+            }
+            break;
+
+        case CdlReadN:
+            if (param) g_cur_lba = CdPosToInt((CdlLOC *)param);
+            g_reading = 1;
+            g_xa_playing = 0;
+            if (result) result[0] = CdlStatStandby | CdlStatRead;
+            break;
+
+        case CdlReadS:
+            if (param) g_cur_lba = CdPosToInt((CdlLOC *)param);
+            g_reading = 0;
+            g_xa_playing = 1;
+            g_xa_lba = g_cur_lba;
+            if (result) result[0] = CdlStatStandby | CdlStatRead;
+            break;
+
+        case CdlPause:
+            g_reading = 0;
+            g_xa_playing = 0;
+            if (result) result[0] = CdlStatStandby;
+            if (!blocking) {
+                /* Defer CdlComplete to psx_cd_tick() so callers that register
+                 * CdSyncCallback(Cd_sync_cb) right after CdControl(CdlPause) receive it! */
+                g_sync_pending = 1;
+                g_sync_status = CdlComplete;
+                g_sync_res[0] = CdlStatStandby;
+            }
+            break;
+
+        case CdlGetlocP:
+            if (result) {
+                memset(result, 0, 8);
+                result[0] = 1; /* track 1 */
+                result[1] = 1; /* index 1 */
+                CdlLOC loc;
+                CdIntToPos(g_xa_lba, &loc);
+                result[5] = loc.minute;
+                result[6] = loc.second;
+                result[7] = loc.sector;
+            }
+            break;
+
+        default:
+            if (result) result[0] = stat;
+            break;
+    }
+    return 1;
+}
+
+int CdControl(u_char com, u_char *param, u_char *result) {
+    return cd_exec_cmd(com, param, result, 0);
+}
+
+int CdControlB(u_char com, u_char *param, u_char *result) {
+    return cd_exec_cmd(com, param, result, 1);
+}
+
+int CdGetSector(void *madr, int size) {
+    size_t bytes = (size_t)size * 4u;
+    if (g_sec_offset + bytes > sizeof(g_sec_buf)) {
+        bytes = (g_sec_offset < sizeof(g_sec_buf)) ? (sizeof(g_sec_buf) - g_sec_offset) : 0;
+    }
+    if (bytes > 0) {
+        memcpy(madr, g_sec_buf + g_sec_offset, bytes);
+        g_sec_offset += bytes;
+    }
+    return 1;
+}
+
+/* Called once per frame from VSync / DrawOTag to pump CD callbacks safely */
+void psx_cd_tick(void) {
+    /* 1. Deliver pending async CdlComplete (CdlPause / CdlSeekL) */
+    if (g_sync_pending) {
+        g_sync_pending = 0;
+        CdlCB cb = g_sync_cb;
+        if (cb) {
+            cb(g_sync_status, g_sync_res);
+        }
+    }
+
+    /* 2. Advance XA playback sector (~2.5 sectors per 30fps frame at 1x/2x) */
+    if (g_xa_playing) {
+        g_xa_lba += 5;
+    }
+
+    /* 3. Deliver up to 4 sectors per frame (<= CD_RING_SLOTS=10) so ring never overflows */
+    for (int s = 0; s < 4 && g_reading && g_ready_cb; s++) {
+        CdlLOC loc;
+        CdIntToPos(g_cur_lba, &loc);
+        memset(g_sec_buf, 0, 12);
+        g_sec_buf[0] = loc.minute;
+        g_sec_buf[1] = loc.second;
+        g_sec_buf[2] = loc.sector;
+        g_sec_buf[3] = 2; /* Mode 2 */
+        read_lba_user_data(g_cur_lba, g_sec_buf + 12);
+        g_sec_offset = 0;
+        g_cur_lba++;
+
+        u_char res[8] = { CdlStatStandby | CdlStatRead, 0, 0, 0, 0, 0, 0, 0 };
+        CdlCB cb = g_ready_cb;
+        cb(CdlDataReady, res);
+    }
+}
