@@ -364,14 +364,6 @@ long ratan2(long y, long x) {
     return a & 0xFFF;
 }
 
-MATRIX *RotMatrixY(long r, MATRIX *m) {
-    int s = rsin((int)r), c = rcos((int)r);
-    m->m[0][0] = (short)c;  m->m[0][1] = 0;    m->m[0][2] = (short)s;
-    m->m[1][0] = 0;         m->m[1][1] = 4096; m->m[1][2] = 0;
-    m->m[2][0] = (short)-s; m->m[2][1] = 0;    m->m[2][2] = (short)c;
-    return m;
-}
-
 static void mat_mul(const MATRIX *a, const MATRIX *b, MATRIX *out) {
     MATRIX tmp;
     for (int r = 0; r < 3; r++) {
@@ -393,6 +385,14 @@ static void make_rx(int a, MATRIX *m) {
     m->m[2][1] = (short)s;  m->m[2][2] = (short)c;
 }
 
+static void make_ry(int a, MATRIX *m) {
+    int s = rsin(a), c = rcos(a);
+    memset(m->m, 0, sizeof(m->m));
+    m->m[0][0] = (short)c;  m->m[0][2] = (short)s;
+    m->m[1][1] = 4096;
+    m->m[2][0] = (short)-s; m->m[2][2] = (short)c;
+}
+
 static void make_rz(int a, MATRIX *m) {
     int s = rsin(a), c = rcos(a);
     memset(m->m, 0, sizeof(m->m));
@@ -401,10 +401,32 @@ static void make_rz(int a, MATRIX *m) {
     m->m[2][2] = 4096;
 }
 
+/* PsyQ RotMatrixX/Y/Z pre-multiply the existing 3x3 matrix in-place: m = R * m. */
+MATRIX *RotMatrixX(long r, MATRIX *m) {
+    MATRIX rx;
+    make_rx((int)r, &rx);
+    mat_mul(&rx, m, m);
+    return m;
+}
+
+MATRIX *RotMatrixY(long r, MATRIX *m) {
+    MATRIX ry;
+    make_ry((int)r, &ry);
+    mat_mul(&ry, m, m);
+    return m;
+}
+
+MATRIX *RotMatrixZ(long r, MATRIX *m) {
+    MATRIX rz;
+    make_rz((int)r, &rz);
+    mat_mul(&rz, m, m);
+    return m;
+}
+
 MATRIX *RotMatrix(SVECTOR *r, MATRIX *m) {
     MATRIX rx, ry, rz, tmp;
     make_rx(r->vx, &rx);
-    RotMatrixY(r->vy, &ry);
+    make_ry(r->vy, &ry);
     make_rz(r->vz, &rz);
     /* PsyQ RotMatrix = Rz * Ry * Rx */
     mat_mul(&rz, &ry, &tmp);
@@ -415,7 +437,7 @@ MATRIX *RotMatrix(SVECTOR *r, MATRIX *m) {
 MATRIX *RotMatrixYXZ(SVECTOR *r, MATRIX *m) {
     MATRIX rx, ry, rz, tmp;
     make_rx(r->vx, &rx);
-    RotMatrixY(r->vy, &ry);
+    make_ry(r->vy, &ry);
     make_rz(r->vz, &rz);
     /* PsyQ RotMatrixYXZ = Rz * Rx * Ry */
     mat_mul(&rz, &rx, &tmp);

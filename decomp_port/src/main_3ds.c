@@ -41,7 +41,6 @@ int main(int argc, char **argv) {
              (void *)g_psx_ram, (void *)(g_psx_ram + sizeof(g_psx_ram)),
              ((uintptr_t)(g_psx_ram + sizeof(g_psx_ram)) <= 0x00FF0000u) ? "YES" : "NO!");
 
-    psx_threads_init_tot();
     psx_cd_init_index(base_dir);
 
     char exe_path[256];
@@ -62,6 +61,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    psx_threads_init_tot();
     psx_gpu_init_3ds();
     psx_logf("Entering ROCK_NEO.EXE main()...");
     psx_game_main();

@@ -287,8 +287,8 @@ void psx_cd_tick(void) {
         g_xa_lba += 5;
     }
 
-    /* 3. Deliver up to 4 sectors per frame (<= CD_RING_SLOTS=10) so ring never overflows */
-    for (int s = 0; s < 4 && g_reading && g_ready_cb; s++) {
+    /* 3. Deliver up to 8 sectors per frame (<= CD_RING_SLOTS=10) so ring never overflows */
+    for (int s = 0; s < 8 && g_reading && g_ready_cb; s++) {
         CdlLOC loc;
         CdIntToPos(g_cur_lba, &loc);
         memset(g_sec_buf, 0, 12);

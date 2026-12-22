@@ -18,5 +18,7 @@ extern uint8_t g_psx_kernel_tot[0x400];
 
 void psx_debug_break(void);
 void *psx_translate_ptr(uint32_t psx_addr);
+void psx_comb_data_begin(uint32_t psx_dest, uint32_t size);
+void psx_comb_data_finish(void);
 
 #endif /* DECOMP_PRE_H */

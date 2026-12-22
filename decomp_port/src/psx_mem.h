@@ -14,10 +14,21 @@ typedef struct {
     void *arm_ptr;
 } PsxRelocEntry;
 
+typedef struct {
+    const char *name;
+    int stage_no;
+    uint32_t data_vram_start;
+    uint32_t data_vram_end;
+    const PsxRelocEntry *func_map;
+    size_t func_map_count;
+} PsxOverlayDesc;
+
 extern const PsxRelocEntry g_rock_neo_func_map[];
 extern const size_t g_rock_neo_func_map_count;
 extern const PsxRelocEntry g_rock_neo_cvar_map[];
 extern const size_t g_rock_neo_cvar_map_count;
+extern const PsxOverlayDesc g_psx_overlays[];
+extern const size_t g_psx_overlay_count;
 
 typedef struct {
     uint32_t func_relocs;
@@ -34,6 +45,10 @@ bool psx_mem_load_rock_neo(const char *exe_path, PsxRelocStats *stats_out);
 void *psx_lookup_func(uint32_t psx_addr);
 void *psx_lookup_cvar(uint32_t psx_addr);
 void *psx_translate_ptr(uint32_t psx_addr);
+
+/* CD_COMB_DATA chunk relocation hooks (called from cd.c via cc_decomp.py rewrite) */
+void psx_comb_data_begin(uint32_t psx_dest, uint32_t size);
+void psx_comb_data_finish(void);
 
 /* Logging helper (writes to boot.log + bottom screen) */
 void psx_logf(const char *fmt, ...);

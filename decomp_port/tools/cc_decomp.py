@@ -21,8 +21,9 @@ RE_RAM_CAST = re.compile(r'(\([^()\n;]*\*\s*\))\s*0x80([01][0-9A-Fa-f]{5})\b')
 RE_TOT_CAST = re.compile(r'(\(\s*TCBH?\s*\*\*\s*\))\s*0x100\b')
 # Match main.c's exception_handler prim buffer expression: (POLY_FT4 *)(0x801B8000 + ...)
 RE_PRIM_EXPR = re.compile(r'\(POLY_FT4\s*\*\)\s*\(\s*0x801[Bb]8000\b')
-# Match cd.c's CD_COMB_DATA runtime disc-loaded PS1 destination address: (uint8 *)head->arg[0]
-RE_CD_DEST = re.compile(r'\(uint8\s*\*\)\s*head->arg\[0\]')
+# Match cd.c's CD_COMB_DATA start and finish so loaded model/map/key chunks relocate embedded PS1 pointers
+RE_CD_DEST = re.compile(r'Cd_comb_work\.u\.data\.dest\s*=\s*\(uint8\s*\*\)\s*head->arg\[0\]\s*;')
+RE_CD_DATA_DONE = re.compile(r'if\s*\(\s*--Cd_comb_work\.count\s*==\s*0\s*\)\s*\{\s*Cd_head_state\s*=\s*0\s*;\s*\}')
 # Match MIPS break 1024 inline asm
 RE_BREAK_ASM = re.compile(r'__asm__\s+volatile\s*\(\s*"break\s+1024"\s*\)')
 # Avoid shadowing newlib POSIX open/close/read/write with PS1 memory card BIOS calls
@@ -45,7 +46,8 @@ def rewrite_psx_literals(src_text):
     out = RE_RAM_CAST.sub(repl_ram, out)
     out = RE_TOT_CAST.sub(r'(\1(g_psx_kernel_tot + 0x100))', out)
     out = RE_PRIM_EXPR.sub('(POLY_FT4 *)((uintptr_t)g_psx_ram + 0x1B8000', out)
-    out = RE_CD_DEST.sub('(uint8 *)psx_translate_ptr(head->arg[0])', out)
+    out = RE_CD_DEST.sub('psx_comb_data_begin((uint32_t)head->arg[0], (uint32_t)head->size); Cd_comb_work.u.data.dest = (uint8 *)psx_translate_ptr((uint32_t)head->arg[0]);', out)
+    out = RE_CD_DATA_DONE.sub('if (--Cd_comb_work.count == 0) { psx_comb_data_finish(); Cd_head_state = 0; }', out)
     out = RE_BREAK_ASM.sub('psx_debug_break()', out)
     out = RE_MC_CALL.sub(r'psx_mc_\1(', out)
     return out

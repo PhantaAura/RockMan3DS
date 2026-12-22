@@ -2,6 +2,7 @@
 #include "psx_mem.h"
 #include "psyq/libapi.h"
 #include "pad.h"
+#include <stdio.h>
 #include <string.h>
 
 static uint8_t *g_pad_buf_a = NULL;
@@ -44,10 +45,19 @@ void ChangeClearPAD(long val) {
     (void)val;
 }
 
+extern uint32_t psx_gpu_frame_count(void);
+static int g_autopress_start = -1;
+
 void psx_pad_poll(void) {
     hidScanInput();
     u32 k = hidKeysHeld();
     if (!g_pad_started || !g_pad_buf_a || g_pad_len_a < 4) return;
+
+    if (g_autopress_start < 0) {
+        FILE *f = fopen("sdmc:/3ds/Legends3DSDecomp/autopress_title.flag", "rb");
+        g_autopress_start = f ? 1 : 0;
+        if (f) fclose(f);
+    }
 
     uint16_t psx = 0;
     if (k & KEY_SELECT) psx |= PAD_SELECT;
@@ -64,6 +74,14 @@ void psx_pad_poll(void) {
     if (k & KEY_A)      psx |= PAD_CIRCLE;
     if (k & KEY_B)      psx |= PAD_CROSS;
     if (k & KEY_Y)      psx |= PAD_SQUARE;
+
+    /* Optional test-only auto-press to skip ST01 intro into Title Screen */
+    if (g_autopress_start == 1) {
+        uint32_t fr = psx_gpu_frame_count();
+        if (fr >= 155 && fr <= 165) {
+            psx |= PAD_START;
+        }
+    }
 
     uint16_t raw = (uint16_t)(~psx);
     g_pad_buf_a[0] = 0x00;

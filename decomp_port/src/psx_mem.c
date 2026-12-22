@@ -1,4 +1,5 @@
 #include "psx_mem.h"
+#include "game.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -9,6 +10,12 @@ __attribute__((aligned(64))) uint8_t g_psx_ram[2 * 1024 * 1024];
 __attribute__((aligned(64))) uint8_t g_psx_scratchpad[1024];
 /* PS1 kernel ToT / TCB table mirror (0x00000000 .. 0x000003FF) */
 __attribute__((aligned(16))) uint8_t g_psx_kernel_tot[0x400];
+
+/* Saved original PS1 overlay function pointers from ROCK_NEO.EXE .data */
+static uint32_t g_orig_88fa8[31];     /* 0x80088FA8: per-stage room update */
+static uint32_t g_orig_scene_tbl[100];/* 0x80089024: Scene_func_tbl[100] */
+static uint32_t g_orig_89714[31];     /* 0x80089714: per-stage slot-table installer */
+static uint32_t g_orig_89790[31];     /* 0x80089790: per-stage room setup */
 
 static void *bsearch_reloc(const PsxRelocEntry *tbl, size_t count, uint32_t addr) {
     size_t lo = 0, hi = count;
@@ -48,13 +55,148 @@ static void unported_overlay_stub(void) {
     static int logged = 0;
     if (logged < 8) {
         logged++;
-        psx_logf("STUB: unported overlay func pointer called");
+        psx_logf("STUB: unported overlay func called (stage=%u area=%u)",
+                 (unsigned)Game_work.stage_no, (unsigned)Game_work.area_no);
+    }
+}
+
+static const PsxOverlayDesc *find_overlay_for_stage(int stage_no) {
+    for (size_t i = 0; i < g_psx_overlay_count; i++) {
+        if (g_psx_overlays[i].stage_no == stage_no) {
+            return &g_psx_overlays[i];
+        }
+    }
+    return NULL;
+}
+
+/* Trampoline installed in D_80089714[0..30].
+ * Called by scene.c:func_8001F23C right after STxx.BIN finishes loading into 0x80100000! */
+static void psx_overlay_bootstrap_trampoline(void) {
+    int stage_no = (int)Game_work.stage_no;
+    const PsxOverlayDesc *ovl = find_overlay_for_stage(stage_no);
+    if (!ovl) {
+        psx_logf("OVL: stage %d loaded, no compiled overlay yet (stubbed)", stage_no);
+        return;
+    }
+
+    uint32_t fn_relocs = 0, ram_relocs = 0, cvar_relocs = 0;
+    /* 1. Relocate the overlay's own .data section in g_psx_ram */
+    for (uint32_t v = ovl->data_vram_start; v + 4 <= ovl->data_vram_end; v += 4) {
+        uint8_t *slot = g_psx_ram + (v & 0x001FFFFFu);
+        uint32_t w;
+        memcpy(&w, slot, 4);
+        if (w < 0x80010000u || w >= 0x80200000u) continue;
+
+        /* Overlay's own function pointer? */
+        void *fp = bsearch_reloc(ovl->func_map, ovl->func_map_count, w);
+        if (fp) {
+            uint32_t nw = (uint32_t)(uintptr_t)fp;
+            memcpy(slot, &nw, 4);
+            fn_relocs++;
+            continue;
+        }
+        /* ROCK_NEO function pointer? */
+        fp = psx_lookup_func(w);
+        if (fp) {
+            uint32_t nw = (uint32_t)(uintptr_t)fp;
+            memcpy(slot, &nw, 4);
+            fn_relocs++;
+            continue;
+        }
+        /* ROCK_NEO C-defined variable? */
+        void *cp = psx_lookup_cvar(w);
+        if (cp) {
+            uint32_t nw = (uint32_t)(uintptr_t)cp;
+            memcpy(slot, &nw, 4);
+            cvar_relocs++;
+            continue;
+        }
+        /* Overlay/PS1 RAM data pointer (exclude overlay .text 0x80100030..data_vram_start)? */
+        if ((w >= 0x80010000u && w < 0x800114B8u) ||
+            (w >= 0x800806C4u && w < 0x80100000u) ||
+            (w >= ovl->data_vram_start && w < 0x80200000u)) {
+            uint32_t nw = (uint32_t)(uintptr_t)(g_psx_ram + (w & 0x001FFFFFu));
+            memcpy(slot, &nw, 4);
+            ram_relocs++;
+        }
+    }
+
+    /* 2. Patch ROCK_NEO's dispatch tables for this stage */
+    if (stage_no >= 0 && stage_no < 31) {
+        void *f_upd = bsearch_reloc(ovl->func_map, ovl->func_map_count, g_orig_88fa8[stage_no]);
+        uint32_t w_upd = (uint32_t)(uintptr_t)(f_upd ? f_upd : (void *)&unported_overlay_stub);
+        memcpy(g_psx_ram + (0x088FA8u + (uint32_t)stage_no * 4u), &w_upd, 4);
+
+        void *f_init = bsearch_reloc(ovl->func_map, ovl->func_map_count, g_orig_89790[stage_no]);
+        uint32_t w_init = (uint32_t)(uintptr_t)(f_init ? f_init : (void *)&unported_overlay_stub);
+        memcpy(g_psx_ram + (0x089790u + (uint32_t)stage_no * 4u), &w_init, 4);
+    }
+
+    uint32_t scene_patched = 0;
+    for (uint32_t i = 0; i < 100; i++) {
+        uint32_t orig = g_orig_scene_tbl[i];
+        if (orig >= 0x80100000u && orig < 0x80140000u) {
+            void *fs = bsearch_reloc(ovl->func_map, ovl->func_map_count, orig);
+            uint32_t nw = (uint32_t)(uintptr_t)(fs ? fs : (void *)&unported_overlay_stub);
+            memcpy(g_psx_ram + (0x089024u + i * 4u), &nw, 4);
+            if (fs) scene_patched++;
+        }
+    }
+
+    psx_logf("OVL activate %s (stage=%d): fn=%u cvar=%u ram=%u scenes=%u",
+             ovl->name, stage_no, (unsigned)fn_relocs, (unsigned)cvar_relocs,
+             (unsigned)ram_relocs, (unsigned)scene_patched);
+
+    /* 3. Call the overlay's real slot-table installer (D_80089714[stage_no]) */
+    if (stage_no >= 0 && stage_no < 31) {
+        typedef void (*OvlFn)(void);
+        OvlFn real_inst = (OvlFn)bsearch_reloc(ovl->func_map, ovl->func_map_count, g_orig_89714[stage_no]);
+        if (real_inst) {
+            real_inst();
+        }
+    }
+}
+
+/* --- CD_COMB_DATA runtime relocation for model/map/key chunks --- */
+static uint32_t g_comb_dest = 0;
+static uint32_t g_comb_size = 0;
+
+void psx_comb_data_begin(uint32_t psx_dest, uint32_t size) {
+    g_comb_dest = psx_dest;
+    g_comb_size = size;
+}
+
+void psx_comb_data_finish(void) {
+    uint32_t dest = g_comb_dest;
+    uint32_t sz = g_comb_size;
+    g_comb_dest = 0;
+    g_comb_size = 0;
+
+    if (dest < 0x80010000u || dest >= 0x80200000u || sz < 4) return;
+    /* Skip executable overlays (handled by overlay loader) and message text files */
+    if (dest == 0x80100000u || dest == 0x800D8800u || dest == 0x801D8000u || dest == 0x80153000u) {
+        return;
+    }
+
+    uint32_t end = dest + (sz & ~3u);
+    if (end > 0x80200000u) end = 0x80200000u;
+    uint32_t relocs = 0;
+    for (uint32_t v = dest; v + 4 <= end; v += 4) {
+        uint8_t *slot = g_psx_ram + (v & 0x001FFFFFu);
+        uint32_t w;
+        memcpy(&w, slot, 4);
+        if (w >= 0x800D8000u && w < 0x80200000u) {
+            uint32_t nw = (uint32_t)(uintptr_t)(g_psx_ram + (w & 0x001FFFFFu));
+            memcpy(slot, &nw, 4);
+            relocs++;
+        }
+    }
+    if (relocs > 0) {
+        psx_logf("DATA reloc 0x%08X (%u B): %u ptrs", (unsigned)dest, (unsigned)sz, (unsigned)relocs);
     }
 }
 
 static bool is_overlay_func_table_vram(uint32_t v) {
-    /* D_80088FA8[31] (stage updates), Scene_func_tbl[100] (0x80089024..0x800891B4),
-     * D_80089714[31] (stage slot-table installers), D_80089790[31] (stage room setup) */
     if (v >= 0x80088FA8u && v < 0x800891B4u) return true;
     if (v >= 0x80089714u && v < 0x8008980Cu) return true;
     return false;
@@ -85,10 +227,14 @@ static void relocate_range(uint32_t vram_start, uint32_t vram_end, PsxRelocStats
             continue;
         }
 
-        /* 3. Overlay function pointer inside stage/scene dispatch tables?
-         * Never point these at MIPS RAM bytes — route to stub until overlay activates. */
+        /* 3. Overlay function pointer inside stage/scene dispatch tables? */
         if (is_overlay_func_table_vram(v) && w >= 0x80100000u && w < 0x80140000u) {
-            uint32_t nw = (uint32_t)(uintptr_t)&unported_overlay_stub;
+            uint32_t nw;
+            if (v >= 0x80089714u && v < 0x80089790u) {
+                nw = (uint32_t)(uintptr_t)&psx_overlay_bootstrap_trampoline;
+            } else {
+                nw = (uint32_t)(uintptr_t)&unported_overlay_stub;
+            }
             memcpy(slot, &nw, 4);
             if (st) st->skipped_text++;
             continue;
@@ -101,7 +247,6 @@ static void relocate_range(uint32_t vram_start, uint32_t vram_end, PsxRelocStats
             memcpy(slot, &nw, 4);
             if (st) st->ram_relocs++;
         } else {
-            /* Jump-table entry or PsyQ internal .text ptr: leave untouched */
             if (st) st->skipped_text++;
         }
     }
@@ -112,7 +257,6 @@ bool psx_mem_load_rock_neo(const char *exe_path, PsxRelocStats *stats_out) {
     memset(&st, 0, sizeof(st));
     memset(g_psx_ram, 0, sizeof(g_psx_ram));
     memset(g_psx_scratchpad, 0, sizeof(g_psx_scratchpad));
-    memset(g_psx_kernel_tot, 0, sizeof(g_psx_kernel_tot));
 
     FILE *f = fopen(exe_path, "rb");
     if (!f) {
@@ -130,7 +274,7 @@ bool psx_mem_load_rock_neo(const char *exe_path, PsxRelocStats *stats_out) {
     uint32_t t_addr = 0, t_size = 0;
     memcpy(&t_addr, hdr + 0x18, 4);
     memcpy(&t_size, hdr + 0x1C, 4);
-    if (t_addr < 0x80010000u || (t_addr - 0x80000000u) + t_size > sizeof(g_psx_ram)) {
+    if (t_addr < 0x80010000u || (t_addr & 0x001FFFFFu) + t_size > sizeof(g_psx_ram)) {
         psx_logf("ERR: invalid EXE load range 0x%08X size 0x%X", t_addr, t_size);
         fclose(f);
         return false;
@@ -139,12 +283,14 @@ bool psx_mem_load_rock_neo(const char *exe_path, PsxRelocStats *stats_out) {
     size_t got = fread(g_psx_ram + (t_addr & 0x001FFFFFu), 1, t_size, f);
     fclose(f);
     st.bytes_loaded = (uint32_t)got;
-    if (got != t_size) {
-        psx_logf("WARN: short read %u / %u", (unsigned)got, (unsigned)t_size);
-    }
 
-    /* Relocate Capcom .rodata (0x80010000..0x800114B8), Capcom .data (0x800806C4..0x80091EE0),
-     * and non-C .sdata (0x80097864..0x80098158). */
+    /* Snapshot the original PS1 overlay dispatch tables before relocating */
+    memcpy(g_orig_88fa8,     g_psx_ram + 0x088FA8u, sizeof(g_orig_88fa8));
+    memcpy(g_orig_scene_tbl, g_psx_ram + 0x089024u, sizeof(g_orig_scene_tbl));
+    memcpy(g_orig_89714,     g_psx_ram + 0x089714u, sizeof(g_orig_89714));
+    memcpy(g_orig_89790,     g_psx_ram + 0x089790u, sizeof(g_orig_89790));
+
+    /* Relocate Capcom .rodata, .data, and non-C .sdata */
     relocate_range(0x80010000u, 0x800114B8u, &st);
     relocate_range(0x800806C4u, 0x80091EE0u, &st);
     relocate_range(0x80097864u, 0x80098158u, &st);
