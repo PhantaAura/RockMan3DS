@@ -891,6 +891,28 @@ void DrawOTag(u_long *ot) {
                     uint8_t abr = (uint8_t)((q->tpage >> 5) & 3);
                     emit_tri(&v0, &v1, &v2, slot, raw, semi, abr);
                     emit_tri(&v1, &v3, &v2, slot, raw, semi, abr);
+
+                    /* Seamless 400x240 widescreen title screen sky/wall mirror extension (from frontend_backdrop_widescreen):
+                     * Left half (0..160, u 0->160) continues mirrored left (-40..0, u 40->0);
+                     * Right half (160..320, u 160->0) continues mirrored right (320..360, u 0->40). */
+                    if (g_3ds_widescreen && q->y0 == 0 && q->y2 == 160 && q->v0 == 0 && q->v2 == 160 &&
+                        q->tpage == getTPage(1, 2, 576, 256) && q->clut == getClut(0, 0x1F2)) {
+                        if (q->x0 == 0 && q->x1 == 160 && q->u0 == 0 && q->u1 == 160) {
+                            PsxVert w0 = make_v(-40.0f + ox, 0.0f + oy,   (40.0f + 0.5f) / 256.f, 0.5f / 256.f,     q->r0, q->g0, q->b0);
+                            PsxVert w1 = make_v(  0.0f + ox, 0.0f + oy,   0.5f / 256.f,           0.5f / 256.f,     q->r0, q->g0, q->b0);
+                            PsxVert w2 = make_v(-40.0f + ox, 160.0f + oy, (40.0f + 0.5f) / 256.f, 160.5f / 256.f,   q->r0, q->g0, q->b0);
+                            PsxVert w3 = make_v(  0.0f + ox, 160.0f + oy, 0.5f / 256.f,           160.5f / 256.f,   q->r0, q->g0, q->b0);
+                            emit_tri(&w0, &w1, &w2, slot, raw, semi, abr);
+                            emit_tri(&w1, &w3, &w2, slot, raw, semi, abr);
+                        } else if (q->x0 == 160 && q->x1 == 320 && q->u0 == 160 && q->u1 == 0) {
+                            PsxVert w0 = make_v(320.0f + ox, 0.0f + oy,   0.5f / 256.f,           0.5f / 256.f,     q->r0, q->g0, q->b0);
+                            PsxVert w1 = make_v(360.0f + ox, 0.0f + oy,   (40.0f + 0.5f) / 256.f, 0.5f / 256.f,     q->r0, q->g0, q->b0);
+                            PsxVert w2 = make_v(320.0f + ox, 160.0f + oy, 0.5f / 256.f,           160.5f / 256.f,   q->r0, q->g0, q->b0);
+                            PsxVert w3 = make_v(360.0f + ox, 160.0f + oy, (40.0f + 0.5f) / 256.f, 160.5f / 256.f,   q->r0, q->g0, q->b0);
+                            emit_tri(&w0, &w1, &w2, slot, raw, semi, abr);
+                            emit_tri(&w1, &w3, &w2, slot, raw, semi, abr);
+                        }
+                    }
                 }
             } else if (base == 0x34) {
                 const POLY_GT3 *q = (const POLY_GT3 *)cur;
@@ -1056,7 +1078,7 @@ void DrawOTag(u_long *ot) {
 
         C3D_FrameEnd(0);
 
-        if (g_dump_enabled && (g_frame_count == 640 || g_frame_count == 750 || g_frame_count == 800)) {
+        if (g_dump_enabled && (g_frame_count == 260 || g_frame_count == 640 || g_frame_count == 750 || g_frame_count == 800)) {
             dump_top_fb_bmp(g_frame_count);
             if (g_frame_count == 640) dump_bot_fb_bmp(g_frame_count);
         }
