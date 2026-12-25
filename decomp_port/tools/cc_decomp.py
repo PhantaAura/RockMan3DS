@@ -48,6 +48,10 @@ RE_PRIM_TRI_GUARD = re.compile(r'tri\s*=\s*m->tri\s*;\s*n\s*=\s*m->n_tri\s*;')
 RE_PRIM_QUAD_GUARD = re.compile(r'quad\s*=\s*m->quad\s*;\s*n\s*=\s*m->n_quad\s*;')
 # game.c calls D_80089820[D_800988F8->id]() relying on MIPS $a0 still holding D_800988F8; pass it explicitly on ARM32
 RE_SHL_CALL = re.compile(r'D_80089820\s*\[\s*D_800988F8->id\s*\]\s*\(\s*\)')
+# Native 400x240 widescreen: widen 3D map quad screen-space X culling in code_8001F828.c
+RE_WIDE_VX = re.compile(r'\((x[0-3]\s*=\s*\(\(\(DVECTOR \*\)\(g_psx_scratchpad \+ 0x0160\)\)\)\[[0-3]\]\.vx)\)\s*<\s*0x140U')
+RE_WIDE_MID_LT = re.compile(r'\(uint32\)\(\(\(sint16\)x0 \+ \(sint16\)x3\) >> 1\)\s*<\s*0x140U')
+RE_WIDE_MID_GE = re.compile(r'\(uint32\)\(\(\(sint16\)x1 \+ \(sint16\)x2\) >> 1\)\s*>=\s*0x140U')
 
 
 def rewrite_psx_literals(src_text):
@@ -83,6 +87,9 @@ def rewrite_psx_literals(src_text):
     out = RE_PRIM_TRI_GUARD.sub('tri = m->tri; n = m->n_tri; if (n == 0 || !tri) return;', out)
     out = RE_PRIM_QUAD_GUARD.sub('quad = m->quad; n = m->n_quad; if (n == 0 || !quad) return;', out)
     out = RE_SHL_CALL.sub('((void (*)(void *))D_80089820[D_800988F8->id])(D_800988F8)', out)
+    out = RE_WIDE_VX.sub(r'psx_in_wide_x((\1))', out)
+    out = RE_WIDE_MID_LT.sub('psx_in_wide_x((uint16_t)(((sint16)x0 + (sint16)x3) >> 1))', out)
+    out = RE_WIDE_MID_GE.sub('!psx_in_wide_x((uint16_t)(((sint16)x1 + (sint16)x2) >> 1))', out)
     return out
 
 

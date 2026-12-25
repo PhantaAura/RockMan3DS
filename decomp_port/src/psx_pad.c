@@ -2,14 +2,23 @@
 #include "psx_mem.h"
 #include "psyq/libapi.h"
 #include "pad.h"
+#include "game.h"
 #include <stdio.h>
 #include <string.h>
+
+extern uint32_t psx_gpu_frame_count(void);
+extern int g_3ds_widescreen;
+extern int g_3ds_show_log;
 
 static uint8_t *g_pad_buf_a = NULL;
 static long g_pad_len_a = 0;
 static uint8_t *g_pad_buf_b = NULL;
 static long g_pad_len_b = 0;
 static int g_pad_started = 0;
+static int g_irrst_ready = 0;
+static int g_autopress_mode = -1; /* 0=off, 1=title, 2=newgame */
+static uint32_t g_last_hud_frame = 0xFFFFFFFFu;
+static int g_hud_dirty = 1;
 
 long InitPAD(char *bufA, long lenA, char *bufB, long lenB) {
     g_pad_buf_a = (uint8_t *)bufA;
@@ -29,6 +38,11 @@ long InitPAD(char *bufA, long lenA, char *bufB, long lenB) {
         g_pad_buf_b[2] = 0xFF;
         g_pad_buf_b[3] = 0xFF;
     }
+    if (!g_irrst_ready) {
+        if (R_SUCCEEDED(irrstInit())) {
+            g_irrst_ready = 1;
+        }
+    }
     return 1;
 }
 
@@ -45,12 +59,63 @@ void ChangeClearPAD(long val) {
     (void)val;
 }
 
-extern uint32_t psx_gpu_frame_count(void);
-static int g_autopress_mode = -1; /* 0=off, 1=title, 2=newgame */
+/* Clean interactive 3DS bottom-screen HUD & touch control panel (40x30 console) */
+static void draw_bottom_hud(void) {
+    if (g_3ds_show_log) return;
+    uint32_t fr = psx_gpu_frame_count();
+    if (!g_hud_dirty && (fr - g_last_hud_frame) < 15) return;
+    g_last_hud_frame = fr;
+    g_hud_dirty = 0;
+
+    printf("\x1b[2J\x1b[1;1H");
+    printf("\x1b[36;1m========================================\x1b[0m\n");
+    printf("\x1b[36;1m     MEGA MAN LEGENDS 3DS  (Native)     \x1b[0m\n");
+    printf("\x1b[36;1m========================================\x1b[0m\n");
+    printf(" Stage: %02u-%02u   Zenny: %-9ld  30fps\n",
+           (unsigned)Game_work.stage_no, (unsigned)Game_work.area_no,
+           (long)Game_work.money);
+    printf(" Display: %s   Audio: 3DS NDSP\n\n",
+           g_3ds_widescreen ? "\x1b[32;1m400x240 WIDE\x1b[0m" : "\x1b[33;1m320x240  4:3\x1b[0m");
+
+    /* Row 1: y = 56..108 (console rows 8..13) */
+    printf("  +----------------+  +----------------+\n");
+    printf("  |                |  |                |\n");
+    printf("  |  %s  |  |   MAP (SEL)    |\n",
+           g_3ds_widescreen ? "\x1b[32;1m16:9  WIDE  \x1b[0m" : "\x1b[33;1m 4:3  ORIG  \x1b[0m");
+    printf("  |  (Tap Toggle)  |  |  (Hold/Tap)    |\n");
+    printf("  |                |  |                |\n");
+    printf("  +----------------+  +----------------+\n\n");
+
+    /* Row 2: y = 118..168 (console rows 15..20) */
+    printf("  +----------------+  +----------------+\n");
+    printf("  |                |  |                |\n");
+    printf("  |   L2:  LOOK    |  |   R2: CENTER   |\n");
+    printf("  |    (Hold)      |  |    (Hold)      |\n");
+    printf("  |                |  |                |\n");
+    printf("  +----------------+  +----------------+\n\n");
+
+    /* Row 3: y = 178..228 (console rows 22..27) */
+    printf("  +----------------+  +----------------+\n");
+    printf("  |                |  |                |\n");
+    printf("  |  MENU (START)  |  |   DEBUG LOG    |\n");
+    printf("  |                |  |                |\n");
+    printf("  +----------------+  +----------------+\n");
+    printf("\x1b[37m Y:Buster X:SpWpn B:Jump A:Kick L/R:Cam\x1b[0m");
+}
 
 void psx_pad_poll(void) {
     hidScanInput();
+    if (g_irrst_ready) irrstScanInput();
+
     u32 k = hidKeysHeld();
+    u32 kdown = hidKeysDown();
+    circlePosition cpad = {0, 0};
+    circlePosition cstick = {0, 0};
+    touchPosition touch = {0, 0};
+    hidCircleRead(&cpad);
+    if (g_irrst_ready) irrstCstickRead(&cstick);
+    if (k & KEY_TOUCH) hidTouchRead(&touch);
+
     if (!g_pad_started || !g_pad_buf_a || g_pad_len_a < 4) return;
 
     if (g_autopress_mode < 0) {
@@ -68,18 +133,56 @@ void psx_pad_poll(void) {
     uint16_t psx = 0;
     if (k & KEY_SELECT) psx |= PAD_SELECT;
     if (k & KEY_START)  psx |= PAD_START;
-    if (k & (KEY_DUP | KEY_CPAD_UP))       psx |= PAD_UP;
-    if (k & (KEY_DRIGHT | KEY_CPAD_RIGHT)) psx |= PAD_RIGHT;
-    if (k & (KEY_DDOWN | KEY_CPAD_DOWN))   psx |= PAD_DOWN;
-    if (k & (KEY_DLEFT | KEY_CPAD_LEFT))   psx |= PAD_LEFT;
-    if (k & KEY_L)      psx |= PAD_L1;
-    if (k & KEY_R)      psx |= PAD_R1;
-    if (k & KEY_ZL)     psx |= PAD_L2;
-    if (k & KEY_ZR)     psx |= PAD_R2;
-    if (k & KEY_X)      psx |= PAD_TRIANGLE;
-    if (k & KEY_A)      psx |= PAD_CIRCLE;
-    if (k & KEY_B)      psx |= PAD_CROSS;
-    if (k & KEY_Y)      psx |= PAD_SQUARE;
+
+    /* D-Pad + Circle Pad movement (deadzone 28) */
+    if ((k & KEY_DUP)    || cpad.dy >  28) psx |= PAD_UP;
+    if ((k & KEY_DDOWN)  || cpad.dy < -28) psx |= PAD_DOWN;
+    if ((k & KEY_DRIGHT) || cpad.dx >  28) psx |= PAD_RIGHT;
+    if ((k & KEY_DLEFT)  || cpad.dx < -28) psx |= PAD_LEFT;
+
+    /* Shoulders + New 3DS C-Stick / Old 3DS Circle Pad Pro camera controls */
+    if ((k & KEY_L)  || cstick.dx < -24) psx |= PAD_L1;
+    if ((k & KEY_R)  || cstick.dx >  24) psx |= PAD_R1;
+    if ((k & KEY_ZL) || cstick.dy >  36) psx |= PAD_L2;
+    if ((k & KEY_ZR) || cstick.dy < -36) psx |= PAD_R2;
+
+    if (k & KEY_X) psx |= PAD_TRIANGLE;
+    if (k & KEY_A) psx |= PAD_CIRCLE;
+    if (k & KEY_B) psx |= PAD_CROSS;
+    if (k & KEY_Y) psx |= PAD_SQUARE;
+
+    /* Bottom-screen touchscreen shortcuts */
+    if (g_3ds_show_log) {
+        /* Tap anywhere on bottom screen to return to HUD panel */
+        if (kdown & KEY_TOUCH) {
+            g_3ds_show_log = 0;
+            g_hud_dirty = 1;
+        }
+    } else if (k & KEY_TOUCH) {
+        int tx = touch.px, ty = touch.py;
+        if (ty >= 54 && ty <= 112) {
+            if (tx < 160) {
+                if (kdown & KEY_TOUCH) {
+                    g_3ds_widescreen = !g_3ds_widescreen;
+                    g_hud_dirty = 1;
+                }
+            } else {
+                psx |= PAD_SELECT;
+            }
+        } else if (ty >= 114 && ty <= 172) {
+            if (tx < 160) psx |= PAD_L2;
+            else          psx |= PAD_R2;
+        } else if (ty >= 174 && ty <= 236) {
+            if (tx < 160) {
+                psx |= PAD_START;
+            } else if (kdown & KEY_TOUCH) {
+                g_3ds_show_log = 1;
+                printf("\x1b[2J\x1b[1;1H=== DEBUG LOG (tap screen for HUD) ===\n");
+            }
+        }
+    }
+
+    draw_bottom_hud();
 
     /* Optional test-only auto-press: mode 1 skips ST01->Title; mode 2 also picks New Game->ST00 */
     if (g_autopress_mode >= 1) {

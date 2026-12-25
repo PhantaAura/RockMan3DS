@@ -66,6 +66,7 @@ static uint32_t g_total_prims = 0;
 static uint32_t g_load_images = 0;
 static uint32_t g_tex_uploads = 0;
 static int g_dump_enabled = 0;
+int g_3ds_widescreen = 1; /* 1 = Native 400x240 widescreen, 0 = 4:3 original */
 
 /* citro3d PICA200 state */
 static int g_c3d_ready = 0;
@@ -714,6 +715,10 @@ void DrawOTag(u_long *ot) {
                 float w = (base == 0x60) ? (float)t->w : (base == 0x68 ? 1.0f : (base == 0x70 ? 8.0f : 16.0f));
                 float h = (base == 0x60) ? (float)t->h : w;
                 float x0 = (float)t->x0 + ox, y0 = (float)t->y0 + oy;
+                if (g_3ds_widescreen && base == 0x60 && x0 <= 2.0f && (x0 + w) >= 318.0f) {
+                    x0 = -40.0f;
+                    w = 400.0f;
+                }
                 PsxVert v0 = make_v(x0,     y0,     0, 0, t->r0, t->g0, t->b0);
                 PsxVert v1 = make_v(x0 + w, y0,     0, 0, t->r0, t->g0, t->b0);
                 PsxVert v2 = make_v(x0,     y0 + h, 0, 0, t->r0, t->g0, t->b0);
@@ -746,10 +751,15 @@ void DrawOTag(u_long *ot) {
                 emit_tri(&v0, &v1, &v2, -1, 0, semi, (uint8_t)((g_cur_tpage >> 5) & 3));
             } else if (base == 0x28) {
                 const POLY_F4 *q = (const POLY_F4 *)cur;
-                PsxVert v0 = make_v(q->x0 + ox, q->y0 + oy, 0, 0, q->r0, q->g0, q->b0);
-                PsxVert v1 = make_v(q->x1 + ox, q->y1 + oy, 0, 0, q->r0, q->g0, q->b0);
-                PsxVert v2 = make_v(q->x2 + ox, q->y2 + oy, 0, 0, q->r0, q->g0, q->b0);
-                PsxVert v3 = make_v(q->x3 + ox, q->y3 + oy, 0, 0, q->r0, q->g0, q->b0);
+                float x0 = q->x0 + ox, x1 = q->x1 + ox, x2 = q->x2 + ox, x3 = q->x3 + ox;
+                if (g_3ds_widescreen && x0 == x2 && x1 == x3 && x0 <= 2.0f && x1 >= 318.0f) {
+                    x0 = x2 = -40.0f;
+                    x1 = x3 = 360.0f;
+                }
+                PsxVert v0 = make_v(x0, q->y0 + oy, 0, 0, q->r0, q->g0, q->b0);
+                PsxVert v1 = make_v(x1, q->y1 + oy, 0, 0, q->r0, q->g0, q->b0);
+                PsxVert v2 = make_v(x2, q->y2 + oy, 0, 0, q->r0, q->g0, q->b0);
+                PsxVert v3 = make_v(x3, q->y3 + oy, 0, 0, q->r0, q->g0, q->b0);
                 uint8_t abr = (uint8_t)((g_cur_tpage >> 5) & 3);
                 emit_tri(&v0, &v1, &v2, -1, 0, semi, abr);
                 emit_tri(&v1, &v3, &v2, -1, 0, semi, abr);
@@ -761,10 +771,15 @@ void DrawOTag(u_long *ot) {
                 emit_tri(&v0, &v1, &v2, -1, 0, semi, (uint8_t)((g_cur_tpage >> 5) & 3));
             } else if (base == 0x38) {
                 const POLY_G4 *q = (const POLY_G4 *)cur;
-                PsxVert v0 = make_v(q->x0 + ox, q->y0 + oy, 0, 0, q->r0, q->g0, q->b0);
-                PsxVert v1 = make_v(q->x1 + ox, q->y1 + oy, 0, 0, q->r1, q->g1, q->b1);
-                PsxVert v2 = make_v(q->x2 + ox, q->y2 + oy, 0, 0, q->r2, q->g2, q->b2);
-                PsxVert v3 = make_v(q->x3 + ox, q->y3 + oy, 0, 0, q->r3, q->g3, q->b3);
+                float x0 = q->x0 + ox, x1 = q->x1 + ox, x2 = q->x2 + ox, x3 = q->x3 + ox;
+                if (g_3ds_widescreen && x0 == x2 && x1 == x3 && x0 <= 2.0f && x1 >= 318.0f) {
+                    x0 = x2 = -40.0f;
+                    x1 = x3 = 360.0f;
+                }
+                PsxVert v0 = make_v(x0, q->y0 + oy, 0, 0, q->r0, q->g0, q->b0);
+                PsxVert v1 = make_v(x1, q->y1 + oy, 0, 0, q->r1, q->g1, q->b1);
+                PsxVert v2 = make_v(x2, q->y2 + oy, 0, 0, q->r2, q->g2, q->b2);
+                PsxVert v3 = make_v(x3, q->y3 + oy, 0, 0, q->r3, q->g3, q->b3);
                 uint8_t abr = (uint8_t)((g_cur_tpage >> 5) & 3);
                 emit_tri(&v0, &v1, &v2, -1, 0, semi, abr);
                 emit_tri(&v1, &v3, &v2, -1, 0, semi, abr);
@@ -857,15 +872,29 @@ void DrawOTag(u_long *ot) {
             int bound_slot = -2;
             for (uint32_t i = 0; i < g_cur_batches; i++) {
                 const DrawBatch *b = &g_batches[i];
-                /* Map logical clip rect (0..320, 0..240) to physical 240x400 top screen (x_off=40) */
+                /* Map logical clip rect to physical 240x400 top screen.
+                 * In native widescreen mode, full-width 320px clips expand to all 400px! */
                 int sc_left   = 240 - (b->clip_y + b->clip_h);
-                int sc_bottom = 40 + b->clip_x;
                 int sc_right  = 240 - b->clip_y;
-                int sc_top    = 40 + (b->clip_x + b->clip_w);
+                int sc_bottom, sc_top;
+                if (g_3ds_widescreen) {
+                    if (b->clip_x <= 0 && b->clip_w >= 320) {
+                        sc_bottom = 0;
+                        sc_top = 400;
+                    } else {
+                        sc_bottom = 40 + b->clip_x;
+                        sc_top    = 40 + (b->clip_x + b->clip_w);
+                    }
+                    if (sc_bottom < 0) sc_bottom = 0;
+                    if (sc_top > 400) sc_top = 400;
+                } else {
+                    sc_bottom = 40 + b->clip_x;
+                    sc_top    = 40 + (b->clip_x + b->clip_w);
+                    if (sc_bottom < 40) sc_bottom = 40;
+                    if (sc_top > 360) sc_top = 360;
+                }
                 if (sc_left < 0) sc_left = 0;
                 if (sc_right > 240) sc_right = 240;
-                if (sc_bottom < 40) sc_bottom = 40;
-                if (sc_top > 360) sc_top = 360;
                 if (sc_left >= sc_right || sc_bottom >= sc_top) continue;
                 C3D_SetScissor(GPU_SCISSOR_NORMAL, (u32)sc_left, (u32)sc_bottom, (u32)sc_right, (u32)sc_top);
 

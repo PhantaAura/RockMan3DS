@@ -60,11 +60,18 @@ def walk_dir(fh, lba, size, prefix=""):
     return results
 
 
+def read_raw_sectors(fh, lba, size):
+    sectors = (size + 2047) // 2048
+    fh.seek(lba * 2352)
+    return fh.read(sectors * 2352)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("track1_bin", help="Path to Mega Man Legends (USA) (Track 1).bin")
     ap.add_argument("outdir", help="Destination folder (outside git!)")
     ap.add_argument("--exe-only", action="store_true", help="Extract only ROCK_NEO.EXE, SLUS_006.03, and disc_lba.txt")
+    ap.add_argument("--no-xa", action="store_true", help="Skip large XA/STR files (keeps SD footprint ~100 MB)")
     args = ap.parse_args()
 
     os.makedirs(args.outdir, exist_ok=True)
@@ -82,9 +89,12 @@ def main():
             lba_lines.append(f"{lba}\t{size}\t{rel}\n")
             if args.exe_only and rel not in ("ROCK_NEO.EXE", "SLUS_006.03", "SYSTEM.CNF"):
                 continue
+            is_raw = rel.upper().endswith(".XA") or rel.upper().endswith(".STR")
+            if args.no_xa and is_raw:
+                continue
             dst = os.path.join(args.outdir, rel)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            blob = read_iso_file(fh, lba, size)
+            blob = read_raw_sectors(fh, lba, size) if is_raw else read_iso_file(fh, lba, size)
             with open(dst, "wb") as out:
                 out.write(blob)
             extracted += 1

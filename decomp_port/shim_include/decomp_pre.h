@@ -32,4 +32,14 @@ static __inline__ uintptr_t psx_untag24(uint32_t w) {
     return a;
 }
 
+/* Native 400x240 widescreen toggle (1 = 16:9.6 wide, 0 = 4:3 original) */
+extern int g_3ds_widescreen;
+static __inline__ int psx_in_wide_x(uint16_t ux) {
+    if (g_3ds_widescreen) {
+        int sx = (int16_t)ux;
+        return (sx >= -48 && sx < 368);
+    }
+    return ux < 0x140u;
+}
+
 #endif /* DECOMP_PRE_H */

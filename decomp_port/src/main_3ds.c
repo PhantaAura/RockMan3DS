@@ -11,6 +11,7 @@ extern void psx_cd_init_index(const char *base_dir);
 extern void psx_game_main(void);
 
 static FILE *g_log_fp = NULL;
+int g_3ds_show_log = 0; /* 0 = clean 3DS bottom HUD panel, 1 = live debug log */
 
 void psx_logf(const char *fmt, ...) {
     char buf[256];
@@ -19,7 +20,9 @@ void psx_logf(const char *fmt, ...) {
     vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
 
-    printf("%s\n", buf);
+    if (g_3ds_show_log) {
+        printf("%s\n", buf);
+    }
     if (g_log_fp) {
         fprintf(g_log_fp, "%s\n", buf);
         fflush(g_log_fp);
