@@ -119,14 +119,20 @@ void psx_pad_poll(void) {
     if (!g_pad_started || !g_pad_buf_a || g_pad_len_a < 4) return;
 
     if (g_autopress_mode < 0) {
-        FILE *f2 = fopen("sdmc:/3ds/Legends3DSDecomp/autopress_newgame.flag", "rb");
-        if (f2) {
-            g_autopress_mode = 2;
-            fclose(f2);
+        FILE *f3 = fopen("sdmc:/3ds/Legends3DSDecomp/autopress_playtest.flag", "rb");
+        if (f3) {
+            g_autopress_mode = 3;
+            fclose(f3);
         } else {
-            FILE *f1 = fopen("sdmc:/3ds/Legends3DSDecomp/autopress_title.flag", "rb");
-            g_autopress_mode = f1 ? 1 : 0;
-            if (f1) fclose(f1);
+            FILE *f2 = fopen("sdmc:/3ds/Legends3DSDecomp/autopress_newgame.flag", "rb");
+            if (f2) {
+                g_autopress_mode = 2;
+                fclose(f2);
+            } else {
+                FILE *f1 = fopen("sdmc:/3ds/Legends3DSDecomp/autopress_title.flag", "rb");
+                g_autopress_mode = f1 ? 1 : 0;
+                if (f1) fclose(f1);
+            }
         }
     }
 
@@ -184,8 +190,27 @@ void psx_pad_poll(void) {
 
     draw_bottom_hud();
 
-    /* Optional test-only auto-press: mode 1 skips ST01->Title; mode 2 also picks New Game->ST00 */
-    if (g_autopress_mode >= 1) {
+    /* Optional test-only auto-press: mode 1=title, mode 2=newgame, mode 3=full playtest (CONTINUE+ST00+Map+Menu) */
+    if (g_autopress_mode == 3) {
+        uint32_t fr = psx_gpu_frame_count();
+        if (fr >= 155 && fr <= 165) psx |= PAD_START;       /* Skip ST01 clouds */
+        else if (fr >= 265 && fr <= 272) psx |= PAD_START;  /* Press Start on Title */
+        else if (fr >= 315 && fr <= 320) psx |= PAD_DOWN;   /* Move cursor to CONTINUE */
+        else if (fr >= 335 && fr <= 340) psx |= PAD_CROSS;  /* Open CONTINUE Memory Card screen! */
+        else if (fr >= 400 && fr <= 406) psx |= PAD_CIRCLE; /* Back out of CONTINUE */
+        else if (fr >= 435 && fr <= 440) psx |= PAD_UP;     /* Move back to NEW GAME */
+        else if (fr >= 455 && fr <= 460) psx |= PAD_CROSS;  /* Start NEW GAME */
+        else if (fr >= 620 && fr <= 626) psx |= PAD_START;  /* Skip ST00_00 intro cutscene */
+        else if ((fr >= 760 && fr <= 765) || (fr >= 795 && fr <= 800)) psx |= PAD_CROSS;
+        else if (fr >= 815 && fr <= 900) {                  /* Run down hallway + fire Buster! */
+            psx |= PAD_UP;
+            if ((fr >= 835 && fr <= 840) || (fr >= 865 && fr <= 870)) psx |= PAD_SQUARE;
+        }
+        else if (fr >= 920 && fr <= 926) psx |= PAD_CROSS;  /* Dismiss Roll's "Wait a second!" */
+        else if (fr >= 945 && fr <= 950) psx |= PAD_SELECT; /* Open Dungeon Map! */
+        else if (fr >= 995 && fr <= 1000) psx |= PAD_SELECT;/* Close Map */
+        else if (fr >= 1020 && fr <= 1025) psx |= PAD_START;/* Open Pause / Equipment Subscreen! */
+    } else if (g_autopress_mode >= 1) {
         uint32_t fr = psx_gpu_frame_count();
         if (fr >= 155 && fr <= 165) {
             psx |= PAD_START;

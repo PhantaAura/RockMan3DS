@@ -91,6 +91,15 @@ typedef struct {
 
 static NdspVoiceState g_voices[24];
 static uint32_t g_voice_clock = 1;
+static uint32_t g_stat_sfx = 0;
+static uint32_t g_stat_seq_notes = 0;
+static uint32_t g_stat_xa_secs = 0;
+
+void psx_snd_get_stats(uint32_t *sfx, uint32_t *seq_notes, uint32_t *xa_secs) {
+    if (sfx) *sfx = g_stat_sfx;
+    if (seq_notes) *seq_notes = g_stat_seq_notes;
+    if (xa_secs) *xa_secs = g_stat_xa_secs;
+}
 
 /* --- PS1 SPU 4-bit ADPCM Decoder --- */
 static const int16_t kSpuF0[5] = { 0, 60, 115,  98, 122 };
@@ -411,6 +420,7 @@ static void seq_note_on(int slot_idx, int sub_idx, SeqTrack *t, int vab_id, int 
         g_voices[ch].midi_ch = mch;
         g_voices[ch].midi_note = note;
         start_ndsp_voice(ch, pcm, rate, vl, vr);
+        g_stat_seq_notes++;
         break; /* Play primary matching tone */
     }
 }
@@ -682,6 +692,7 @@ int psx_xa_pump(int32_t *out_lba) {
                     g_xa_bufs[s].nsamples = (uint32_t)nframes;
                     g_xa_bufs[s].looping = false;
                     ndspChnWaveBufAdd(NDSP_XA_CHN, &g_xa_bufs[s]);
+                    g_stat_xa_secs++;
                     found = 1;
                     break;
                 }
@@ -1077,6 +1088,7 @@ void SpuSetKeyOnWithAttr(SpuVoiceAttr *attr) {
             g_voices[ch].seq_slot = -1;
             g_voices[ch].seq_sub = -1;
             start_ndsp_voice(ch, pcm, rate, vl, vr);
+            g_stat_sfx++;
         }
     }
 }

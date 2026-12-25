@@ -11,6 +11,7 @@
 extern void psx_pad_poll(void);
 extern void psx_cd_tick(void);
 extern void psx_snd_tick_60hz(void);
+extern void psx_snd_get_stats(uint32_t *sfx, uint32_t *seq_notes, uint32_t *xa_secs);
 extern void SsQuit(void);
 
 #define DISPLAY_TRANSFER_FLAGS \
@@ -947,7 +948,7 @@ void DrawOTag(u_long *ot) {
 
         C3D_FrameEnd(0);
 
-        if (g_dump_enabled && (g_frame_count == 640 || g_frame_count == 750 || g_frame_count == 800)) {
+        if (g_dump_enabled && (g_frame_count == 380 || g_frame_count == 640 || g_frame_count == 800)) {
             dump_top_fb_bmp(g_frame_count);
         }
     }
@@ -956,9 +957,12 @@ void DrawOTag(u_long *ot) {
     psx_cd_tick();
 
     if (g_frame_count <= 5 || (g_frame_count % 30) == 0) {
-        psx_logf("FRAME %u: prims=%u batches=%u verts=%u tex_up=%u load_img=%u vsync=%u",
+        uint32_t asfx = 0, aseq = 0, axa = 0;
+        psx_snd_get_stats(&asfx, &aseq, &axa);
+        psx_logf("FRAME %u: prims=%u batches=%u verts=%u tex_up=%u snd(sfx=%u seq=%u xa=%u) vsync=%u",
                  (unsigned)g_frame_count, (unsigned)prims, (unsigned)g_cur_batches,
-                 (unsigned)g_cur_verts, (unsigned)g_tex_uploads, (unsigned)g_load_images,
+                 (unsigned)g_cur_verts, (unsigned)g_tex_uploads,
+                 (unsigned)asfx, (unsigned)aseq, (unsigned)axa,
                  (unsigned)g_vsync_ticks);
     }
 
