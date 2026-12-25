@@ -32,6 +32,15 @@ static __inline__ uintptr_t psx_untag24(uint32_t w) {
     return a;
 }
 
+/* Exact PS1 8x8 symmetric Hit_check_all() kind collision matrix (D_80097D00..D_80097D07).
+ * On MIPS these 4 uint8 + 1 sint32 lived contiguously in .sdata; on ARM32 GCC reorders/pads them! */
+static __inline__ uint8_t psx_hit_kind_mask(unsigned idx) {
+    static const uint8_t kHitKindTbl[8] = {
+        0x5Fu, 0xAFu, 0x49u, 0x89u, 0xFBu, 0xC1u, 0xC9u, 0xFFu
+    };
+    return kHitKindTbl[idx & 7u];
+}
+
 /* Native 400x240 widescreen + Fast Text QoL toggles */
 extern int g_3ds_widescreen;
 extern int g_3ds_fast_text;
