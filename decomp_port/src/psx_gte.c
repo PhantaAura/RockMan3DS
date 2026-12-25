@@ -47,8 +47,8 @@ void InitGeom(void) {
     g_gte.ofx = 0;
     g_gte.ofy = 0;
     g_gte.h = 1000;
-    g_gte.zsf3 = 0x0555; /* 4096 / 3 */
-    g_gte.zsf4 = 0x0400; /* 4096 / 4 */
+    g_gte.zsf3 = 0x0155; /* 4096 / 12 = avg3 / 4 (exact PS1 OTZ scale) */
+    g_gte.zsf4 = 0x0100; /* 4096 / 16 = avg4 / 4 (exact PS1 OTZ scale) */
     g_gte.dqa = -0x100;
     g_gte.dqb = 0x01400000;
 }
@@ -457,6 +457,11 @@ MATRIX *MulMatrix(MATRIX *m0, MATRIX *m1) {
 MATRIX *MulMatrix0(MATRIX *m0, MATRIX *m1, MATRIX *m2) {
     mat_mul(m0, m1, m2);
     return m2;
+}
+
+MATRIX *MulMatrix2(MATRIX *m0, MATRIX *m1) {
+    mat_mul(m0, m1, m1);
+    return m1;
 }
 
 MATRIX *ScaleMatrix(MATRIX *m, VECTOR *v) {

@@ -345,6 +345,24 @@ void SetDrawArea(DR_AREA *p, RECT *r) {
     p->code[1] = 0xE4000000u | x1 | (y1 << 10);
 }
 
+void SetTile(TILE *p) {
+    if (p) setTile(p);
+}
+
+void SetSemiTrans(void *p, int abe) {
+    if (p) setSemiTrans(p, abe);
+}
+
+void SetDrawMove(void *p, RECT *rect, int x, int y) {
+    if (!p || !rect) return;
+    uint32_t *w = (uint32_t *)p;
+    setlen(p, 4);
+    w[1] = 0x80000000u;
+    w[2] = ((uint32_t)(rect->y & 0xFFFF) << 16) | (uint32_t)(rect->x & 0xFFFF);
+    w[3] = ((uint32_t)(y & 0xFFFF) << 16) | (uint32_t)(x & 0xFFFF);
+    w[4] = ((uint32_t)(rect->h & 0xFFFF) << 16) | (uint32_t)(rect->w & 0xFFFF);
+}
+
 u_long *ClearOTag(u_long *ot, int n) {
     for (int i = 0; i < n - 1; i++) ot[i] = (u_long)((uintptr_t)&ot[i + 1] & 0x00FFFFFFu);
     if (n > 0) ot[n - 1] = 0x00FFFFFFu;
@@ -662,6 +680,16 @@ void DrawOTag(u_long *ot) {
 
             if (cmd == 0xE1) {
                 g_cur_tpage = (uint16_t)(words[1] & 0xFFFFu);
+            } else if (cmd == 0x80 && len >= 4) {
+                /* DR_MOVE: VRAM-to-VRAM copy inside OT */
+                RECT r;
+                r.x = (short)(words[2] & 0xFFFF);
+                r.y = (short)(words[2] >> 16);
+                int dx = (int)(short)(words[3] & 0xFFFF);
+                int dy = (int)(short)(words[3] >> 16);
+                r.w = (short)(words[4] & 0xFFFF);
+                r.h = (short)(words[4] >> 16);
+                MoveImage(&r, dx, dy);
             } else if (cmd == 0xE3) {
                 int ax0 = (int)(words[1] & 0x3FFu) - base_x;
                 int ay0 = (int)((words[1] >> 10) & 0x1FFu) - base_y;
@@ -886,7 +914,7 @@ void DrawOTag(u_long *ot) {
 
         C3D_FrameEnd(0);
 
-        if (g_dump_enabled && (g_frame_count == 260 || g_frame_count == 425 || g_frame_count == 490 || g_frame_count == 560)) {
+        if (g_dump_enabled && (g_frame_count == 640 || g_frame_count == 750 || g_frame_count == 800)) {
             dump_top_fb_bmp(g_frame_count);
         }
     }

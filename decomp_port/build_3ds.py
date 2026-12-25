@@ -21,13 +21,15 @@ PICASSO = f"{DKP}/tools/bin/picasso"
 LIBCTRU_INC = f"{DKP}/libctru/include"
 LIBCTRU_LIB = f"{DKP}/libctru/lib"
 
-# Stage overlays to compile and link into the binary: (overlay_dir_name, stage_no)
-# Adding more overlays (up to all 44) is just adding entries here.
-OVERLAYS = [
-    ("r3_st01", 1),   # Opening narration / sky scroll
-    ("r3_st07", 7),   # Attract demo
-    ("r3_st00", 0),   # Tutorial ruins
-]
+# All 44 game overlays compiled and linked natively into the 3DSX:
+# - 31 stage overlays: r3_st00..r3_st1e (id = stage_no 0..30)
+# - 1 support car / shop overlay: r3_sup (id = 100, loaded at 0x801D8000)
+# - 12 special weapon overlays: r3_shl02..r3_shl0d (id = 100 + header_id 0x5..0x10, loaded at 0x800D8800)
+OVERLAYS = (
+    [(f"r3_st{i:02x}", i) for i in range(31)]
+    + [("r3_sup", 100)]
+    + [(f"r3_shl{i:02x}", 100 + i + 3) for i in range(2, 14)]
+)
 
 
 def run_checked(cmd, label=""):
@@ -39,29 +41,42 @@ def run_checked(cmd, label=""):
 
 
 def parse_overlay_yaml(decomp, name):
-    """Extract (data_vram_start, data_vram_end, [stage_common_names]) from config/<name>/<name>.yaml."""
+    """Extract (vram_base, data_vram_start, data_vram_end, [stage_common_names]) from config/<name>/<name>.yaml."""
     ypath = os.path.join(decomp, f"config/{name}/{name}.yaml")
     txt = open(ypath).read()
     stcom = sorted(set(re.findall(r"name:\s*(stcom\d+)", txt)))
-    # Find data segment start offset and file end offset (vram base is 0x80100000)
+    m_vram = re.search(r"vram:\s*0x([0-9A-Fa-f]+)", txt)
+    vbase = int(m_vram.group(1), 16) if m_vram else 0x80100000
     m_data = re.search(r"-\s*\[\s*0x([0-9A-Fa-f]+)\s*,\s*data\b", txt)
     m_end = re.findall(r"-\s*\[\s*0x([0-9A-Fa-f]+)\s*\]", txt)
-    dstart = 0x80100000 + int(m_data.group(1), 16) if m_data else 0x80100000
-    dend = 0x80100000 + int(m_end[-1], 16) if m_end else dstart
-    return dstart, dend, stcom
+    dstart = vbase + int(m_data.group(1), 16) if m_data else vbase
+    dend = vbase + int(m_end[-1], 16) if m_end else dstart
+    return vbase, dstart, dend, stcom
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--decomp", default=os.path.expanduser("~/Desktop/3DSPORTS/MegaManLegendsDecomp-clean"))
     ap.add_argument("--out-dir", default="/tmp/mml3ds-decomp-build")
-    ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--jobs", type=int, default=8)
+    ap.add_argument("--rebuild", action="store_true", help="Force full recompile of all objects")
     args = ap.parse_args()
 
     port_dir = os.path.dirname(os.path.abspath(__file__))
     shim_inc = os.path.join(port_dir, "shim_include")
     cc_decomp = os.path.join(port_dir, "tools", "cc_decomp.py")
     gen_tables = os.path.join(port_dir, "tools", "gen_psx_tables.py")
+    pre_h_mtime = max(
+        os.path.getmtime(cc_decomp),
+        os.path.getmtime(os.path.join(shim_inc, "decomp_pre.h")),
+        os.path.getmtime(os.path.join(shim_inc, "stage_common", "gte.h")),
+    )
+
+    def needs_compile(src, out_o):
+        if args.rebuild or not os.path.exists(out_o):
+            return True
+        om = os.path.getmtime(out_o)
+        return om < os.path.getmtime(src) or om < pre_h_mtime
 
     obj_decomp_dir = os.path.join(args.out_dir, "obj_decomp")
     obj_shim_dir = os.path.join(args.out_dir, "obj_shim")
@@ -75,6 +90,8 @@ def main():
     def compile_one_decomp(src):
         base = os.path.basename(src)[:-2]
         out_o = os.path.join(obj_decomp_dir, f"{base}.o")
+        if not needs_compile(src, out_o):
+            return out_o
         cmd = [
             sys.executable, cc_decomp,
             "--gcc", GCC,
@@ -92,12 +109,12 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as ex:
         decomp_objs = list(ex.map(compile_one_decomp, decomp_srcs))
 
-    # 2. Compile configured stage overlays and prefix their defined symbols with objcopy
-    print(f"[2/5] Compiling {len(OVERLAYS)} stage overlays ({', '.join(n for n,_ in OVERLAYS)})...")
-    overlay_objs_all = []
-    overlay_specs = []
+    # 2. Compile all configured stage overlays in parallel and prefix their defined symbols with objcopy
+    print(f"[2/5] Compiling {len(OVERLAYS)} stage overlays (jobs={args.jobs})...")
+    overlay_tasks = []
+    overlay_meta = {}
     for ovl_name, stage_no in OVERLAYS:
-        dstart, dend, stcom = parse_overlay_yaml(args.decomp, ovl_name)
+        vbase, dstart, dend, stcom = parse_overlay_yaml(args.decomp, ovl_name)
         ovl_dir = os.path.join(args.out_dir, f"obj_{ovl_name}")
         os.makedirs(ovl_dir, exist_ok=True)
         ovl_srcs = sorted(glob.glob(os.path.join(args.decomp, f"src/{ovl_name}/*.c"))) + \
@@ -106,19 +123,34 @@ def main():
         for src in ovl_srcs:
             b = os.path.basename(src)[:-2]
             out_o = os.path.join(ovl_dir, f"{b}.raw.o")
-            cmd = [
-                sys.executable, cc_decomp,
-                "--gcc", GCC,
-                "--decomp", args.decomp,
-                "--shim-inc", shim_inc,
-                "--src", src,
-                "--out", out_o,
-                "--extra-inc", os.path.join(args.decomp, f"include/{ovl_name}"),
-                "--extra-inc", os.path.join(args.decomp, "include/stage_common"),
-            ]
-            run_checked(cmd, f"{ovl_name}/{b}.c")
             raw_objs.append(out_o)
+            if needs_compile(src, out_o):
+                overlay_tasks.append((ovl_name, b, src, out_o))
+        overlay_meta[ovl_name] = (stage_no, vbase, dstart, dend, ovl_dir, raw_objs)
 
+    def compile_one_ovl(task):
+        ovl_name, b, src, out_o = task
+        cmd = [
+            sys.executable, cc_decomp,
+            "--gcc", GCC,
+            "--decomp", args.decomp,
+            "--shim-inc", shim_inc,
+            "--src", src,
+            "--out", out_o,
+            "--extra-inc", os.path.join(args.decomp, f"include/{ovl_name}"),
+            "--extra-inc", os.path.join(args.decomp, "include/stage_common"),
+        ]
+        run_checked(cmd, f"{ovl_name}/{b}.c")
+
+    if overlay_tasks:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as ex:
+            list(ex.map(compile_one_ovl, overlay_tasks))
+
+    overlay_objs_all = []
+    overlay_specs = []
+    total_ovl_funcs = 0
+    for ovl_name, stage_no in OVERLAYS:
+        stage_no, vbase, dstart, dend, ovl_dir, raw_objs = overlay_meta[ovl_name]
         # Prefix all globally defined symbols AND overlay-private data symbols (from config/<ovl>/symbol_addrs.txt)
         # so multiple overlays (and shared stage_common copies) never collide.
         r_nm = run_checked([NM, "--defined-only", "-g"] + raw_objs, f"nm/{ovl_name}")
@@ -129,7 +161,7 @@ def main():
         if os.path.exists(ovl_sym_file):
             for line in open(ovl_sym_file):
                 m = re.match(r"\s*([A-Za-z0-9_]+)\s*=\s*0x([0-9A-Fa-f]+)\s*;", line)
-                if m and 0x80100000 <= int(m.group(2), 16) < 0x80200000:
+                if m and vbase <= int(m.group(2), 16) < max(dend + 0x10000, 0x80200000 if vbase >= 0x80100000 else vbase + 0x1800):
                     ovl_private_syms.add(m.group(1))
         with open(redef_path, "w") as rf:
             for line in r_nm.stdout.splitlines():
@@ -147,12 +179,14 @@ def main():
         prefixed_objs = []
         for ro in raw_objs:
             po = ro.replace(".raw.o", ".o")
-            run_checked([OBJCOPY, f"--redefine-syms={redef_path}", ro, po], f"objcopy/{ovl_name}")
+            if args.rebuild or not os.path.exists(po) or os.path.getmtime(po) < os.path.getmtime(ro) or os.path.getmtime(po) < os.path.getmtime(redef_path):
+                run_checked([OBJCOPY, f"--redefine-syms={redef_path}", ro, po], f"objcopy/{ovl_name}")
             prefixed_objs.append(po)
 
         overlay_objs_all.extend(prefixed_objs)
         overlay_specs.append(f"{ovl_name}:{stage_no}:0x{dstart:08X}:0x{dend:08X}:{','.join(prefixed_objs)}")
-        print(f"  overlay {ovl_name} (stage {stage_no}): {len(prefixed_objs)} objs, {len(seen)} funcs, data=0x{dstart:08X}..0x{dend:08X}")
+        total_ovl_funcs += len(seen)
+    print(f"  compiled {len(OVERLAYS)} stage overlays: {len(overlay_objs_all)} objs, {total_ovl_funcs} prefixed syms")
 
     # 3. Generate psx_syms.ld and psx_reloc_table.c
     psx_syms_ld = os.path.join(args.out_dir, "psx_syms.ld")

@@ -54,5 +54,4 @@ void Stack_restore(void) {}
     do { static int logged = 0; if (!logged) { logged = 1; psx_logf("STUB called: " #name); } } while (0)
 
 void func_80101D94(void) { STUB_ONCE(func_80101D94); }
-void func_801D8130(void) { STUB_ONCE(func_801D8130); }
-int  func_801D816C(void) { STUB_ONCE(func_801D816C); return 0; }
+/* r3_sup entrypoints (func_801D8130, func_801D816C) are now natively implemented in psx_mem.c */

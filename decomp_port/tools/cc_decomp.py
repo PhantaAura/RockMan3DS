@@ -41,6 +41,13 @@ RE_UNTAG_PTR_PLUS4 = re.compile(r'\(\s*u_long\s*\*\s*\)\s*\(\s*\(\s*([A-Za-z0-9_
 RE_UNTAG_OR80 = re.compile(r'\(\s*([A-Za-z0-9_\[\]]+)\s*&\s*0xFFFFFF\s*\)\s*\|\s*0x80000000')
 RE_HED_IDX_CMP = re.compile(r'\(\s*Stage_hed_tbl\[j\]\.model\s*&\s*0xFFFFFF\s*\)\s*==\s*\(\s*\(\s*uint32\s*\)\s*Stage_idx_tbl\[i\]\.ptr\s*&\s*0xFFFFFF\s*\)')
 RE_UNTAG_IDX_U18 = re.compile(r'\(\s*uint32\s*\*\s*\)\s*\(\s*\(\s*uint32\s*\)\s*([A-Za-z0-9_\[\].>-]+->unk18)\s*&\s*0xFFFFFF\s*\)')
+# 3DS QoL: allow START to skip cutscenes even on a first playthrough
+RE_CUTSCENE_SKIP = re.compile(r'if\s*\(\s*Game_work\.unk05A\s*!=\s*0\s*\|\|\s*Sce_flag_test\s*\(\s*Scene_work\.id_01\s*\+\s*0x380\s*\)\s*!=\s*0\s*\)')
+# Guard prim_mesh_tri_draw / prim_mesh_quad_draw against reading tri->idx / quad->idx when count == 0
+RE_PRIM_TRI_GUARD = re.compile(r'tri\s*=\s*m->tri\s*;\s*n\s*=\s*m->n_tri\s*;')
+RE_PRIM_QUAD_GUARD = re.compile(r'quad\s*=\s*m->quad\s*;\s*n\s*=\s*m->n_quad\s*;')
+# game.c calls D_80089820[D_800988F8->id]() relying on MIPS $a0 still holding D_800988F8; pass it explicitly on ARM32
+RE_SHL_CALL = re.compile(r'D_80089820\s*\[\s*D_800988F8->id\s*\]\s*\(\s*\)')
 
 
 def rewrite_psx_literals(src_text):
@@ -72,6 +79,10 @@ def rewrite_psx_literals(src_text):
     out = RE_UNTAG_PTR.sub(r'\1psx_untag24((uint32_t)(\2))', out)
     out = RE_UNTAG_OR80.sub(r'psx_untag24((uint32_t)(\1))', out)
     out = RE_HED_IDX_CMP.sub('psx_untag24(Stage_hed_tbl[j].model) == psx_untag24((uint32_t)Stage_idx_tbl[i].ptr)', out)
+    out = RE_CUTSCENE_SKIP.sub('if (1)', out)
+    out = RE_PRIM_TRI_GUARD.sub('tri = m->tri; n = m->n_tri; if (n == 0 || !tri) return;', out)
+    out = RE_PRIM_QUAD_GUARD.sub('quad = m->quad; n = m->n_quad; if (n == 0 || !quad) return;', out)
+    out = RE_SHL_CALL.sub('((void (*)(void *))D_80089820[D_800988F8->id])(D_800988F8)', out)
     return out
 
 

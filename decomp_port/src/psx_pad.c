@@ -92,10 +92,13 @@ void psx_pad_poll(void) {
                 psx |= PAD_START;
             } else if (fr >= 325 && fr <= 332) {
                 psx |= PAD_CROSS;
-            } else if (fr >= 450 && fr <= 456) {
+            } else if (fr >= 490 && fr <= 496) {
                 psx |= PAD_START;
-            } else if (fr >= 500 && fr <= 545) {
+            } else if ((fr >= 640 && fr <= 645) || (fr >= 680 && fr <= 685) || (fr >= 715 && fr <= 720)) {
+                psx |= PAD_CROSS;
+            } else if (fr >= 740 && fr <= 790) {
                 psx |= PAD_UP;
+                if (fr >= 760 && fr <= 764) psx |= PAD_SQUARE;
             }
         }
     }

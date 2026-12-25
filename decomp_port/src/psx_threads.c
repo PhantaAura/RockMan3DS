@@ -1,7 +1,10 @@
 #include "psx_mem.h"
 #include "psyq/libapi.h"
 #include "psyq/libsn.h"
+#include <stdio.h>
 #include <string.h>
+#include <dirent.h>
+#include <sys/stat.h>
 
 extern void psx_ctx_switch(uint32_t **old_sp_out, uint32_t *new_sp);
 
@@ -114,33 +117,218 @@ void EnterCriticalSection(void) {}
 void ExitCriticalSection(void) {}
 void FlushCache(void) {}
 
-/* Events (mainly memory card + exception event) */
-static u_long g_next_event = 0xF1000001u;
-long OpenEvent(u_long desc, long spec, long mode, EVENT_FUNC func) {
-    (void)desc; (void)spec; (void)mode; (void)func;
-    return (long)(g_next_event++);
-}
-long EnableEvent(u_long event) { (void)event; return 1; }
-long TestEvent(u_long event) { (void)event; return 0; }
+/* --- PS1 Event System (SwCARD / HwCARD / etc.) --- */
+#define MAX_PSX_EVENTS 24
+typedef struct {
+    u_long handle;
+    u_long desc;
+    long spec;
+    int enabled;
+    int triggered;
+} PsxEvent;
 
-/* Memory Card stubs (Milestone 1: report no card / clean stubs) */
-void InitCARD(long val) { (void)val; }
-void StartCARD(void) {}
-void _bu_init(void) {}
-long _card_info(long chan) { (void)chan; return 0; }
-long _card_load(long chan) { (void)chan; return 0; }
-long _card_clear(long chan) { (void)chan; return 0; }
-long _card_write(long chan, long block, u_char *buf) { (void)chan; (void)block; (void)buf; return 0; }
+static PsxEvent g_events[MAX_PSX_EVENTS];
+static int g_event_count = 0;
+
+static void trigger_events(u_long desc, long spec) {
+    for (int i = 0; i < g_event_count; i++) {
+        if (g_events[i].desc == desc && g_events[i].spec == spec && g_events[i].enabled) {
+            g_events[i].triggered = 1;
+        }
+    }
+}
+
+static void clear_events(u_long desc) {
+    for (int i = 0; i < g_event_count; i++) {
+        if (g_events[i].desc == desc) {
+            g_events[i].triggered = 0;
+        }
+    }
+}
+
+long OpenEvent(u_long desc, long spec, long mode, EVENT_FUNC func) {
+    (void)mode; (void)func;
+    if (g_event_count >= MAX_PSX_EVENTS) return -1;
+    PsxEvent *e = &g_events[g_event_count];
+    e->handle = 0xF1000001u + (u_long)g_event_count;
+    e->desc = desc;
+    e->spec = spec;
+    e->enabled = 0;
+    e->triggered = 0;
+    g_event_count++;
+    return (long)e->handle;
+}
+
+long EnableEvent(u_long event) {
+    for (int i = 0; i < g_event_count; i++) {
+        if (g_events[i].handle == event) {
+            g_events[i].enabled = 1;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+long TestEvent(u_long event) {
+    for (int i = 0; i < g_event_count; i++) {
+        if (g_events[i].handle == event) {
+            if (g_events[i].triggered) {
+                g_events[i].triggered = 0;
+                return 1;
+            }
+            return 0;
+        }
+    }
+    return 0;
+}
+
+/* --- SD-backed PS1 Memory Card (Slot 1 = sdmc:/3ds/Legends3DSDecomp/saves) --- */
+static const char *kSaveDir = "sdmc:/3ds/Legends3DSDecomp/saves";
+
+static void ensure_save_dir(void) {
+    mkdir(kSaveDir, 0777);
+}
+
+void InitCARD(long val) { (void)val; ensure_save_dir(); }
+void StartCARD(void) { ensure_save_dir(); }
+void _bu_init(void) { ensure_save_dir(); }
+
+long _card_info(long chan) {
+    clear_events(SwCARD);
+    if ((chan & 0xF0) == 0) {
+        trigger_events(SwCARD, EvSpIOE); /* Slot 1 present & ready */
+    } else {
+        trigger_events(SwCARD, EvSpTIMOUT); /* Slot 2 empty */
+    }
+    return 1;
+}
+
+long _card_load(long chan) {
+    clear_events(SwCARD);
+    if ((chan & 0xF0) == 0) trigger_events(SwCARD, EvSpIOE);
+    else trigger_events(SwCARD, EvSpTIMOUT);
+    return 1;
+}
+
+long _card_clear(long chan) {
+    clear_events(HwCARD);
+    if ((chan & 0xF0) == 0) trigger_events(HwCARD, EvSpIOE);
+    else trigger_events(HwCARD, EvSpTIMOUT);
+    return 1;
+}
+
+long _card_write(long chan, long block, u_char *buf) {
+    (void)block; (void)buf;
+    clear_events(HwCARD);
+    if ((chan & 0xF0) == 0) trigger_events(HwCARD, EvSpIOE);
+    else trigger_events(HwCARD, EvSpTIMOUT);
+    return 1;
+}
+
 void _new_card(void) {}
 
-/* BIOS memory-card file & host PC stubs (renamed from open/close/read/write so newlib stdio/sdmc works) */
-struct DIRENTRY *firstfile(char *name, struct DIRENTRY *dir) { (void)name; (void)dir; return NULL; }
-struct DIRENTRY *nextfile(struct DIRENTRY *dir) { (void)dir; return NULL; }
-long psx_mc_open(char *devname, int flag) { (void)devname; (void)flag; return -1; }
-int psx_mc_close(int fd) { (void)fd; return 0; }
-long psx_mc_read(long fd, void *buf, long n) { (void)fd; (void)buf; (void)n; return -1; }
-int psx_mc_write(int fd, char *buf, int n) { (void)fd; (void)buf; (void)n; return -1; }
-long psx_mc_format(char *fs) { (void)fs; return 0; }
+static DIR *g_mc_dir = NULL;
+
+static int mc_make_sd_path(const char *psx_devname, char *out, size_t out_sz) {
+    if (!psx_devname) return 0;
+    const char *colon = strchr(psx_devname, ':');
+    /* Only Slot 1 (bu00:) is backed by SD saves */
+    if (colon && strncmp(psx_devname, "bu00", 4) != 0) return 0;
+    const char *base = colon ? (colon + 1) : psx_devname;
+    while (*base == '/' || *base == '\\') base++;
+    if (!*base) return 0;
+    snprintf(out, out_sz, "%s/%s", kSaveDir, base);
+    return 1;
+}
+
+struct DIRENTRY *nextfile(struct DIRENTRY *dir) {
+    if (!g_mc_dir || !dir) return NULL;
+    struct dirent *de;
+    while ((de = readdir(g_mc_dir)) != NULL) {
+        if (de->d_name[0] == '.') continue;
+        char full[320];
+        snprintf(full, sizeof(full), "%s/%s", kSaveDir, de->d_name);
+        struct stat st;
+        if (stat(full, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        memset(dir, 0, sizeof(*dir));
+        strncpy(dir->name, de->d_name, sizeof(dir->name) - 1);
+        long sz = (long)st.st_size;
+        if (sz < 8192) sz = 8192;
+        dir->size = ((sz + 8191) / 8192) * 8192;
+        return dir;
+    }
+    closedir(g_mc_dir);
+    g_mc_dir = NULL;
+    return NULL;
+}
+
+struct DIRENTRY *firstfile(char *name, struct DIRENTRY *dir) {
+    if (g_mc_dir) { closedir(g_mc_dir); g_mc_dir = NULL; }
+    if (!name || !dir) return NULL;
+    if (strncmp(name, "bu00", 4) != 0) return NULL;
+    ensure_save_dir();
+    g_mc_dir = opendir(kSaveDir);
+    if (!g_mc_dir) return NULL;
+    return nextfile(dir);
+}
+
+#define MAX_MC_FDS 8
+static FILE *g_mc_fds[MAX_MC_FDS];
+
+long psx_mc_open(char *devname, int flag) {
+    char path[320];
+    if (!mc_make_sd_path(devname, path, sizeof(path))) return -1;
+    ensure_save_dir();
+
+    int slot = -1;
+    for (int i = 0; i < MAX_MC_FDS; i++) {
+        if (!g_mc_fds[i]) { slot = i; break; }
+    }
+    if (slot < 0) return -1;
+
+    FILE *fp = NULL;
+    if (flag & O_CREAT) {
+        fp = fopen(path, "wb");
+    } else if (flag & O_WRONLY) {
+        fp = fopen(path, "r+b");
+        if (!fp) fp = fopen(path, "wb");
+    } else {
+        fp = fopen(path, "rb");
+    }
+    if (!fp) return -1;
+    g_mc_fds[slot] = fp;
+    psx_logf("MC open fd=%d path=%s flag=0x%X", slot + 10, path, flag);
+    return (long)(slot + 10);
+}
+
+int psx_mc_close(int fd) {
+    int slot = fd - 10;
+    if (slot < 0 || slot >= MAX_MC_FDS || !g_mc_fds[slot]) return -1;
+    fclose(g_mc_fds[slot]);
+    g_mc_fds[slot] = NULL;
+    return 0;
+}
+
+long psx_mc_read(long fd, void *buf, long n) {
+    int slot = (int)fd - 10;
+    if (slot < 0 || slot >= MAX_MC_FDS || !g_mc_fds[slot] || !buf || n < 0) return -1;
+    size_t got = fread(buf, 1, (size_t)n, g_mc_fds[slot]);
+    return (long)got;
+}
+
+int psx_mc_write(int fd, char *buf, int n) {
+    int slot = fd - 10;
+    if (slot < 0 || slot >= MAX_MC_FDS || !g_mc_fds[slot] || !buf || n < 0) return -1;
+    size_t put = fwrite(buf, 1, (size_t)n, g_mc_fds[slot]);
+    fflush(g_mc_fds[slot]);
+    return (int)put;
+}
+
+long psx_mc_format(char *fs) {
+    (void)fs;
+    ensure_save_dir();
+    return 1;
+}
 
 int PCopen(char *name, int flags, int perms) { (void)name; (void)flags; (void)perms; return -1; }
 int PCread(int fd, char *buff, int len) { (void)fd; (void)buff; (void)len; return -1; }

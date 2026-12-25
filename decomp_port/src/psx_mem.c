@@ -69,18 +69,18 @@ static const PsxOverlayDesc *find_overlay_for_stage(int stage_no) {
     return NULL;
 }
 
-/* Trampoline installed in D_80089714[0..30].
- * Called by scene.c:func_8001F23C right after STxx.BIN finishes loading into 0x80100000! */
-static void psx_overlay_bootstrap_trampoline(void) {
-    int stage_no = (int)Game_work.stage_no;
-    const PsxOverlayDesc *ovl = find_overlay_for_stage(stage_no);
-    if (!ovl) {
-        psx_logf("OVL: stage %d loaded, no compiled overlay yet (stubbed)", stage_no);
-        return;
-    }
+typedef void (*PsxShlEntryFn)(void *wp);
+static PsxShlEntryFn g_active_shl_entry = NULL;
 
+static void psx_shl_overlay_trampoline(void *wp) {
+    if (g_active_shl_entry) {
+        g_active_shl_entry(wp);
+    }
+}
+
+static void relocate_overlay_data(const PsxOverlayDesc *ovl, uint32_t text_start, uint32_t text_end,
+                                  uint32_t *out_fn, uint32_t *out_cvar, uint32_t *out_ram) {
     uint32_t fn_relocs = 0, ram_relocs = 0, cvar_relocs = 0;
-    /* 1. Relocate the overlay's own .data section in g_psx_ram */
     for (uint32_t v = ovl->data_vram_start; v + 4 <= ovl->data_vram_end; v += 4) {
         uint8_t *slot = g_psx_ram + (v & 0x001FFFFFu);
         uint32_t w;
@@ -111,15 +111,74 @@ static void psx_overlay_bootstrap_trampoline(void) {
             cvar_relocs++;
             continue;
         }
-        /* Overlay/PS1 RAM data pointer (exclude overlay .text 0x80100030..data_vram_start)? */
+        /* Valid PS1 RAM data pointer (excluding ROCK_NEO .text and this overlay's .text)? */
         if ((w >= 0x80010000u && w < 0x800114B8u) ||
-            (w >= 0x800806C4u && w < 0x80100000u) ||
-            (w >= ovl->data_vram_start && w < 0x80200000u)) {
+            (w >= 0x800806C4u && w < 0x80200000u && !(w >= text_start && w < text_end))) {
             uint32_t nw = (uint32_t)(uintptr_t)(g_psx_ram + (w & 0x001FFFFFu));
             memcpy(slot, &nw, 4);
             ram_relocs++;
         }
     }
+    if (out_fn) *out_fn = fn_relocs;
+    if (out_cvar) *out_cvar = cvar_relocs;
+    if (out_ram) *out_ram = ram_relocs;
+}
+
+static void psx_activate_r3_sup(void) {
+    const PsxOverlayDesc *ovl = find_overlay_for_stage(100);
+    if (!ovl) return;
+    uint32_t fn = 0, cvar = 0, ram = 0;
+    relocate_overlay_data(ovl, 0x801D8000u, ovl->data_vram_start, &fn, &cvar, &ram);
+    psx_logf("OVL activate %s (0x801D8000): fn=%u cvar=%u ram=%u",
+             ovl->name, (unsigned)fn, (unsigned)cvar, (unsigned)ram);
+}
+
+static void psx_activate_r3_shl(uint32_t id_word) {
+    int key = 100 + (int)id_word;
+    const PsxOverlayDesc *ovl = find_overlay_for_stage(key);
+    if (!ovl) {
+        psx_logf("OVL WARN: unknown special weapon header id=0x%X", (unsigned)id_word);
+        g_active_shl_entry = NULL;
+        return;
+    }
+    uint32_t fn = 0, cvar = 0, ram = 0;
+    relocate_overlay_data(ovl, 0x800D8800u, ovl->data_vram_start, &fn, &cvar, &ram);
+    g_active_shl_entry = (PsxShlEntryFn)bsearch_reloc(ovl->func_map, ovl->func_map_count, 0x800D8804u);
+    psx_logf("OVL activate %s (id=0x%X): fn=%u cvar=%u ram=%u entry=%p",
+             ovl->name, (unsigned)id_word, (unsigned)fn, (unsigned)cvar, (unsigned)ram,
+             (void *)(uintptr_t)g_active_shl_entry);
+}
+
+/* Direct C entrypoints called by ROCK_NEO.EXE game.c into r3_sup (SUPPORT.BIN / SUPPORT2.BIN) */
+void func_801D8130(void) {
+    const PsxOverlayDesc *ovl = find_overlay_for_stage(100);
+    if (!ovl) return;
+    typedef void (*SupInitFn)(void);
+    SupInitFn fn = (SupInitFn)bsearch_reloc(ovl->func_map, ovl->func_map_count, 0x801D8130u);
+    if (fn) fn();
+}
+
+int func_801D816C(void) {
+    const PsxOverlayDesc *ovl = find_overlay_for_stage(100);
+    if (!ovl) return 0;
+    typedef int16_t (*SupUpdFn)(void);
+    SupUpdFn fn = (SupUpdFn)bsearch_reloc(ovl->func_map, ovl->func_map_count, 0x801D816Cu);
+    return fn ? (int)fn() : 0;
+}
+
+/* Trampoline installed in D_80089714[0..30].
+ * Called by scene.c:func_8001F23C right after STxx.BIN finishes loading into 0x80100000! */
+static void psx_overlay_bootstrap_trampoline(void) {
+    int stage_no = (int)Game_work.stage_no;
+    const PsxOverlayDesc *ovl = find_overlay_for_stage(stage_no);
+    if (!ovl) {
+        psx_logf("OVL: stage %d loaded, no compiled overlay yet (stubbed)", stage_no);
+        return;
+    }
+
+    uint32_t fn_relocs = 0, ram_relocs = 0, cvar_relocs = 0;
+    /* 1. Relocate the overlay's own .data section in g_psx_ram */
+    relocate_overlay_data(ovl, 0x80100000u, ovl->data_vram_start, &fn_relocs, &cvar_relocs, &ram_relocs);
 
     /* 2. Patch ROCK_NEO's dispatch tables for this stage */
     if (stage_no >= 0 && stage_no < 31) {
@@ -174,8 +233,19 @@ void psx_comb_data_finish(void) {
     g_comb_size = 0;
 
     if (dest < 0x80010000u || dest >= 0x80200000u || sz < 4) return;
-    /* Skip executable overlays (handled by overlay loader) and message text files */
-    if (dest == 0x80100000u || dest == 0x800D8800u || dest == 0x801D8000u || dest == 0x80153000u) {
+    /* Activate support / special-weapon overlays when CD_COMB_DATA finishes loading them */
+    if (dest == 0x801D8000u) {
+        psx_activate_r3_sup();
+        return;
+    }
+    if (dest == 0x800D8800u) {
+        uint32_t id_word = 0;
+        memcpy(&id_word, g_psx_ram + 0x0D8800u, 4);
+        psx_activate_r3_shl(id_word);
+        return;
+    }
+    /* Skip stage executable overlays (activated by bootstrap trampoline) and message text files */
+    if (dest == 0x80100000u || dest == 0x80153000u) {
         return;
     }
 
@@ -228,7 +298,15 @@ static void relocate_range(uint32_t vram_start, uint32_t vram_end, PsxRelocStats
             continue;
         }
 
-        /* 3. Overlay function pointer inside stage/scene dispatch tables? */
+        /* 3. Special-weapon overlay entrypoint (0x800D8804 in D_80089820[0x82..0x8D]) */
+        if (w == 0x800D8804u) {
+            uint32_t nw = (uint32_t)(uintptr_t)&psx_shl_overlay_trampoline;
+            memcpy(slot, &nw, 4);
+            if (st) st->func_relocs++;
+            continue;
+        }
+
+        /* 4. Overlay function pointer inside stage/scene dispatch tables? */
         if (is_overlay_func_table_vram(v) && w >= 0x80100000u && w < 0x80140000u) {
             uint32_t nw;
             if (v >= 0x80089714u && v < 0x80089790u) {
