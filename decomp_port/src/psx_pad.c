@@ -240,7 +240,14 @@ void psx_pad_poll(void) {
         }
     }
 
-    /* Data Anywhere QoL: launch Capcom's official Save Screen (Game routine 6) without healing */
+    /* Data Anywhere QoL: launch Capcom's official Save Screen (Game routine 6) without healing,
+     * and kill the orphaned Save Screen Moji text tasks the moment routine 6 returns to gameplay! */
+    static int s_data_anywhere_active = 0;
+    if (s_data_anywhere_active && Game_work.routine_0 != 6) {
+        MojiTaskKill();
+        s_data_anywhere_active = 0;
+        psx_logf("DATA ANYWHERE: closed Save Screen cleanly");
+    }
     if (g_3ds_data_save_req) {
         g_3ds_data_save_req = 0;
         if (Game_work.routine_0 == 3 && Game_work.routine_1 == 2 &&
@@ -250,6 +257,7 @@ void psx_pad_poll(void) {
             func_800665E8();
             Game_work.routine_0 = 6;
             Game_work.routine_1 = 0;
+            s_data_anywhere_active = 1;
         }
     }
 

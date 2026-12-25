@@ -14,6 +14,9 @@ extern void psx_cd_tick(void);
 extern void psx_snd_tick_60hz(void);
 extern void psx_snd_get_stats(uint32_t *sfx, uint32_t *seq_notes, uint32_t *xa_secs);
 extern void SsQuit(void);
+extern u_long D_800A4D40[2][0x1000];
+extern u_long D_8009BF88[2][0x200];
+extern u_long D_8009AE48[2][0x200];
 
 #define DISPLAY_TRANSFER_FLAGS \
     (GX_TRANSFER_FLIP_VERT(0) | GX_TRANSFER_OUT_TILED(0) | GX_TRANSFER_RAW_COPY(0) | \
@@ -829,12 +832,14 @@ void DrawOTag(u_long *ot) {
     g_clip_h = (g_draw_env.clip.h > 0 && g_draw_env.clip.h <= 240) ? g_draw_env.clip.h : 240;
     g_cur_stereo_depth = 0.0f;
 
-    /* 3D world OT addresses in g_psx_ram: D_800A4D40[2][0x1000] and player OTs D_8009BF88/D_8009AE48 */
-    uintptr_t ot3d_0 = (uintptr_t)(g_psx_ram + 0x0A4D40u);
-    uintptr_t ot3d_1 = (uintptr_t)(g_psx_ram + 0x0A8D40u);
-    uintptr_t ot3d_end = (uintptr_t)(g_psx_ram + 0x0ACD40u);
-    uintptr_t otpl_lo = (uintptr_t)(g_psx_ram + 0x09AE48u);
-    uintptr_t otpl_hi = (uintptr_t)(g_psx_ram + 0x09CF88u);
+    /* Real ELF .bss addresses of 3D world OT (D_800A4D40) and player OTs (D_8009BF88/D_8009AE48) */
+    uintptr_t ot3d_0   = (uintptr_t)&D_800A4D40[0][0];
+    uintptr_t ot3d_1   = (uintptr_t)&D_800A4D40[1][0];
+    uintptr_t ot3d_end = (uintptr_t)&D_800A4D40[2][0];
+    uintptr_t otpl0_lo = (uintptr_t)&D_8009BF88[0][0];
+    uintptr_t otpl0_hi = (uintptr_t)&D_8009BF88[2][0];
+    uintptr_t otpl1_lo = (uintptr_t)&D_8009AE48[0][0];
+    uintptr_t otpl1_hi = (uintptr_t)&D_8009AE48[2][0];
 
     while (cur != 0x00FFFFFFu && cur != 0 && guard < 65536) {
         guard++;
@@ -844,10 +849,12 @@ void DrawOTag(u_long *ot) {
         if (len == 0) {
             if (cur >= ot3d_0 && cur < ot3d_end) {
                 uint32_t ot_z = (uint32_t)(((cur >= ot3d_1) ? (cur - ot3d_1) : (cur - ot3d_0)) >> 2);
-                float norm = (float)ot_z / 1600.0f;
-                if (norm > 1.0f) norm = 1.0f;
-                g_cur_stereo_depth = (norm - 0.14f) * 8.5f;
-            } else if (!(cur >= otpl_lo && cur < otpl_hi)) {
+                /* Perspective-calibrated 3DS stereo depth:
+                 * ot_z ~135 (Mega Man) = 0.0px focal plane; near <135 pops out (-1.5..-2.7px);
+                 * mid/far 300..3500 recedes smoothly into screen (+2..+7.5px). */
+                float norm = 1.0f - 1.0f / (1.0f + (float)ot_z * 0.0025f);
+                g_cur_stereo_depth = (norm - 0.25f) * 11.0f;
+            } else if (!((cur >= otpl0_lo && cur < otpl0_hi) || (cur >= otpl1_lo && cur < otpl1_hi))) {
                 /* 2D HUD / menus / dialogue buckets stay locked at screen depth 0.0 */
                 g_cur_stereo_depth = 0.0f;
             }
