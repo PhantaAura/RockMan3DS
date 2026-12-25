@@ -362,10 +362,11 @@ int catan(int a) {
 }
 
 long ratan2(long y, long x) {
-    /* PsyQ ratan2(y, x) returns angle in 0..4095 (note libgte.h param names x,y -> standard PsyQ is (y,x)) */
+    /* PsyQ ratan2(y, x) returns signed angle in -2048..2047 (4096 = 360 deg). */
     double rad = atan2((double)y, (double)x);
     long a = (long)lround(rad * (4096.0 / (2.0 * M_PI)));
-    return a & 0xFFF;
+    if (a == 2048) a = -2048;
+    return a;
 }
 
 static void mat_mul(const MATRIX *a, const MATRIX *b, MATRIX *out) {

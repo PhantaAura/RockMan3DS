@@ -450,7 +450,11 @@ uint16_t psx_botui_handle_touch(int held, int down, int tx, int ty) {
             psx |= PAD_L2;
             break;
         case BTN_R2:
-            psx |= PAD_R2;
+            if (g_3ds_lockon_toggle && can_call_data_now()) {
+                if (down) g_3ds_lockon_latched = !g_3ds_lockon_latched;
+            } else {
+                psx |= PAD_R2;
+            }
             break;
         case BTN_MENU:
             psx |= PAD_START;
@@ -669,9 +673,15 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
         draw_text_centered(44,  193, 1.0f, "L2 LOOK", 230, 245, 255);
         draw_text_centered(44,  205, 1.0f, "HOLD", 140, 205, 255);
 
-        draw_bevel_panel(85,  184, 72, 34, 24, 56, 112, 14, 34, 72, 98, 182, 245, g_pressed_btn == BTN_R2);
-        draw_text_centered(121, 193, 1.0f, "R2 CNTR", 230, 245, 255);
-        draw_text_centered(121, 205, 1.0f, "HOLD", 140, 205, 255);
+        if (g_3ds_lockon_latched) {
+            draw_bevel_panel(85,  184, 72, 34, 24, 118, 96, 14, 72, 58, 96, 250, 185, g_pressed_btn == BTN_R2);
+            draw_text_centered(121, 193, 1.0f, "R2 LOCK", 240, 255, 245);
+            draw_text_centered(121, 205, 1.0f, "LOCKED", 130, 255, 190);
+        } else {
+            draw_bevel_panel(85,  184, 72, 34, 24, 56, 112, 14, 34, 72, 98, 182, 245, g_pressed_btn == BTN_R2);
+            draw_text_centered(121, 193, 1.0f, "R2 LOCK", 230, 245, 255);
+            draw_text_centered(121, 205, 1.0f, g_3ds_lockon_toggle ? "TAP" : "HOLD", 140, 205, 255);
+        }
 
         draw_bevel_panel(163, 184, 72, 34, 34, 68, 132, 18, 40, 84, 120, 204, 255, g_pressed_btn == BTN_MENU);
         draw_text_centered(199, 193, 1.0f, "MENU", 255, 245, 205);

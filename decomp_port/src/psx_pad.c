@@ -73,7 +73,10 @@ static int in_free_gameplay(void) {
             Game_work.routine_1 == 2 &&
             Scene_work.unk00 == 0 &&
             Moji_flag == 0 &&
-            D_80098910.active_0 == 0);
+            D_80098910.active_0 == 0 &&
+            Player_work[0].routine_0 == 1 &&
+            Player_work[0].routine_1 <= 8 &&
+            !(Player_work[0].flags_BD & 0x60));
 }
 
 void psx_pad_poll(void) {
@@ -113,17 +116,19 @@ void psx_pad_poll(void) {
     if (k & KEY_SELECT) psx |= PAD_SELECT;
     if (k & KEY_START)  psx |= PAD_START;
 
-    /* Shoulders + New 3DS C-Stick / Old 3DS Circle Pad Pro camera controls + Lock-On Toggle */
+    /* Shoulders + New 3DS C-Stick / Old 3DS Circle Pad Pro camera controls + Lock-On Toggle.
+     * In Mega Man Legends default Type A controls:
+     *   L1/R1 = Turn Left/Right, L2 = First-Person Look/Aim, R2 = Lock-On! */
     if ((k & KEY_L) || cstick.dx < -24) psx |= PAD_L1;
+    if ((k & KEY_R) || cstick.dx >  24) psx |= PAD_R1;
+    if ((k & KEY_ZL) || cstick.dy > 36) psx |= PAD_L2;
     if (g_3ds_lockon_toggle && in_free_gameplay()) {
-        if (kdown & KEY_R) g_3ds_lockon_latched = !g_3ds_lockon_latched;
-        if (g_3ds_lockon_latched || cstick.dx > 24) psx |= PAD_R1;
+        if (kdown & KEY_ZR) g_3ds_lockon_latched = !g_3ds_lockon_latched;
+        if (g_3ds_lockon_latched || cstick.dy < -36) psx |= PAD_R2;
     } else {
         g_3ds_lockon_latched = 0;
-        if ((k & KEY_R) || cstick.dx > 24) psx |= PAD_R1;
+        if ((k & KEY_ZR) || cstick.dy < -36) psx |= PAD_R2;
     }
-    if ((k & KEY_ZL) || cstick.dy >  36) psx |= PAD_L2;
-    if ((k & KEY_ZR) || cstick.dy < -36) psx |= PAD_R2;
 
     if (k & KEY_X) psx |= PAD_TRIANGLE;
     if (k & KEY_A) psx |= PAD_CIRCLE;
@@ -136,12 +141,22 @@ void psx_pad_poll(void) {
     if (k & KEY_DRIGHT) psx |= PAD_RIGHT;
     if (k & KEY_DLEFT)  psx |= PAD_LEFT;
 
-    /* Circle Pad: Smooth Camera-Relative 8-Way / 360 Analog Movement during free gameplay! */
+    /* Interactive Mega Man Legends Bottom-Screen UI touch handling (before Circle Pad so R2 LOCK applies same frame) */
+    psx |= psx_botui_handle_touch((k & KEY_TOUCH) != 0, (kdown & KEY_TOUCH) != 0, touch.px, touch.py);
+    if (g_3ds_lockon_toggle && in_free_gameplay()) {
+        if (g_3ds_lockon_latched) psx |= PAD_R2;
+    } else {
+        g_3ds_lockon_latched = 0;
+    }
+
+    /* Circle Pad: Smooth Camera-Relative 8-Way / 360 Analog Movement during free gameplay!
+     * Disabled while Lock-On (PAD_R2) is active so Mega Man strafes around the locked target. */
     int cpad_mag2 = (int)cpad.dx * (int)cpad.dx + (int)cpad.dy * (int)cpad.dy;
-    if (g_3ds_modern_move && in_free_gameplay() && !(psx & PAD_R1)) {
+    if (g_3ds_modern_move && in_free_gameplay() && !(psx & PAD_R2)) {
         if (cpad_mag2 > (30 * 30)) {
             int cam_fwd = ((int)D_800A3958.work.ang.vy + 0x800) & 0xFFF;
-            double rad = atan2(-(double)cpad.dx, (double)cpad.dy);
+            /* In player.c (func_80042154), turning RIGHT increases ang.vy (+), LEFT decreases (-). */
+            double rad = atan2((double)cpad.dx, (double)cpad.dy);
             int stick_off = (int)lround(rad * (4096.0 / (2.0 * M_PI)));
             int desired = (cam_fwd + stick_off) & 0xFFF;
             int cur_ang = Player_work[0].ang.vy & 0xFFF;
@@ -160,9 +175,6 @@ void psx_pad_poll(void) {
         if (cpad.dx >  28) psx |= PAD_RIGHT;
         if (cpad.dx < -28) psx |= PAD_LEFT;
     }
-
-    /* Interactive Mega Man Legends Bottom-Screen UI touch handling */
-    psx |= psx_botui_handle_touch((k & KEY_TOUCH) != 0, (kdown & KEY_TOUCH) != 0, touch.px, touch.py);
 
     /* Quick-Swap Special Weapon QoL: tap ARM bar to equip/unequip developed special weapon live */
     if (g_3ds_swap_arm_req) {

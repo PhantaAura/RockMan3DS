@@ -236,8 +236,9 @@ static void mark_vram_rect_dirty(int x0, int y0, int w, int h) {
     }
     int py0 = (y0 & 511) >> 8;
     int py1 = ((y0 + h - 1) & 511) >> 8;
-    for (int py = py0; py <= py1; py++) {
-        int r = py & 1;
+    int rows = (py0 <= py1) ? (py1 - py0 + 1) : 2;
+    for (int i = 0; i < rows; i++) {
+        int r = (py0 + i) & 1;
         if (px0 <= px1) {
             for (int px = px0; px <= px1; px++) g_page_gen[r][px & 15]++;
         } else {
@@ -310,8 +311,9 @@ int LoadImage(RECT *recp, u_long *p) {
         int px1 = ((x0 + w - 1) & 1023) >> 6;
         int py0 = (y0 & 511) >> 8;
         int py1 = ((y0 + h - 1) & 511) >> 8;
-        for (int py = py0; py <= py1; py++) {
-            int r = py & 1;
+        int rows = (py0 <= py1) ? (py1 - py0 + 1) : 2;
+        for (int i = 0; i < rows; i++) {
+            int r = (py0 + i) & 1;
             if (px0 <= px1) {
                 for (int px = px0; px <= px1; px++) g_page_gen[r][px & 15]++;
             } else {
@@ -739,7 +741,7 @@ void DrawOTag(u_long *ot) {
     uintptr_t otpl_lo = (uintptr_t)(g_psx_ram + 0x09AE48u);
     uintptr_t otpl_hi = (uintptr_t)(g_psx_ram + 0x09CF88u);
 
-    while (cur != 0x00FFFFFFu && cur != 0 && guard < 16384) {
+    while (cur != 0x00FFFFFFu && cur != 0 && guard < 65536) {
         guard++;
         const P_TAG *tag = (const P_TAG *)cur;
         uint32_t len = tag->len;
@@ -1024,12 +1026,15 @@ void DrawOTag(u_long *ot) {
                             set_opaque_blend();
                             C3D_DrawArrays(GPU_TRIANGLES, (int)b->first_vert, (int)b->vert_count);
                         } else {
+                            /* Keep exact 0x00/0x80/0xFF STP alpha thresholds during semi-transparent pass */
+                            if (g_3ds_smooth_tex) C3D_TexSetFilter(&g_tex_cache[b->tex_slot].tex, GPU_NEAREST, GPU_NEAREST);
                             C3D_AlphaTest(true, GPU_GREATER, 128);
                             set_opaque_blend();
                             C3D_DrawArrays(GPU_TRIANGLES, (int)b->first_vert, (int)b->vert_count);
                             C3D_AlphaTest(true, GPU_EQUAL, 128);
                             apply_abr_blend(b->abr);
                             C3D_DrawArrays(GPU_TRIANGLES, (int)b->first_vert, (int)b->vert_count);
+                            if (g_3ds_smooth_tex) C3D_TexSetFilter(&g_tex_cache[b->tex_slot].tex, GPU_LINEAR, GPU_LINEAR);
                         }
                     } else {
                         C3D_TexEnvSrc(env, C3D_Both, GPU_PRIMARY_COLOR, 0, 0);

@@ -671,9 +671,9 @@ int psx_xa_pump(int32_t *out_lba) {
         if (g_xa_bufs[s].status == NDSP_WBUF_QUEUED || g_xa_bufs[s].status == NDSP_WBUF_PLAYING) {
             continue;
         }
-        /* Scan forward for next matching (file, chan) XA audio sector */
+        /* Scan forward for next matching (file, chan) XA audio sector (up to 32-ch interleave) */
         int found = 0;
-        for (int tries = 0; tries < 32 && g_xa_cur_lba < g_xa_end_lba; tries++) {
+        for (int tries = 0; tries < 64 && g_xa_cur_lba < g_xa_end_lba; tries++) {
             long off = (long)(g_xa_cur_lba - g_xa_base_lba) * (long)XA_SECTOR_BYTES;
             g_xa_cur_lba++;
             if (fseek(g_xa_fp, off, SEEK_SET) != 0) break;
@@ -975,7 +975,15 @@ short SsIsEos(short access_num, short seq_num) {
 }
 
 short SsVabOpenHeadSticky(u_char *addr, short vabid, u_long sbaddr) {
-    short id = (vabid >= 0 && vabid < MAX_VAB_SLOTS) ? vabid : 0;
+    short id = -1;
+    if (vabid >= 0 && vabid < MAX_VAB_SLOTS) {
+        id = vabid;
+    } else {
+        for (short i = 0; i < MAX_VAB_SLOTS; i++) {
+            if (!g_vabs[i].in_use) { id = i; break; }
+        }
+        if (id < 0) id = 0;
+    }
     VabSlot *vb = &g_vabs[id];
     if (vb->tones) { free(vb->tones); vb->tones = NULL; }
     memset(vb, 0, sizeof(*vb));

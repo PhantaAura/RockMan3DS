@@ -166,6 +166,15 @@ int func_801D816C(void) {
     return fn ? (int)fn() : 0;
 }
 
+/* Direct C entrypoint called by ROCK_NEO.EXE code_800680BC.c into r3_st18 (Stage 0x18) */
+void func_80101D94(void) {
+    const PsxOverlayDesc *ovl = find_overlay_for_stage(0x18);
+    if (!ovl) return;
+    typedef void (*St18Fn)(void);
+    St18Fn fn = (St18Fn)bsearch_reloc(ovl->func_map, ovl->func_map_count, 0x80101D94u);
+    if (fn) fn();
+}
+
 /* Trampoline installed in D_80089714[0..30].
  * Called by scene.c:func_8001F23C right after STxx.BIN finishes loading into 0x80100000! */
 static void psx_overlay_bootstrap_trampoline(void) {

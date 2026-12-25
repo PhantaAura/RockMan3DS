@@ -49,9 +49,5 @@ void func_8001782C(uint32 *mask, uint32 *dst) {
 void Stack_to_scratch(void) {}
 void Stack_restore(void) {}
 
-/* Overlay / shell entry points called from ROCK_NEO.EXE (Milestone 1 stubs) */
-#define STUB_ONCE(name) \
-    do { static int logged = 0; if (!logged) { logged = 1; psx_logf("STUB called: " #name); } } while (0)
-
-void func_80101D94(void) { STUB_ONCE(func_80101D94); }
-/* r3_sup entrypoints (func_801D8130, func_801D816C) are now natively implemented in psx_mem.c */
+/* All cross-overlay entrypoints (r3_sup: func_801D8130/func_801D816C, r3_st18: func_80101D94)
+ * are natively dispatched in psx_mem.c. */
