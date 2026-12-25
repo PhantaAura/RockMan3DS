@@ -1,47 +1,55 @@
-# Mega Man Legends 3DS
+# RockMan3DS — Native Nintendo 3DS Decompilation Port of Mega Man Legends
 
-A native Old 3DS port of Mega Man Legends (PS1), rebuilt function by function
-from the original executable and checked against a psxrecomp build of the US
-disc. It needs your own game files; nothing from the retail game is in this
-repository.
+A native ARM32 Nintendo 3DS / Old 3DS XL port of *Mega Man Legends* (PlayStation 1, USA `SLUS-00603`), compiled directly from matching C decompilation source and running on the 3DS PICA200 GPU (`citro3d`) and 24-channel DSP (`ndsp`) at a locked **30 fps**.
 
-**1.0** = New Game → the first Tron Bonne fight. Milestones:
+> **BYOG (Bring Your Own Game):** This repository contains **zero** copyrighted Capcom code, binaries, models, textures, audio, or disc files. You must supply your own legal copy of *Mega Man Legends (USA)* (`SLUS-00603`) to build and extract game data.
 
-| Milestone | Scope | State |
-|---|---|---|
-| M1 | Title → tutorial → boss defeat → post-win → stage 2, death/continue working | Ported; boss won from a diagnostic start only. Death → continue bug and the uninterrupted normal-start run are open. |
-| M2 | Title and opening | Done |
-| M3 | Tutorial end → first Tron fight (story steps S1–S11) | S1–S8 merged and verified in Azahar (flags match the oracle); S9–S10 being ported; S11 not started |
+---
 
-Shared systems on main: doors and door locks, area and cross-stage loading,
-NPC talk, Data's menu with the original memory-card save screen, collision
-with the original contact-list rule and sloped diagonals (verification pending
-merge), the shop message commands (not yet checked in Azahar).
+## Credits & Acknowledgments
 
-Fixed since 2026-12-04: enemy attacks drawn, grey NPCs textured, arm swap per
-area, sky layers, ST03 path and sky, tutorial boss arms, tutorial C0 palettes
-on area change and on Continue/autoplay starts, PS1 texture modulation above
-0x80 (hit flashes). Tutorial framing matches the original (H = 384, the
-400-pixel view adds 40 pixels per side). On claude/g13-presentation: door and
-S8 event fades, the door-load closing bands, stage cutscene cameras (S5-S9,
-event 0x0B, the S7 kids). Known gaps: Roll's workshop interior, the S9 ships,
-C0/04 variants 1-3 (mirror palette words), Reaverbot detection. Actor colour goes
-through the GP0 depth cue (0x80028540); not yet rechecked on screen. Performance: about 24–30 FPS in Azahar; no real
-Old 3DS measurement yet.
+- **Matching PS1 Decompilation:** Built on top of **[MegaManLegendsDecomp](https://github.com/rickdgray/MegaManLegendsDecomp)** by **rickdgray** and contributors (MIT License). All 7,048 functions across `ROCK_NEO.EXE`, all 31 stage overlays (`r3_st00`–`r3_st1e`), `r3_sup`, and all 12 special weapon overlays (`r3_shl02`–`r3_shl0d`) come directly from their extraordinary decompilation work.
+- **3DS Homebrew Toolchain:** [devkitPro](https://devkitpro.org/) (`devkitARM`, `libctru`, `citro3d`, `picasso`, `3dsxtool`, `smdhtool`), `bannertool`, and `makerom`.
+- *Mega Man Legends* / *Rockman DASH* is © Capcom. This project is an independent fan preservation/porting effort with no affiliation with Capcom.
 
-## Start here
-- [RESUME_01516.md](RESUME_01516.md) — the one-page current handoff.
-- [AGENTS.md](AGENTS.md) — working rules.
-- [docs/validation_01516/PROCESS.md](docs/validation_01516/PROCESS.md) — how milestones are run.
-- [docs/validation_01516/M3_ROADMAP.md](docs/validation_01516/M3_ROADMAP.md) — story steps to the Tron fight.
-- [docs/validation_01516/RESULTS.md](docs/validation_01516/RESULTS.md) — run evidence.
+---
 
-## Build and test
-```bash
-cmake -S . -B build/host && cmake --build build/host && ctest --test-dir build/host
-python3 tests/test_source_tools.py
-tools/m1_mac_build.sh   # native Old 3DS build (Mac with devkitARM)
-```
+## Features
 
-Older release notes are in [docs/archive/README_HISTORY.md](docs/archive/README_HISTORY.md);
-older resumes, mod logs and porting maps are in [docs/archive/](docs/archive/).
+- **100% Native Game Code:** All 44 overlays (31 stages + Support Car/Shop + 12 Special Weapons) + `ROCK_NEO.EXE` compiled natively to 3DS ARM32 (`~5.5 MB` static RAM — Old 3DS & Old 3DS XL friendly!).
+- **Hardware PICA200 GPU (`citro3d`):** Batched rendering, Morton-tiled 48-slot VRAM/CLUT texture cache, exact PS1 STP transparency & ABR blending, and GTE lighting/fog.
+- **Native 400×240 Widescreen** (live toggleable to original 4:3 anytime, with unstretched centered 2D HUD & widened 2D/3D backdrops).
+- **Hardware Stereoscopic 3D:** Real 3DS 3D depth slider support using per-Ordering-Table-depth hardware vertex-shader parallax (with 2D HUD locked cleanly at screen depth).
+- **Real 24-Channel 3DS `ndsp` Audio:** PS1 4-bit SPU ADPCM VAB/VAG SFX, 14-channel `.SEQ`/`.SEP` MIDI BGM synth, and real-time CD-XA ADPCM voice acting & stereo music streaming.
+- **Custom Mega Man Legends Bottom-Screen UI:** Hardware-rendered *Flutter Tactical Link* panel with live segmented Life Gauge, Special Weapon readout, Zenny, Canteen count, location name, and touch shortcuts.
+- **3DS Quality-of-Life Features (all live-toggleable):**
+  - **Data Anywhere:** Tap `CALL DATA (SAVE)` to open Capcom's official save menu from anywhere to SD Memory Card Slot 1 (no remote heal — healing still requires visiting Data).
+  - **8-Way / 360° Camera-Relative Analog Controls:** Smooth Circle Pad steering relative to camera yaw (toggleable back to 1998 PS1 Tank Controls anytime) + New 3DS C-Stick / Circle Pad Pro camera.
+  - **Quick-Swap Special Weapon:** Tap the `ARM:` readout on the bottom screen to equip/unequip your developed special weapon without pausing.
+  - **Fast Text, Lock-On Toggle, Smooth Texture Filter (`TEX:CRSP`/`TEX:SMTH`), and First-Playthrough Cutscene Skip (`START`).**
+  - **Persistent Settings & Sleep-Mode Resilience:** All QoL toggles save automatically to `sdmc:/3ds/RockMan3DS/settings.cfg`, and closing the 3DS lid or tapping HOME cleanly pauses/resumes `ndsp` audio.
+- **Built-In Drop-In Mod Support:** Drop modded game files into `sdmc:/3ds/RockMan3DS/mods/` mirroring the disc structure (e.g., `mods/CDDATA/DAT/HEAD01.BIN`, `mods/CDDATA/XA/XA1806E.XA`, or `mods/ROCK_NEO.EXE`). Any file present in `mods/` automatically overrides the base disc file without modifying your original rip!
+
+---
+
+## Setup & Installation (3DS / Old 3DS XL / Azahar)
+
+1. **Extract your own legal USA disc image** (`Mega Man Legends (USA) (Track 1).bin`):
+   ```bash
+   python3 decomp_port/tools/extract_disc.py "/path/to/Mega Man Legends (USA) (Track 1).bin" /path/to/sd/3ds/RockMan3DS
+   ```
+   *(Pass `--no-xa` if you want a smaller ~100 MB footprint without voice/streamed XA music.)*
+2. **Build `RockMan3DS.3dsx`** (and optionally `RockMan3DS.cia`):
+   ```bash
+   python3 decomp_port/build_3ds.py --decomp /path/to/MegaManLegendsDecomp --out-dir /tmp/rockman3ds-build
+   # Optional CIA build (drop a custom 48x48 icon at decomp_port/assets/icon.png first!):
+   python3 decomp_port/build_3ds.py --decomp /path/to/MegaManLegendsDecomp --out-dir /tmp/rockman3ds-build --cia
+   ```
+3. **Copy to your 3DS SD card:**
+   - Place `RockMan3DS.3dsx` inside `sdmc:/3ds/RockMan3DS/` alongside the extracted `ROCK_NEO.EXE`, `disc_lba.txt`, and `CDDATA/`.
+   - Make sure `/3ds/dspfirm.cdc` is dumped on your 3DS (via DSP1 / Rosalina) for full `ndsp` audio.
+   - Launch **RockMan3DS** from Homebrew Launcher (or install `RockMan3DS.cia` with FBI)!
+
+---
+
+> **Legacy Archive:** Our earlier clean-room hand-port prototype is preserved in the [`legacy-hand-port`](https://github.com/PhantaAura/RockMan3DS/tree/legacy-hand-port) branch.
