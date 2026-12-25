@@ -111,20 +111,33 @@
   }
 
   async function detectDiscFormat(file) {
-    // Check Mode2/2352 first (sector 16 * 2352 + 24)
+    // 1. MAME CHD v5 CD-ROM (.chd)
+    if (global.RockManCHD && await global.RockManCHD.ChdCdReader.isChd(file)) {
+      const chd = await global.RockManCHD.ChdCdReader.open(file);
+      const sec16 = await chd.readSectorsRaw2352(16, 1);
+      const pvd = sec16.subarray(24, 24 + 2048);
+      if (pvd[1] === 0x43 && pvd[2] === 0x44 && pvd[3] === 0x30 && pvd[4] === 0x30 && pvd[5] === 0x31) {
+        return { sectorSize: 2352, userOffset: 24, isRaw2352: true, isChd: true, chd, pvd };
+      }
+      throw new Error("CHD opened, but Track 1 sector 16 is not ISO-9660 (CD001).");
+    }
+    // 2. Mode2/2352 raw Track 1 .bin (sector 16 * 2352 + 24)
     const m2 = await readSlice(file, 16 * 2352 + 24, 2048);
     if (m2.length >= 6 && m2[1] === 0x43 && m2[2] === 0x44 && m2[3] === 0x30 && m2[4] === 0x30 && m2[5] === 0x31) {
-      return { sectorSize: 2352, userOffset: 24, isRaw2352: true, pvd: m2 };
+      return { sectorSize: 2352, userOffset: 24, isRaw2352: true, isChd: false, chd: null, pvd: m2 };
     }
-    // Fallback: 2048-byte ISO
+    // 3. 2048-byte .iso fallback
     const iso = await readSlice(file, 16 * 2048, 2048);
     if (iso.length >= 6 && iso[1] === 0x43 && iso[2] === 0x44 && iso[3] === 0x30 && iso[4] === 0x30 && iso[5] === 0x31) {
-      return { sectorSize: 2048, userOffset: 0, isRaw2352: false, pvd: iso };
+      return { sectorSize: 2048, userOffset: 0, isRaw2352: false, isChd: false, chd: null, pvd: iso };
     }
     return null;
   }
 
   async function readIsoFile(file, fmt, lba, size) {
+    if (fmt.isChd) {
+      return await fmt.chd.readIsoFile(lba, size);
+    }
     const sectors = Math.ceil(size / 2048);
     if (!fmt.isRaw2352) {
       return await readSlice(file, lba * 2048, size);
@@ -144,8 +157,11 @@
     return out;
   }
 
-  async function readRawSectors(file, lba, size) {
+  async function readRawSectors(file, fmt, lba, size) {
     const sectors = Math.ceil(size / 2048);
+    if (fmt.isChd) {
+      return await fmt.chd.readSectorsRaw2352(lba, sectors);
+    }
     return await readSlice(file, lba * 2352, sectors * 2352);
   }
 
@@ -191,7 +207,7 @@
   async function inspectDisc(file) {
     const fmt = await detectDiscFormat(file);
     if (!fmt) {
-      throw new Error("Not a valid PS1 ISO-9660 disc image (.bin or .iso). Please select Mega Man Legends (USA) (Track 1).bin.");
+      throw new Error("Not a valid PS1 disc image (.chd, .bin, or .iso). Please select Mega Man Legends (USA) .chd or Track 1 .bin.");
     }
     const dv = new DataView(fmt.pvd.buffer, fmt.pvd.byteOffset, fmt.pvd.byteLength);
     const rootLba = dv.getUint32(156 + 2, true);
@@ -271,9 +287,11 @@
     try {
       const disc = await inspectDisc(file);
       currentDisc = disc;
-      const modeNote = disc.fmt.isRaw2352
-        ? "Mode 2 / 2352 raw .bin (full XA voice & music supported)"
-        : "2048-byte .iso (Compact mode only — use raw .bin for XA voices)";
+      const modeNote = disc.fmt.isChd
+        ? `CHD v5 (${disc.fmt.chd.header.compressors.filter(Boolean).join("/")}, full XA voice & music supported)`
+        : disc.fmt.isRaw2352
+          ? "Mode 2 / 2352 raw .bin (full XA voice & music supported)"
+          : "2048-byte .iso (Compact mode only — use .chd or raw .bin for XA voices)";
       setStatus(
         "ok",
         `<strong>Verified: Mega Man Legends (USA · SLUS-00603)</strong><br>` +
@@ -320,7 +338,7 @@
         const f = list[i];
         const isXa = f.rel.toUpperCase().endsWith(".XA");
         const bytes = isXa
-          ? await readRawSectors(currentFile, f.lba, f.size)
+          ? await readRawSectors(currentFile, currentDisc.fmt, f.lba, f.size)
           : await readIsoFile(currentFile, currentDisc.fmt, f.lba, f.size);
         zip.addFile(`3ds/RockMan3DS/${f.rel}`, bytes);
         totalBytes += bytes.byteLength;
@@ -383,7 +401,7 @@
         const f = list[i];
         const isXa = f.rel.toUpperCase().endsWith(".XA");
         const bytes = isXa
-          ? await readRawSectors(currentFile, f.lba, f.size)
+          ? await readRawSectors(currentFile, currentDisc.fmt, f.lba, f.size)
           : await readIsoFile(currentFile, currentDisc.fmt, f.lba, f.size);
 
         const parts = f.rel.split("/");

@@ -33,14 +33,14 @@
         <h2>Extract Your Legal Disc Image (In-Browser)</h2>
       </div>
       <p style="margin-top:0;color:var(--muted);">
-        Drop your own legal <code>Mega Man Legends (USA) (Track 1).bin</code> dump below. Your browser verifies the USA <code>SLUS-00603</code> signature locally and builds the exact <code>sdmc:/3ds/RockMan3DS/</code> folder for your 3DS SD card.
+        Drop your own legal <code>Mega Man Legends (USA).chd</code> or <code>(Track 1).bin</code> dump below. Your browser verifies the USA <code>SLUS-00603</code> signature locally and builds the exact <code>sdmc:/3ds/RockMan3DS/</code> folder for your 3DS SD card.
       </p>
 
-      <div id="dropZone" class="drop-zone" role="button" tabindex="0" aria-label="Select Mega Man Legends Track 1 .bin file">
+      <div id="dropZone" class="drop-zone" role="button" tabindex="0" aria-label="Select Mega Man Legends .chd or Track 1 .bin file">
         <div class="drop-icon">💿</div>
-        <div class="drop-title">Drop <code>Mega Man Legends (USA) (Track 1).bin</code> here</div>
-        <div class="drop-hint">or click to browse · processed 100% locally on your device</div>
-        <input id="fileInput" type="file" accept=".bin,.iso" hidden />
+        <div class="drop-title">Drop <code>Mega Man Legends (USA).chd</code> or <code>(Track 1).bin</code> here</div>
+        <div class="drop-hint">supports .chd (v5), .bin (Mode2/2352), &amp; .iso · processed 100% locally on your device</div>
+        <input id="fileInput" type="file" accept=".chd,.bin,.iso" hidden />
       </div>
 
       <div id="discStatus" class="status-box" hidden></div>
@@ -131,6 +131,7 @@
   </div>
 
   <script src="qr.js"></script>
+  <script src="chd.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
