@@ -10,6 +10,8 @@
 
 extern void psx_pad_poll(void);
 extern void psx_cd_tick(void);
+extern void psx_snd_tick_60hz(void);
+extern void SsQuit(void);
 
 #define DISPLAY_TRANSFER_FLAGS \
     (GX_TRANSFER_FLIP_VERT(0) | GX_TRANSFER_OUT_TILED(0) | GX_TRANSFER_RAW_COPY(0) | \
@@ -157,12 +159,14 @@ uint32_t psx_gpu_frame_count(void) { return g_frame_count; }
 void psx_vsync_wait_step(void) {
     if (!aptMainLoop()) {
         psx_logf("aptMainLoop() false at frame %u; exiting", (unsigned)g_frame_count);
+        SsQuit();
         psx_gpu_shutdown_3ds();
         gfxExit();
         exit(0);
     }
     gspWaitForVBlank();
     g_vsync_ticks++;
+    psx_snd_tick_60hz();
     VSYNC_FUNC cb = g_vsync_cb;
     if (cb) cb();
 }

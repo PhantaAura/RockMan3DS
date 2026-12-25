@@ -33,6 +33,13 @@ static int g_xa_playing = 0;
 static int32_t g_cur_lba = 0;
 static int32_t g_xa_lba = 0;
 static u_char g_cd_mode = 0;
+static uint8_t g_xa_filter_file = 1;
+static uint8_t g_xa_filter_chan = 0;
+
+extern int  psx_xa_start(const char *path, int32_t base_lba, int32_t start_lba, int32_t sectors, uint8_t file_no, uint8_t chan_no);
+extern void psx_xa_stop(void);
+extern void psx_xa_set_vol(int left, int right);
+extern int  psx_xa_pump(int32_t *out_lba);
 
 /* Current sector buffer (12-byte Mode2 header+subheader + 2048-byte user data) */
 static uint8_t g_sec_buf[12 + 2048];
@@ -140,11 +147,14 @@ int CdReset(int mode) {
     g_sync_pending = 0;
     g_reading = 0;
     g_xa_playing = 0;
+    psx_xa_stop();
     return 1;
 }
 
 int CdMix(CdlATV *vol) {
-    (void)vol;
+    if (vol) {
+        psx_xa_set_vol((int)vol->val0, (int)vol->val2);
+    }
     return 1;
 }
 
@@ -183,6 +193,10 @@ static int cd_exec_cmd(u_char com, u_char *param, u_char *result, int blocking) 
             break;
 
         case CdlSetfilter:
+            if (param) {
+                g_xa_filter_file = param[0];
+                g_xa_filter_chan = param[1];
+            }
             if (result) result[0] = stat;
             break;
 
@@ -195,6 +209,7 @@ static int cd_exec_cmd(u_char com, u_char *param, u_char *result, int blocking) 
             if (param) g_cur_lba = CdPosToInt((CdlLOC *)param);
             g_reading = 0;
             g_xa_playing = 0;
+            psx_xa_stop();
             if (result) result[0] = CdlStatStandby;
             if (!blocking) {
                 g_sync_pending = 1;
@@ -207,6 +222,7 @@ static int cd_exec_cmd(u_char com, u_char *param, u_char *result, int blocking) 
             if (param) g_cur_lba = CdPosToInt((CdlLOC *)param);
             g_reading = 1;
             g_xa_playing = 0;
+            psx_xa_stop();
             if (result) result[0] = CdlStatStandby | CdlStatRead;
             break;
 
@@ -215,12 +231,23 @@ static int cd_exec_cmd(u_char com, u_char *param, u_char *result, int blocking) 
             g_reading = 0;
             g_xa_playing = 1;
             g_xa_lba = g_cur_lba;
+            for (int i = 0; i < g_file_count; i++) {
+                if (g_cur_lba >= g_files[i].lba_start &&
+                    g_cur_lba < g_files[i].lba_start + g_files[i].sectors) {
+                    char full[384];
+                    snprintf(full, sizeof(full), "%s/%s", g_base_dir, g_files[i].path);
+                    psx_xa_start(full, g_files[i].lba_start, g_cur_lba,
+                                 g_files[i].sectors, g_xa_filter_file, g_xa_filter_chan);
+                    break;
+                }
+            }
             if (result) result[0] = CdlStatStandby | CdlStatRead;
             break;
 
         case CdlPause:
             g_reading = 0;
             g_xa_playing = 0;
+            psx_xa_stop();
             if (result) result[0] = CdlStatStandby;
             if (!blocking) {
                 /* Defer CdlComplete to psx_cd_tick() so callers that register
@@ -282,9 +309,11 @@ void psx_cd_tick(void) {
         }
     }
 
-    /* 2. Advance XA playback sector (~2.5 sectors per 30fps frame at 1x/2x) */
+    /* 2. Pump real XA ADPCM stream (or advance silent timer if .XA not staged) */
     if (g_xa_playing) {
-        g_xa_lba += 5;
+        if (!psx_xa_pump(&g_xa_lba)) {
+            g_xa_lba += 5;
+        }
     }
 
     /* 3. Deliver up to 8 sectors per frame (<= CD_RING_SLOTS=10) so ring never overflows */
