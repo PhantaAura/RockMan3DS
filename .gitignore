@@ -5,6 +5,7 @@ build_3ds/
 *.3dsx
 *.cia
 *.bnr
+*.cgfx
 *.smdh
 *.elf
 *.map
