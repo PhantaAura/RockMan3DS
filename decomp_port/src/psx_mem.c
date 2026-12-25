@@ -155,6 +155,7 @@ static void psx_overlay_bootstrap_trampoline(void) {
             real_inst();
         }
     }
+    psx_logf("OVL activate %s DONE", ovl->name);
 }
 
 /* --- CD_COMB_DATA runtime relocation for model/map/key chunks --- */

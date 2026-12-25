@@ -1,7 +1,9 @@
 #include <3ds.h>
+#include <citro3d.h>
 #include "psx_mem.h"
 #include "psyq/libgpu.h"
 #include "psyq/libetc.h"
+#include "psx_vshader_shbin.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -9,8 +11,47 @@
 extern void psx_pad_poll(void);
 extern void psx_cd_tick(void);
 
-/* 1 MB PS1 VRAM (1024 x 512 x 16-bit RGB555) */
+#define DISPLAY_TRANSFER_FLAGS \
+    (GX_TRANSFER_FLIP_VERT(0) | GX_TRANSFER_OUT_TILED(0) | GX_TRANSFER_RAW_COPY(0) | \
+     GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB8) | \
+     GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO))
+
+#define MAX_PSX_VERTS   32768
+#define MAX_PSX_BATCHES 4096
+#define TEX_CACHE_SLOTS 48
+
+typedef struct {
+    float x, y;
+    float u, v;
+    uint8_t r, g, b, a;
+} PsxVert;
+
+typedef struct {
+    uint32_t first_vert;
+    uint32_t vert_count;
+    int tex_slot;        /* -1 if untextured */
+    uint8_t raw_tex;
+    uint8_t semi;
+    uint8_t abr;
+    uint8_t _pad;
+    int16_t clip_x, clip_y, clip_w, clip_h;
+} DrawBatch;
+
+typedef struct {
+    uint32_t key;        /* (tpage_base << 16) | clut */
+    uint32_t page_gen;
+    uint32_t clut_gen;
+    uint32_t last_frame;
+    uint8_t inited;
+    uint8_t valid;
+    C3D_Tex tex;
+} TexCacheEntry;
+
+/* 1 MB PS1 shadow VRAM (1024 x 512 x 16-bit RGB555) */
 static uint16_t g_vram[512][1024];
+/* Fine-grained dirty tracking: 32 halfword pages (2 rows x 16 cols) + 512 CLUT rows */
+static uint32_t g_page_gen[2][16];
+static uint32_t g_clut_gen[512];
 
 static DRAWENV g_draw_env;
 static DISPENV g_disp_env;
@@ -21,28 +62,110 @@ static volatile uint32_t g_vsync_ticks = 0;
 static uint32_t g_frame_count = 0;
 static uint32_t g_total_prims = 0;
 static uint32_t g_load_images = 0;
+static uint32_t g_tex_uploads = 0;
 static int g_dump_enabled = 0;
 
-/* Called at 60 Hz from libctru GSPGPU_EVENT_VBlank0 */
-static void on_3ds_vblank(void *arg) {
-    (void)arg;
-    g_vsync_ticks++;
-    VSYNC_FUNC cb = g_vsync_cb;
-    if (cb) cb();
+/* citro3d PICA200 state */
+static int g_c3d_ready = 0;
+static C3D_RenderTarget *g_top_target = NULL;
+static DVLB_s *g_vshader_dvlb = NULL;
+static shaderProgram_s g_shader_prog;
+static int g_u_proj = -1;
+static C3D_Mtx g_proj_mtx;
+static PsxVert *g_vbo = NULL;
+static DrawBatch g_batches[MAX_PSX_BATCHES];
+static TexCacheEntry g_tex_cache[TEX_CACHE_SLOTS];
+
+/* Precomputed 8x8 Morton offsets (morton3(x, y)) */
+static uint8_t g_morton8[8][8];
+
+static void init_morton_table(void) {
+    for (int y = 0; y < 8; y++) {
+        for (int x = 0; x < 8; x++) {
+            uint8_t m = 0;
+            for (int b = 0; b < 3; b++) {
+                m |= (uint8_t)(((x >> b) & 1) << (b * 2));
+                m |= (uint8_t)(((y >> b) & 1) << (b * 2 + 1));
+            }
+            g_morton8[y][x] = m;
+        }
+    }
 }
 
 void psx_gpu_init_3ds(void) {
     memset(g_vram, 0, sizeof(g_vram));
+    memset(g_page_gen, 0, sizeof(g_page_gen));
+    memset(g_clut_gen, 0, sizeof(g_clut_gen));
+    memset(g_tex_cache, 0, sizeof(g_tex_cache));
+    init_morton_table();
+
     FILE *f = fopen("sdmc:/3ds/Legends3DSDecomp/dump_frames.flag", "rb");
     if (f) { g_dump_enabled = 1; fclose(f); }
-    gspSetEventCallback(GSPGPU_EVENT_VBlank0, on_3ds_vblank, NULL, false);
+
+    if (!C3D_Init(C3D_DEFAULT_CMDBUF_SIZE)) {
+        psx_logf("ERROR: C3D_Init failed!");
+        return;
+    }
+
+    g_top_target = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+    if (!g_top_target) {
+        psx_logf("ERROR: C3D_RenderTargetCreate failed!");
+        return;
+    }
+    C3D_RenderTargetSetOutput(g_top_target, GFX_TOP, GFX_LEFT, DISPLAY_TRANSFER_FLAGS);
+
+    g_vshader_dvlb = DVLB_ParseFile((u32 *)psx_vshader_shbin, psx_vshader_shbin_size);
+    shaderProgramInit(&g_shader_prog);
+    shaderProgramSetVsh(&g_shader_prog, &g_vshader_dvlb->DVLE[0]);
+    g_u_proj = shaderInstanceGetUniformLocation(g_shader_prog.vertexShader, "projection");
+
+    /* 4:3 (320x240) centered inside 400x240 native 3DS top screen */
+    Mtx_OrthoTilt(&g_proj_mtx, -40.0f, 360.0f, 240.0f, 0.0f, -1.0f, 1.0f, true);
+
+    g_vbo = (PsxVert *)linearAlloc(MAX_PSX_VERTS * sizeof(PsxVert));
+    if (!g_vbo) {
+        psx_logf("ERROR: linearAlloc VBO failed!");
+        return;
+    }
+
+    g_c3d_ready = 1;
+    psx_logf("citro3d PICA200 GPU initialized (400x240 top, %d tex slots, %d VBO verts)",
+             TEX_CACHE_SLOTS, MAX_PSX_VERTS);
 }
 
 void psx_gpu_shutdown_3ds(void) {
-    gspSetEventCallback(GSPGPU_EVENT_VBlank0, NULL, NULL, false);
+    if (!g_c3d_ready) return;
+    for (int i = 0; i < TEX_CACHE_SLOTS; i++) {
+        if (g_tex_cache[i].inited) {
+            C3D_TexDelete(&g_tex_cache[i].tex);
+            g_tex_cache[i].inited = 0;
+        }
+    }
+    if (g_vbo) { linearFree(g_vbo); g_vbo = NULL; }
+    if (g_vshader_dvlb) {
+        shaderProgramFree(&g_shader_prog);
+        DVLB_Free(g_vshader_dvlb);
+        g_vshader_dvlb = NULL;
+    }
+    if (g_top_target) { C3D_RenderTargetDelete(g_top_target); g_top_target = NULL; }
+    C3D_Fini();
+    g_c3d_ready = 0;
 }
 
 uint32_t psx_gpu_frame_count(void) { return g_frame_count; }
+
+void psx_vsync_wait_step(void) {
+    if (!aptMainLoop()) {
+        psx_logf("aptMainLoop() false at frame %u; exiting", (unsigned)g_frame_count);
+        psx_gpu_shutdown_3ds();
+        gfxExit();
+        exit(0);
+    }
+    gspWaitForVBlank();
+    g_vsync_ticks++;
+    VSYNC_FUNC cb = g_vsync_cb;
+    if (cb) cb();
+}
 
 void ResetCallback(void) { g_vsync_cb = NULL; }
 void StopCallback(void)  { g_vsync_cb = NULL; }
@@ -51,13 +174,7 @@ void VSyncCallback(VSYNC_FUNC func) { g_vsync_cb = func; }
 
 int VSync(int mode) {
     if (mode == 1) return (int)g_vsync_ticks;
-    if (!aptMainLoop()) {
-        psx_logf("aptMainLoop() false at frame %u; exiting", (unsigned)g_frame_count);
-        psx_gpu_shutdown_3ds();
-        gfxExit();
-        exit(0);
-    }
-    gspWaitForVBlank();
+    psx_vsync_wait_step();
     psx_pad_poll();
     psx_cd_tick();
     return (int)g_vsync_ticks;
@@ -89,27 +206,49 @@ static inline uint16_t rgb888_to_psx555(uint8_t r, uint8_t g, uint8_t b) {
     return (uint16_t)(((r >> 3) & 31) | (((g >> 3) & 31) << 5) | (((b >> 3) & 31) << 10));
 }
 
+static void mark_vram_rect_dirty(int x0, int y0, int w, int h) {
+    int px0 = (x0 & 1023) >> 6;
+    int px1 = ((x0 + w - 1) & 1023) >> 6;
+    for (int dy = 0; dy < h; dy++) {
+        int vy = (y0 + dy) & 511;
+        g_clut_gen[vy]++;
+    }
+    int py0 = (y0 & 511) >> 8;
+    int py1 = ((y0 + h - 1) & 511) >> 8;
+    for (int py = py0; py <= py1; py++) {
+        int r = py & 1;
+        if (px0 <= px1) {
+            for (int px = px0; px <= px1; px++) g_page_gen[r][px & 15]++;
+        } else {
+            for (int px = 0; px < 16; px++) g_page_gen[r][px]++;
+        }
+    }
+}
+
 int ClearImage(RECT *rect, u_char r, u_char g, u_char b) {
-    if (!rect) return 0;
+    if (!rect || rect->w <= 0 || rect->h <= 0) return 0;
     uint16_t c = rgb888_to_psx555(r, g, b);
     int x0 = rect->x < 0 ? 0 : rect->x;
     int y0 = rect->y < 0 ? 0 : rect->y;
-    int x1 = rect->x + rect->w; if (x1 > 1024) x1 = 1024;
-    int y1 = rect->y + rect->h; if (y1 > 512) y1 = 512;
-    for (int y = y0; y < y1; y++)
-        for (int x = x0; x < x1; x++)
-            g_vram[y][x] = c;
+    int x1 = rect->x + rect->w;
+    if (x1 > 1024) x1 = 1024;
+    int y1 = rect->y + rect->h;
+    if (y1 > 512) y1 = 512;
+    int changed = 0;
+    for (int y = y0; y < y1; y++) {
+        for (int x = x0; x < x1; x++) {
+            if (g_vram[y][x] != c) {
+                g_vram[y][x] = c;
+                changed = 1;
+            }
+        }
+    }
+    if (changed) mark_vram_rect_dirty(x0, y0, x1 - x0, y1 - y0);
     return 0;
 }
 
 DRAWENV *PutDrawEnv(DRAWENV *env) {
-    if (env) {
-        g_draw_env = *env;
-        if (env->isbg) {
-            RECT r = env->clip;
-            ClearImage(&r, env->r0, env->g0, env->b0);
-        }
-    }
+    if (env) g_draw_env = *env;
     return env;
 }
 
@@ -119,16 +258,73 @@ DISPENV *PutDispEnv(DISPENV *env) {
 }
 
 int LoadImage(RECT *recp, u_long *p) {
-    if (!recp || !p) return 0;
+    if (!recp || !p || recp->w <= 0 || recp->h <= 0) return 0;
     g_load_images++;
     const uint16_t *src = (const uint16_t *)p;
+    int x0 = recp->x, y0 = recp->y, w = recp->w, h = recp->h;
+    int changed = 0;
+    for (int dy = 0; dy < h; dy++) {
+        int vy = (y0 + dy) & 511;
+        uint16_t *dst_row = g_vram[vy];
+        const uint16_t *src_row = src + dy * w;
+        if (x0 >= 0 && x0 + w <= 1024) {
+            if (memcmp(&dst_row[x0], src_row, (size_t)w * 2u) != 0) {
+                memcpy(&dst_row[x0], src_row, (size_t)w * 2u);
+                g_clut_gen[vy]++;
+                changed = 1;
+            }
+        } else {
+            for (int dx = 0; dx < w; dx++) {
+                int vx = (x0 + dx) & 1023;
+                if (dst_row[vx] != src_row[dx]) {
+                    dst_row[vx] = src_row[dx];
+                    changed = 1;
+                }
+            }
+            if (changed) g_clut_gen[vy]++;
+        }
+    }
+    if (changed) {
+        int px0 = (x0 & 1023) >> 6;
+        int px1 = ((x0 + w - 1) & 1023) >> 6;
+        int py0 = (y0 & 511) >> 8;
+        int py1 = ((y0 + h - 1) & 511) >> 8;
+        for (int py = py0; py <= py1; py++) {
+            int r = py & 1;
+            if (px0 <= px1) {
+                for (int px = px0; px <= px1; px++) g_page_gen[r][px & 15]++;
+            } else {
+                for (int px = 0; px < 16; px++) g_page_gen[r][px]++;
+            }
+        }
+    }
+    return 0;
+}
+
+int StoreImage(RECT *recp, u_long *p) {
+    if (!recp || !p || recp->w <= 0 || recp->h <= 0) return 0;
+    uint16_t *dst = (uint16_t *)p;
     int x0 = recp->x, y0 = recp->y, w = recp->w, h = recp->h;
     for (int dy = 0; dy < h; dy++) {
         int vy = (y0 + dy) & 511;
         for (int dx = 0; dx < w; dx++) {
-            g_vram[vy][(x0 + dx) & 1023] = src[dy * w + dx];
+            dst[dy * w + dx] = g_vram[vy][(x0 + dx) & 1023];
         }
     }
+    return 0;
+}
+
+int MoveImage(RECT *rect, int x, int y) {
+    if (!rect || rect->w <= 0 || rect->h <= 0) return 0;
+    int w = rect->w, h = rect->h;
+    for (int dy = 0; dy < h; dy++) {
+        int sy = (rect->y + dy) & 511;
+        int dy_v = (y + dy) & 511;
+        for (int dx = 0; dx < w; dx++) {
+            g_vram[dy_v][(x + dx) & 1023] = g_vram[sy][(rect->x + dx) & 1023];
+        }
+    }
+    mark_vram_rect_dirty(x, y, w, h);
     return 0;
 }
 
@@ -163,218 +359,162 @@ void ClearOTagR(u_long *ot, long n) {
 
 void AddPrim(void *ot, void *p) { addPrim(ot, p); }
 
-static inline int clamp8(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
+/* --- PS1 VRAM/CLUT -> PICA200 GPU_RGBA8 8x8 Morton-tiled texture cache --- */
 
-static inline uint16_t blend_psx(uint16_t bg, int fr, int fg, int fb, int abr) {
-    int br = (bg & 31) << 3;
-    int bgc = ((bg >> 5) & 31) << 3;
-    int bb = ((bg >> 10) & 31) << 3;
-    int r, g, b;
-    switch (abr & 3) {
-        case 0: r = (br + fr) >> 1; g = (bgc + fg) >> 1; b = (bb + fb) >> 1; break;
-        case 1: r = br + fr;        g = bgc + fg;        b = bb + fb;        break;
-        case 2: r = br - fr;        g = bgc - fg;        b = bb - fb;        break;
-        default: r = br + (fr >> 2); g = bgc + (fg >> 2); b = bb + (fb >> 2); break;
-    }
-    return rgb888_to_psx555((uint8_t)clamp8(r), (uint8_t)clamp8(g), (uint8_t)clamp8(b));
+static inline uint32_t psx555_to_ctr_abgr(uint16_t px) {
+    if (px == 0) return 0;
+    uint32_t r = (uint32_t)(px & 31) << 3;
+    r |= r >> 5;
+    uint32_t g = (uint32_t)((px >> 5) & 31) << 3;
+    g |= g >> 5;
+    uint32_t b = (uint32_t)((px >> 10) & 31) << 3;
+    b |= b >> 5;
+    /* alpha: 0x00=transparent, 0x80=STP semi-transparent, 0xFF=opaque */
+    uint32_t a = (px & 0x8000u) ? 0x80u : 0xFFu;
+    /* PICA200 GPU_RGBA8 memory order is A, B, G, R -> little-endian (R<<24)|(G<<16)|(B<<8)|A */
+    return (r << 24) | (g << 16) | (b << 8) | a;
 }
 
-static inline void plot_pixel(int vx, int vy, int r, int g, int b, int semi, int abr) {
-    if (semi) {
-        g_vram[vy][vx] = blend_psx(g_vram[vy][vx], r, g, b, abr);
-    } else {
-        g_vram[vy][vx] = rgb888_to_psx555((uint8_t)clamp8(r), (uint8_t)clamp8(g), (uint8_t)clamp8(b));
+static uint32_t compute_page_gen(uint16_t tpage) {
+    int tp = (tpage >> 7) & 3;
+    int px = tpage & 0x0F;
+    int py = (tpage >> 4) & 1;
+    int cols = (tp == 0) ? 1 : (tp == 1 ? 2 : 4);
+    uint32_t gen = 0;
+    for (int c = 0; c < cols; c++) {
+        gen ^= g_page_gen[py][(px + c) & 15] * (uint32_t)(2654435761u + (uint32_t)c * 40503u);
     }
+    return gen;
 }
 
-static inline uint16_t sample_vram_texel(uint16_t tpage, uint16_t clut, int u, int v) {
+static void decode_vram_page_to_c3d(TexCacheEntry *e, uint16_t tpage, uint16_t clut) {
     int tp = (tpage >> 7) & 3;
     int tx = (tpage & 0x0F) * 64;
     int ty = ((tpage >> 4) & 1) * 256;
     int cx = (clut & 0x3F) * 16;
     int cy = (clut >> 6) & 0x1FF;
-    int vy = (ty + (v & 255)) & 511;
+
+    uint32_t pal[256];
     if (tp == 0) {
-        uint16_t word = g_vram[vy][(tx + ((u & 255) >> 2)) & 1023];
-        int idx = (word >> ((u & 3) * 4)) & 0xF;
-        return g_vram[cy][(cx + idx) & 1023];
+        for (int i = 0; i < 16; i++) pal[i] = psx555_to_ctr_abgr(g_vram[cy][(cx + i) & 1023]);
     } else if (tp == 1) {
-        uint16_t word = g_vram[vy][(tx + ((u & 255) >> 1)) & 1023];
-        int idx = (u & 1) ? (word >> 8) : (word & 0xFF);
-        return g_vram[cy][(cx + idx) & 1023];
-    } else {
-        return g_vram[vy][(tx + (u & 255)) & 1023];
-    }
-}
-
-typedef struct { int x, y, r, g, b, u, v; } SwVert;
-
-static void draw_tri_vram(SwVert v0, SwVert v1, SwVert v2, int textured, int raw_tex, int semi, uint16_t tpage, uint16_t clut) {
-    int ox = g_draw_env.ofs[0], oy = g_draw_env.ofs[1];
-    v0.x += ox; v0.y += oy;
-    v1.x += ox; v1.y += oy;
-    v2.x += ox; v2.y += oy;
-
-    int area = (v1.x - v0.x) * (v2.y - v0.y) - (v2.x - v0.x) * (v1.y - v0.y);
-    if (area == 0) return;
-    if (area < 0) { SwVert t = v1; v1 = v2; v2 = t; area = -area; }
-
-    int cx0 = g_draw_env.clip.x, cy0 = g_draw_env.clip.y;
-    int cx1 = cx0 + g_draw_env.clip.w - 1, cy1 = cy0 + g_draw_env.clip.h - 1;
-    if (cx0 < 0) cx0 = 0;
-    if (cy0 < 0) cy0 = 0;
-    if (cx1 > 1023) cx1 = 1023;
-    if (cy1 > 511) cy1 = 511;
-
-    int minx = v0.x;
-    if (v1.x < minx) minx = v1.x;
-    if (v2.x < minx) minx = v2.x;
-    int maxx = v0.x;
-    if (v1.x > maxx) maxx = v1.x;
-    if (v2.x > maxx) maxx = v2.x;
-    int miny = v0.y;
-    if (v1.y < miny) miny = v1.y;
-    if (v2.y < miny) miny = v2.y;
-    int maxy = v0.y;
-    if (v1.y > maxy) maxy = v1.y;
-    if (v2.y > maxy) maxy = v2.y;
-    if (minx < cx0) minx = cx0;
-    if (maxx > cx1) maxx = cx1;
-    if (miny < cy0) miny = cy0;
-    if (maxy > cy1) maxy = cy1;
-    if (minx > maxx || miny > maxy) return;
-
-    int abr = (tpage >> 5) & 3;
-    int e0_dx = v1.y - v2.y, e0_dy = v2.x - v1.x;
-    int e1_dx = v2.y - v0.y, e1_dy = v0.x - v2.x;
-    int e2_dx = v0.y - v1.y, e2_dy = v1.x - v0.x;
-
-    double inv_a = 65536.0 / (double)area;
-    int w0_row = (minx - v1.x) * e0_dx + (miny - v1.y) * e0_dy;
-    int w1_row = (minx - v2.x) * e1_dx + (miny - v2.y) * e1_dy;
-    int w2_row = (minx - v0.x) * e2_dx + (miny - v0.y) * e2_dy;
-
-    int flat = (v0.r == v1.r && v1.r == v2.r &&
-                v0.g == v1.g && v1.g == v2.g &&
-                v0.b == v1.b && v1.b == v2.b);
-
-    int dr_dx = 0, dr_dy = 0, dg_dx = 0, dg_dy = 0, db_dx = 0, db_dy = 0;
-    int r_row = v0.r << 16, g_row = v0.g << 16, b_row = v0.b << 16;
-    if (!flat) {
-        dr_dx = (int)((e0_dx * v0.r + e1_dx * v1.r + e2_dx * v2.r) * inv_a);
-        dr_dy = (int)((e0_dy * v0.r + e1_dy * v1.r + e2_dy * v2.r) * inv_a);
-        dg_dx = (int)((e0_dx * v0.g + e1_dx * v1.g + e2_dx * v2.g) * inv_a);
-        dg_dy = (int)((e0_dy * v0.g + e1_dy * v1.g + e2_dy * v2.g) * inv_a);
-        db_dx = (int)((e0_dx * v0.b + e1_dx * v1.b + e2_dx * v2.b) * inv_a);
-        db_dy = (int)((e0_dy * v0.b + e1_dy * v1.b + e2_dy * v2.b) * inv_a);
-        r_row = (int)(((double)w0_row * v0.r + (double)w1_row * v1.r + (double)w2_row * v2.r) * inv_a);
-        g_row = (int)(((double)w0_row * v0.g + (double)w1_row * v1.g + (double)w2_row * v2.g) * inv_a);
-        b_row = (int)(((double)w0_row * v0.b + (double)w1_row * v1.b + (double)w2_row * v2.b) * inv_a);
+        for (int i = 0; i < 256; i++) pal[i] = psx555_to_ctr_abgr(g_vram[cy][(cx + i) & 1023]);
     }
 
-    int du_dx = 0, du_dy = 0, dv_dx = 0, dv_dy = 0, u_row = 0, v_row = 0;
-    if (textured) {
-        du_dx = (int)((e0_dx * v0.u + e1_dx * v1.u + e2_dx * v2.u) * inv_a);
-        du_dy = (int)((e0_dy * v0.u + e1_dy * v1.u + e2_dy * v2.u) * inv_a);
-        dv_dx = (int)((e0_dx * v0.v + e1_dx * v1.v + e2_dx * v2.v) * inv_a);
-        dv_dy = (int)((e0_dy * v0.v + e1_dy * v1.v + e2_dy * v2.v) * inv_a);
-        u_row = (int)(((double)w0_row * v0.u + (double)w1_row * v1.u + (double)w2_row * v2.u) * inv_a);
-        v_row = (int)(((double)w0_row * v0.v + (double)w1_row * v1.v + (double)w2_row * v2.v) * inv_a);
-    }
+    uint32_t *dst = (uint32_t *)e->tex.data;
+    /* 256x256 -> 32x32 tiles of 8x8 pixels */
+    for (int y = 0; y < 256; y++) {
+        int vy = (ty + y) & 511;
+        const uint16_t *vrow = g_vram[vy];
+        uint32_t tile_y_base = (uint32_t)(y >> 3) * 32u * 64u;
+        const uint8_t *mrow = g_morton8[y & 7];
 
-    for (int y = miny; y <= maxy; y++) {
-        int w0 = w0_row, w1 = w1_row, w2 = w2_row;
-        int cr = r_row, cg = g_row, cb = b_row;
-        int cu = u_row, cv = v_row;
-        for (int x = minx; x <= maxx; x++) {
-            if ((w0 | w1 | w2) >= 0) {
-                int r = cr >> 16;
-                int g = cg >> 16;
-                int b = cb >> 16;
-                if (textured) {
-                    uint16_t tx = sample_vram_texel(tpage, clut, cu >> 16, cv >> 16);
-                    if (tx != 0) {
-                        int tr = (tx & 31) << 3;
-                        int tg = ((tx >> 5) & 31) << 3;
-                        int tb = ((tx >> 10) & 31) << 3;
-                        if (!raw_tex) {
-                            r = (tr * r) >> 7;
-                            g = (tg * g) >> 7;
-                            b = (tb * b) >> 7;
-                        } else {
-                            r = tr; g = tg; b = tb;
-                        }
-                        int pix_semi = semi && ((tx & 0x8000u) != 0);
-                        plot_pixel(x, y, r, g, b, pix_semi, abr);
-                    }
-                } else {
-                    plot_pixel(x, y, r, g, b, semi, abr);
+        if (tp == 0) {
+            /* 4-bit: 64 halfwords = 256 texels */
+            for (int tile_x = 0; tile_x < 32; tile_x++) {
+                uint32_t *tdst = dst + tile_y_base + (uint32_t)tile_x * 64u;
+                int base_hw = tx + tile_x * 2;
+                uint16_t w0 = vrow[base_hw & 1023];
+                uint16_t w1 = vrow[(base_hw + 1) & 1023];
+                tdst[mrow[0]] = pal[w0 & 0xF];
+                tdst[mrow[1]] = pal[(w0 >> 4) & 0xF];
+                tdst[mrow[2]] = pal[(w0 >> 8) & 0xF];
+                tdst[mrow[3]] = pal[(w0 >> 12) & 0xF];
+                tdst[mrow[4]] = pal[w1 & 0xF];
+                tdst[mrow[5]] = pal[(w1 >> 4) & 0xF];
+                tdst[mrow[6]] = pal[(w1 >> 8) & 0xF];
+                tdst[mrow[7]] = pal[(w1 >> 12) & 0xF];
+            }
+        } else if (tp == 1) {
+            /* 8-bit: 128 halfwords = 256 texels */
+            for (int tile_x = 0; tile_x < 32; tile_x++) {
+                uint32_t *tdst = dst + tile_y_base + (uint32_t)tile_x * 64u;
+                int base_hw = tx + tile_x * 4;
+                for (int k = 0; k < 4; k++) {
+                    uint16_t w = vrow[(base_hw + k) & 1023];
+                    tdst[mrow[k * 2 + 0]] = pal[w & 0xFF];
+                    tdst[mrow[k * 2 + 1]] = pal[w >> 8];
                 }
             }
-            w0 += e0_dx; w1 += e1_dx; w2 += e2_dx;
-            if (!flat) { cr += dr_dx; cg += dg_dx; cb += db_dx; }
-            if (textured) { cu += du_dx; cv += dv_dx; }
-        }
-        w0_row += e0_dy; w1_row += e1_dy; w2_row += e2_dy;
-        if (!flat) { r_row += dr_dy; g_row += dg_dy; b_row += db_dy; }
-        if (textured) { u_row += du_dy; v_row += dv_dy; }
-    }
-}
-
-static void draw_tile_vram(int x0, int y0, int w, int h, uint8_t r, uint8_t g, uint8_t b, int semi) {
-    int ox = g_draw_env.ofs[0], oy = g_draw_env.ofs[1];
-    int cx0 = g_draw_env.clip.x, cy0 = g_draw_env.clip.y;
-    int cx1 = cx0 + g_draw_env.clip.w, cy1 = cy0 + g_draw_env.clip.h;
-    int sx0 = x0 + ox, sy0 = y0 + oy;
-    int sx1 = sx0 + w, sy1 = sy0 + h;
-    if (sx0 < cx0) sx0 = cx0;
-    if (sy0 < cy0) sy0 = cy0;
-    if (sx1 > cx1) sx1 = cx1;
-    if (sy1 > cy1) sy1 = cy1;
-    if (sx0 < 0) sx0 = 0;
-    if (sy0 < 0) sy0 = 0;
-    if (sx1 > 1024) sx1 = 1024;
-    if (sy1 > 512) sy1 = 512;
-    int abr = (g_cur_tpage >> 5) & 3;
-    for (int y = sy0; y < sy1; y++)
-        for (int x = sx0; x < sx1; x++)
-            plot_pixel(x, y, r, g, b, semi, abr);
-}
-
-static void draw_sprt_vram(int x0, int y0, int w, int h, int u0, int v0, uint16_t clut, int r, int g, int b, int raw_tex, int semi) {
-    int ox = g_draw_env.ofs[0], oy = g_draw_env.ofs[1];
-    int cx0 = g_draw_env.clip.x, cy0 = g_draw_env.clip.y;
-    int cx1 = cx0 + g_draw_env.clip.w, cy1 = cy0 + g_draw_env.clip.h;
-    int abr = (g_cur_tpage >> 5) & 3;
-    for (int dy = 0; dy < h; dy++) {
-        int y = y0 + oy + dy;
-        if (y < cy0 || y >= cy1 || y < 0 || y >= 512) continue;
-        for (int dx = 0; dx < w; dx++) {
-            int x = x0 + ox + dx;
-            if (x < cx0 || x >= cx1 || x < 0 || x >= 1024) continue;
-            uint16_t px = sample_vram_texel(g_cur_tpage, clut, u0 + dx, v0 + dy);
-            if (px == 0) continue;
-            int tr = (px & 31) << 3;
-            int tg = ((px >> 5) & 31) << 3;
-            int tb = ((px >> 10) & 31) << 3;
-            if (!raw_tex) {
-                tr = (tr * r) >> 7;
-                tg = (tg * g) >> 7;
-                tb = (tb * b) >> 7;
+        } else {
+            /* 15-bit direct */
+            for (int tile_x = 0; tile_x < 32; tile_x++) {
+                uint32_t *tdst = dst + tile_y_base + (uint32_t)tile_x * 64u;
+                int base_hw = tx + tile_x * 8;
+                for (int k = 0; k < 8; k++) {
+                    tdst[mrow[k]] = psx555_to_ctr_abgr(vrow[(base_hw + k) & 1023]);
+                }
             }
-            int pix_semi = semi && ((px & 0x8000u) != 0);
-            plot_pixel(x, y, tr, tg, tb, pix_semi, abr);
         }
     }
+
+    C3D_TexFlush(&e->tex);
+    g_tex_uploads++;
 }
 
-static void dump_disp_bmp(uint32_t frame) {
+static int resolve_tex_slot(uint16_t tpage, uint16_t clut) {
+    uint16_t tp_key = tpage & 0x019Fu; /* x[3:0], y[4], tp[8:7] */
+    int tp = (tpage >> 7) & 3;
+    uint16_t c_key = (tp == 2) ? 0u : clut;
+    uint32_t key = ((uint32_t)tp_key << 16) | (uint32_t)c_key;
+
+    uint32_t pgen = compute_page_gen(tpage);
+    uint32_t cgen = (tp == 2) ? 0u : g_clut_gen[(clut >> 6) & 0x1FF];
+
+    int free_idx = -1;
+    int lru_idx = 0;
+    uint32_t lru_frame = 0xFFFFFFFFu;
+
+    for (int i = 0; i < TEX_CACHE_SLOTS; i++) {
+        TexCacheEntry *e = &g_tex_cache[i];
+        if (e->valid && e->key == key) {
+            e->last_frame = g_frame_count;
+            if (e->page_gen != pgen || e->clut_gen != cgen) {
+                decode_vram_page_to_c3d(e, tpage, clut);
+                e->page_gen = pgen;
+                e->clut_gen = cgen;
+            }
+            return i;
+        }
+        if (!e->valid && free_idx < 0) free_idx = i;
+        if (e->last_frame < lru_frame) {
+            lru_frame = e->last_frame;
+            lru_idx = i;
+        }
+    }
+
+    int slot = (free_idx >= 0) ? free_idx : lru_idx;
+    TexCacheEntry *e = &g_tex_cache[slot];
+    if (!e->inited) {
+        if (!C3D_TexInit(&e->tex, 256, 256, GPU_RGBA8)) {
+            return -1;
+        }
+        C3D_TexSetFilter(&e->tex, GPU_NEAREST, GPU_NEAREST);
+        C3D_TexSetWrap(&e->tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+        e->inited = 1;
+    }
+    e->key = key;
+    e->page_gen = pgen;
+    e->clut_gen = cgen;
+    e->last_frame = g_frame_count;
+    e->valid = 1;
+    decode_vram_page_to_c3d(e, tpage, clut);
+    return slot;
+}
+
+/* --- Hardware Top-Screen BMP Dump (optional, gated on dump_frames.flag) --- */
+static void dump_top_fb_bmp(uint32_t frame) {
+    /* Wait one VBlank so PICA200 finishes display transfer to GFX_TOP */
+    gspWaitForVBlank();
+    const u8 *fb = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL);
+    if (!fb) return;
+
     char path[256];
     snprintf(path, sizeof(path), "sdmc:/3ds/Legends3DSDecomp/frame_%04u.bmp", (unsigned)frame);
     FILE *f = fopen(path, "wb");
     if (!f) return;
-    int dx0 = g_disp_env.disp.x, dy0 = g_disp_env.disp.y;
-    int w = 320, h = 240;
+
+    int w = 400, h = 240;
     uint32_t img_sz = (uint32_t)(w * h * 3);
     uint8_t hdr[54] = {0};
     hdr[0] = 'B'; hdr[1] = 'M';
@@ -385,62 +525,127 @@ static void dump_disp_bmp(uint32_t frame) {
     uint32_t bih = 40;
     memcpy(hdr + 14, &bih, 4);
     memcpy(hdr + 18, &w, 4);
-    int neg_h = -h; /* top-down BMP */
+    int neg_h = -h;
     memcpy(hdr + 22, &neg_h, 4);
     uint16_t planes = 1, bpp = 24;
     memcpy(hdr + 26, &planes, 2);
     memcpy(hdr + 28, &bpp, 2);
     memcpy(hdr + 34, &img_sz, 4);
     fwrite(hdr, 1, 54, f);
-    uint8_t row[320 * 3];
+
+    uint8_t row[400 * 3];
     for (int y = 0; y < h; y++) {
-        int vy = (dy0 + y) & 511;
+        int ry = 239 - y;
         for (int x = 0; x < w; x++) {
-            uint16_t p = g_vram[vy][(dx0 + x) & 1023];
-            row[x * 3 + 0] = (uint8_t)(((p >> 10) & 31) << 3);
-            row[x * 3 + 1] = (uint8_t)(((p >> 5) & 31) << 3);
-            row[x * 3 + 2] = (uint8_t)((p & 31) << 3);
+            int idx = (x * 240 + ry) * 3;
+            row[x * 3 + 0] = fb[idx + 0];
+            row[x * 3 + 1] = fb[idx + 1];
+            row[x * 3 + 2] = fb[idx + 2];
         }
         fwrite(row, 1, sizeof(row), f);
     }
     fclose(f);
-    psx_logf("DUMPED %s", path);
+    psx_logf("DUMPED PICA200 400x240 %s", path);
 }
 
-static void present_vram_to_3ds_top(void) {
-    u8 *fb = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL);
-    if (!fb) return;
-    int dx0 = g_disp_env.disp.x;
-    int dy0 = g_disp_env.disp.y;
-    int dw = g_disp_env.disp.w > 0 ? g_disp_env.disp.w : 320;
-    int dh = g_disp_env.disp.h > 0 ? g_disp_env.disp.h : 240;
-    if (dw > 320) dw = 320;
-    if (dh > 240) dh = 240;
-    int x_off = (400 - dw) / 2;
+/* --- Batch Builder --- */
+static uint32_t g_cur_verts = 0;
+static uint32_t g_cur_batches = 0;
+static int16_t g_clip_x = 0, g_clip_y = 0, g_clip_w = 320, g_clip_h = 240;
 
-    if (!g_disp_mask) {
-        memset(fb, 0, 400 * 240 * 3);
-    } else {
-        for (int y = 0; y < dh; y++) {
-            int vy = (dy0 + y) & 511;
-            int ry = 239 - y;
-            for (int x = 0; x < dw; x++) {
-                uint16_t p = g_vram[vy][(dx0 + x) & 1023];
-                int idx = ((x_off + x) * 240 + ry) * 3;
-                fb[idx + 0] = (uint8_t)(((p >> 10) & 31) << 3);
-                fb[idx + 1] = (uint8_t)(((p >> 5) & 31) << 3);
-                fb[idx + 2] = (uint8_t)((p & 31) << 3);
-            }
+static inline void emit_tri(const PsxVert *a, const PsxVert *b, const PsxVert *c,
+                            int tex_slot, uint8_t raw_tex, uint8_t semi, uint8_t abr) {
+    if (g_cur_verts + 3 > MAX_PSX_VERTS) return;
+
+    if (g_cur_batches > 0) {
+        DrawBatch *prev = &g_batches[g_cur_batches - 1];
+        if (prev->tex_slot == tex_slot &&
+            prev->raw_tex == raw_tex &&
+            prev->semi == semi &&
+            (!semi || prev->abr == abr) &&
+            prev->clip_x == g_clip_x && prev->clip_y == g_clip_y &&
+            prev->clip_w == g_clip_w && prev->clip_h == g_clip_h &&
+            prev->first_vert + prev->vert_count == g_cur_verts) {
+            g_vbo[g_cur_verts++] = *a;
+            g_vbo[g_cur_verts++] = *b;
+            g_vbo[g_cur_verts++] = *c;
+            prev->vert_count += 3;
+            return;
         }
     }
-    gfxFlushBuffers();
-    gfxSwapBuffers();
+
+    if (g_cur_batches >= MAX_PSX_BATCHES) return;
+    DrawBatch *nb = &g_batches[g_cur_batches++];
+    nb->first_vert = g_cur_verts;
+    nb->vert_count = 3;
+    nb->tex_slot = tex_slot;
+    nb->raw_tex = raw_tex;
+    nb->semi = semi;
+    nb->abr = abr;
+    nb->clip_x = g_clip_x;
+    nb->clip_y = g_clip_y;
+    nb->clip_w = g_clip_w;
+    nb->clip_h = g_clip_h;
+    g_vbo[g_cur_verts++] = *a;
+    g_vbo[g_cur_verts++] = *b;
+    g_vbo[g_cur_verts++] = *c;
+}
+
+static inline PsxVert make_v(float x, float y, float u, float v, uint8_t r, uint8_t g, uint8_t b) {
+    PsxVert pv;
+    pv.x = x;
+    pv.y = y;
+    pv.u = u;
+    pv.v = 1.0f - v;
+    pv.r = r;
+    pv.g = g;
+    pv.b = b;
+    pv.a = 255;
+    return pv;
+}
+
+static void apply_abr_blend(uint8_t abr) {
+    switch (abr & 3) {
+        case 0: /* 0.5*bg + 0.5*fg */
+            C3D_BlendingColor(0x80808080u);
+            C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_CONSTANT_ALPHA, GPU_CONSTANT_ALPHA, GPU_ONE, GPU_ZERO);
+            break;
+        case 1: /* bg + fg */
+            C3D_BlendingColor(0xFFFFFFFFu);
+            C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ONE, GPU_ONE, GPU_ZERO);
+            break;
+        case 2: /* bg - fg */
+            C3D_BlendingColor(0xFFFFFFFFu);
+            C3D_AlphaBlend(GPU_BLEND_REVERSE_SUBTRACT, GPU_BLEND_ADD, GPU_ONE, GPU_ONE, GPU_ONE, GPU_ZERO);
+            break;
+        default: /* bg + 0.25*fg */
+            C3D_BlendingColor(0x40404040u);
+            C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_CONSTANT_ALPHA, GPU_ONE, GPU_ONE, GPU_ZERO);
+            break;
+    }
+}
+
+static void set_opaque_blend(void) {
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+    C3D_BlendingColor(0);
 }
 
 void DrawOTag(u_long *ot) {
     uint32_t prims = 0;
     uint32_t guard = 0;
     uintptr_t cur = (uintptr_t)ot & 0x00FFFFFFu;
+
+    g_cur_verts = 0;
+    g_cur_batches = 0;
+    /* Framebuffer-local origin offset (normally (0, 0) since ofs == clip.xy) */
+    int base_x = g_draw_env.clip.x;
+    int base_y = g_draw_env.clip.y;
+    float ox = (float)(g_draw_env.ofs[0] - base_x);
+    float oy = (float)(g_draw_env.ofs[1] - base_y);
+    g_clip_x = 0;
+    g_clip_y = 0;
+    g_clip_w = (g_draw_env.clip.w > 0 && g_draw_env.clip.w <= 320) ? g_draw_env.clip.w : 320;
+    g_clip_h = (g_draw_env.clip.h > 0 && g_draw_env.clip.h <= 240) ? g_draw_env.clip.h : 240;
 
     while (cur != 0x00FFFFFFu && cur != 0 && guard < 16384) {
         guard++;
@@ -451,108 +656,132 @@ void DrawOTag(u_long *ot) {
             prims++;
             const uint32_t *words = (const uint32_t *)cur;
             uint8_t cmd = (uint8_t)(words[1] >> 24);
-            int semi = (cmd & 0x02) != 0;
-            int raw  = (cmd & 0x01) != 0;
+            uint8_t semi = (cmd & 0x02) ? 1 : 0;
+            uint8_t raw  = (cmd & 0x01) ? 1 : 0;
             uint8_t base = cmd & 0xFC;
 
             if (cmd == 0xE1) {
                 g_cur_tpage = (uint16_t)(words[1] & 0xFFFFu);
             } else if (cmd == 0xE3) {
-                /* DR_AREA: words[1]=E3 (top-left), words[2]=E4 (bottom-right) */
-                int ax0 = (int)(words[1] & 0x3FFu);
-                int ay0 = (int)((words[1] >> 10) & 0x1FFu);
-                g_draw_env.clip.x = (short)ax0;
-                g_draw_env.clip.y = (short)ay0;
+                int ax0 = (int)(words[1] & 0x3FFu) - base_x;
+                int ay0 = (int)((words[1] >> 10) & 0x1FFu) - base_y;
+                if (ax0 < 0) ax0 = 0;
+                if (ay0 < 0) ay0 = 0;
+                g_clip_x = (int16_t)ax0;
+                g_clip_y = (int16_t)ay0;
                 if (len >= 2 && ((words[2] >> 24) == 0xE4)) {
-                    int ax1 = (int)(words[2] & 0x3FFu);
-                    int ay1 = (int)((words[2] >> 10) & 0x1FFu);
-                    g_draw_env.clip.w = (short)(ax1 - ax0 + 1);
-                    g_draw_env.clip.h = (short)(ay1 - ay0 + 1);
+                    int ax1 = (int)(words[2] & 0x3FFu) - base_x + 1;
+                    int ay1 = (int)((words[2] >> 10) & 0x1FFu) - base_y + 1;
+                    if (ax1 > 320) ax1 = 320;
+                    if (ay1 > 240) ay1 = 240;
+                    g_clip_w = (int16_t)(ax1 > ax0 ? ax1 - ax0 : 0);
+                    g_clip_h = (int16_t)(ay1 > ay0 ? ay1 - ay0 : 0);
                 }
-            } else if (base == 0x60) {
+            } else if (base == 0x60 || base == 0x68 || base == 0x70 || base == 0x78) {
                 const TILE *t = (const TILE *)cur;
-                draw_tile_vram(t->x0, t->y0, t->w, t->h, t->r0, t->g0, t->b0, semi);
-            } else if (base == 0x68 || base == 0x70 || base == 0x78) {
-                const TILE *t = (const TILE *)cur;
-                int sz = (base == 0x68) ? 1 : (base == 0x70 ? 8 : 16);
-                draw_tile_vram(t->x0, t->y0, sz, sz, t->r0, t->g0, t->b0, semi);
-            } else if (base == 0x64) {
+                float w = (base == 0x60) ? (float)t->w : (base == 0x68 ? 1.0f : (base == 0x70 ? 8.0f : 16.0f));
+                float h = (base == 0x60) ? (float)t->h : w;
+                float x0 = (float)t->x0 + ox, y0 = (float)t->y0 + oy;
+                PsxVert v0 = make_v(x0,     y0,     0, 0, t->r0, t->g0, t->b0);
+                PsxVert v1 = make_v(x0 + w, y0,     0, 0, t->r0, t->g0, t->b0);
+                PsxVert v2 = make_v(x0,     y0 + h, 0, 0, t->r0, t->g0, t->b0);
+                PsxVert v3 = make_v(x0 + w, y0 + h, 0, 0, t->r0, t->g0, t->b0);
+                uint8_t abr = (uint8_t)((g_cur_tpage >> 5) & 3);
+                emit_tri(&v0, &v1, &v2, -1, 0, semi, abr);
+                emit_tri(&v1, &v3, &v2, -1, 0, semi, abr);
+            } else if (base == 0x64 || base == 0x74 || base == 0x7C) {
                 const SPRT *s = (const SPRT *)cur;
-                draw_sprt_vram(s->x0, s->y0, s->w, s->h, s->u0, s->v0, s->clut, s->r0, s->g0, s->b0, raw, semi);
-            } else if (base == 0x74) {
-                const SPRT_8 *s = (const SPRT_8 *)cur;
-                draw_sprt_vram(s->x0, s->y0, 8, 8, s->u0, s->v0, s->clut, s->r0, s->g0, s->b0, raw, semi);
-            } else if (base == 0x7C) {
-                const SPRT_8 *s = (const SPRT_8 *)cur;
-                draw_sprt_vram(s->x0, s->y0, 16, 16, s->u0, s->v0, s->clut, s->r0, s->g0, s->b0, raw, semi);
+                float w = (base == 0x64) ? (float)s->w : (base == 0x74 ? 8.0f : 16.0f);
+                float h = (base == 0x64) ? (float)s->h : w;
+                int slot = resolve_tex_slot(g_cur_tpage, s->clut);
+                if (slot >= 0) {
+                    float x0 = (float)s->x0 + ox, y0 = (float)s->y0 + oy;
+                    float u0 = (float)s->u0 / 256.0f, v0_t = (float)s->v0 / 256.0f;
+                    float u1 = ((float)s->u0 + w) / 256.0f, v1_t = ((float)s->v0 + h) / 256.0f;
+                    PsxVert p0 = make_v(x0,     y0,     u0, v0_t, s->r0, s->g0, s->b0);
+                    PsxVert p1 = make_v(x0 + w, y0,     u1, v0_t, s->r0, s->g0, s->b0);
+                    PsxVert p2 = make_v(x0,     y0 + h, u0, v1_t, s->r0, s->g0, s->b0);
+                    PsxVert p3 = make_v(x0 + w, y0 + h, u1, v1_t, s->r0, s->g0, s->b0);
+                    uint8_t abr = (uint8_t)((g_cur_tpage >> 5) & 3);
+                    emit_tri(&p0, &p1, &p2, slot, raw, semi, abr);
+                    emit_tri(&p1, &p3, &p2, slot, raw, semi, abr);
+                }
             } else if (base == 0x20) {
-                /* POLY_F3 */
                 const POLY_F4 *q = (const POLY_F4 *)cur;
-                SwVert v0 = {q->x0, q->y0, q->r0, q->g0, q->b0, 0, 0};
-                SwVert v1 = {q->x1, q->y1, q->r0, q->g0, q->b0, 0, 0};
-                SwVert v2 = {q->x2, q->y2, q->r0, q->g0, q->b0, 0, 0};
-                draw_tri_vram(v0, v1, v2, 0, 0, semi, g_cur_tpage, 0);
+                PsxVert v0 = make_v(q->x0 + ox, q->y0 + oy, 0, 0, q->r0, q->g0, q->b0);
+                PsxVert v1 = make_v(q->x1 + ox, q->y1 + oy, 0, 0, q->r0, q->g0, q->b0);
+                PsxVert v2 = make_v(q->x2 + ox, q->y2 + oy, 0, 0, q->r0, q->g0, q->b0);
+                emit_tri(&v0, &v1, &v2, -1, 0, semi, (uint8_t)((g_cur_tpage >> 5) & 3));
             } else if (base == 0x28) {
-                /* POLY_F4 */
                 const POLY_F4 *q = (const POLY_F4 *)cur;
-                SwVert v0 = {q->x0, q->y0, q->r0, q->g0, q->b0, 0, 0};
-                SwVert v1 = {q->x1, q->y1, q->r0, q->g0, q->b0, 0, 0};
-                SwVert v2 = {q->x2, q->y2, q->r0, q->g0, q->b0, 0, 0};
-                SwVert v3 = {q->x3, q->y3, q->r0, q->g0, q->b0, 0, 0};
-                draw_tri_vram(v0, v1, v2, 0, 0, semi, g_cur_tpage, 0);
-                draw_tri_vram(v1, v3, v2, 0, 0, semi, g_cur_tpage, 0);
+                PsxVert v0 = make_v(q->x0 + ox, q->y0 + oy, 0, 0, q->r0, q->g0, q->b0);
+                PsxVert v1 = make_v(q->x1 + ox, q->y1 + oy, 0, 0, q->r0, q->g0, q->b0);
+                PsxVert v2 = make_v(q->x2 + ox, q->y2 + oy, 0, 0, q->r0, q->g0, q->b0);
+                PsxVert v3 = make_v(q->x3 + ox, q->y3 + oy, 0, 0, q->r0, q->g0, q->b0);
+                uint8_t abr = (uint8_t)((g_cur_tpage >> 5) & 3);
+                emit_tri(&v0, &v1, &v2, -1, 0, semi, abr);
+                emit_tri(&v1, &v3, &v2, -1, 0, semi, abr);
             } else if (base == 0x30) {
-                /* POLY_G3 */
                 const POLY_G3 *q = (const POLY_G3 *)cur;
-                SwVert v0 = {q->x0, q->y0, q->r0, q->g0, q->b0, 0, 0};
-                SwVert v1 = {q->x1, q->y1, q->r1, q->g1, q->b1, 0, 0};
-                SwVert v2 = {q->x2, q->y2, q->r2, q->g2, q->b2, 0, 0};
-                draw_tri_vram(v0, v1, v2, 0, 0, semi, g_cur_tpage, 0);
+                PsxVert v0 = make_v(q->x0 + ox, q->y0 + oy, 0, 0, q->r0, q->g0, q->b0);
+                PsxVert v1 = make_v(q->x1 + ox, q->y1 + oy, 0, 0, q->r1, q->g1, q->b1);
+                PsxVert v2 = make_v(q->x2 + ox, q->y2 + oy, 0, 0, q->r2, q->g2, q->b2);
+                emit_tri(&v0, &v1, &v2, -1, 0, semi, (uint8_t)((g_cur_tpage >> 5) & 3));
             } else if (base == 0x38) {
-                /* POLY_G4 */
                 const POLY_G4 *q = (const POLY_G4 *)cur;
-                SwVert v0 = {q->x0, q->y0, q->r0, q->g0, q->b0, 0, 0};
-                SwVert v1 = {q->x1, q->y1, q->r1, q->g1, q->b1, 0, 0};
-                SwVert v2 = {q->x2, q->y2, q->r2, q->g2, q->b2, 0, 0};
-                SwVert v3 = {q->x3, q->y3, q->r3, q->g3, q->b3, 0, 0};
-                draw_tri_vram(v0, v1, v2, 0, 0, semi, g_cur_tpage, 0);
-                draw_tri_vram(v1, v3, v2, 0, 0, semi, g_cur_tpage, 0);
+                PsxVert v0 = make_v(q->x0 + ox, q->y0 + oy, 0, 0, q->r0, q->g0, q->b0);
+                PsxVert v1 = make_v(q->x1 + ox, q->y1 + oy, 0, 0, q->r1, q->g1, q->b1);
+                PsxVert v2 = make_v(q->x2 + ox, q->y2 + oy, 0, 0, q->r2, q->g2, q->b2);
+                PsxVert v3 = make_v(q->x3 + ox, q->y3 + oy, 0, 0, q->r3, q->g3, q->b3);
+                uint8_t abr = (uint8_t)((g_cur_tpage >> 5) & 3);
+                emit_tri(&v0, &v1, &v2, -1, 0, semi, abr);
+                emit_tri(&v1, &v3, &v2, -1, 0, semi, abr);
             } else if (base == 0x24) {
-                /* POLY_FT3 */
                 const POLY_FT3 *q = (const POLY_FT3 *)cur;
                 g_cur_tpage = q->tpage;
-                SwVert v0 = {q->x0, q->y0, q->r0, q->g0, q->b0, q->u0, q->v0};
-                SwVert v1 = {q->x1, q->y1, q->r0, q->g0, q->b0, q->u1, q->v1};
-                SwVert v2 = {q->x2, q->y2, q->r0, q->g0, q->b0, q->u2, q->v2};
-                draw_tri_vram(v0, v1, v2, 1, raw, semi, q->tpage, q->clut);
+                int slot = resolve_tex_slot(q->tpage, q->clut);
+                if (slot >= 0) {
+                    PsxVert v0 = make_v(q->x0 + ox, q->y0 + oy, (q->u0 + 0.5f) / 256.f, (q->v0 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
+                    PsxVert v1 = make_v(q->x1 + ox, q->y1 + oy, (q->u1 + 0.5f) / 256.f, (q->v1 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
+                    PsxVert v2 = make_v(q->x2 + ox, q->y2 + oy, (q->u2 + 0.5f) / 256.f, (q->v2 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
+                    emit_tri(&v0, &v1, &v2, slot, raw, semi, (uint8_t)((q->tpage >> 5) & 3));
+                }
             } else if (base == 0x2C) {
-                /* POLY_FT4 */
                 const POLY_FT4 *q = (const POLY_FT4 *)cur;
                 g_cur_tpage = q->tpage;
-                SwVert v0 = {q->x0, q->y0, q->r0, q->g0, q->b0, q->u0, q->v0};
-                SwVert v1 = {q->x1, q->y1, q->r0, q->g0, q->b0, q->u1, q->v1};
-                SwVert v2 = {q->x2, q->y2, q->r0, q->g0, q->b0, q->u2, q->v2};
-                SwVert v3 = {q->x3, q->y3, q->r0, q->g0, q->b0, q->u3, q->v3};
-                draw_tri_vram(v0, v1, v2, 1, raw, semi, q->tpage, q->clut);
-                draw_tri_vram(v1, v3, v2, 1, raw, semi, q->tpage, q->clut);
+                int slot = resolve_tex_slot(q->tpage, q->clut);
+                if (slot >= 0) {
+                    PsxVert v0 = make_v(q->x0 + ox, q->y0 + oy, (q->u0 + 0.5f) / 256.f, (q->v0 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
+                    PsxVert v1 = make_v(q->x1 + ox, q->y1 + oy, (q->u1 + 0.5f) / 256.f, (q->v1 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
+                    PsxVert v2 = make_v(q->x2 + ox, q->y2 + oy, (q->u2 + 0.5f) / 256.f, (q->v2 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
+                    PsxVert v3 = make_v(q->x3 + ox, q->y3 + oy, (q->u3 + 0.5f) / 256.f, (q->v3 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
+                    uint8_t abr = (uint8_t)((q->tpage >> 5) & 3);
+                    emit_tri(&v0, &v1, &v2, slot, raw, semi, abr);
+                    emit_tri(&v1, &v3, &v2, slot, raw, semi, abr);
+                }
             } else if (base == 0x34) {
-                /* POLY_GT3 */
                 const POLY_GT3 *q = (const POLY_GT3 *)cur;
                 g_cur_tpage = q->tpage;
-                SwVert v0 = {q->x0, q->y0, q->r0, q->g0, q->b0, q->u0, q->v0};
-                SwVert v1 = {q->x1, q->y1, q->r1, q->g1, q->b1, q->u1, q->v1};
-                SwVert v2 = {q->x2, q->y2, q->r2, q->g2, q->b2, q->u2, q->v2};
-                draw_tri_vram(v0, v1, v2, 1, raw, semi, q->tpage, q->clut);
+                int slot = resolve_tex_slot(q->tpage, q->clut);
+                if (slot >= 0) {
+                    PsxVert v0 = make_v(q->x0 + ox, q->y0 + oy, (q->u0 + 0.5f) / 256.f, (q->v0 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
+                    PsxVert v1 = make_v(q->x1 + ox, q->y1 + oy, (q->u1 + 0.5f) / 256.f, (q->v1 + 0.5f) / 256.f, q->r1, q->g1, q->b1);
+                    PsxVert v2 = make_v(q->x2 + ox, q->y2 + oy, (q->u2 + 0.5f) / 256.f, (q->v2 + 0.5f) / 256.f, q->r2, q->g2, q->b2);
+                    emit_tri(&v0, &v1, &v2, slot, raw, semi, (uint8_t)((q->tpage >> 5) & 3));
+                }
             } else if (base == 0x3C) {
-                /* POLY_GT4 */
                 const POLY_GT4 *q = (const POLY_GT4 *)cur;
                 g_cur_tpage = q->tpage;
-                SwVert v0 = {q->x0, q->y0, q->r0, q->g0, q->b0, q->u0, q->v0};
-                SwVert v1 = {q->x1, q->y1, q->r1, q->g1, q->b1, q->u1, q->v1};
-                SwVert v2 = {q->x2, q->y2, q->r2, q->g2, q->b2, q->u2, q->v2};
-                SwVert v3 = {q->x3, q->y3, q->r3, q->g3, q->b3, q->u3, q->v3};
-                draw_tri_vram(v0, v1, v2, 1, raw, semi, q->tpage, q->clut);
-                draw_tri_vram(v1, v3, v2, 1, raw, semi, q->tpage, q->clut);
+                int slot = resolve_tex_slot(q->tpage, q->clut);
+                if (slot >= 0) {
+                    PsxVert v0 = make_v(q->x0 + ox, q->y0 + oy, (q->u0 + 0.5f) / 256.f, (q->v0 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
+                    PsxVert v1 = make_v(q->x1 + ox, q->y1 + oy, (q->u1 + 0.5f) / 256.f, (q->v1 + 0.5f) / 256.f, q->r1, q->g1, q->b1);
+                    PsxVert v2 = make_v(q->x2 + ox, q->y2 + oy, (q->u2 + 0.5f) / 256.f, (q->v2 + 0.5f) / 256.f, q->r2, q->g2, q->b2);
+                    PsxVert v3 = make_v(q->x3 + ox, q->y3 + oy, (q->u3 + 0.5f) / 256.f, (q->v3 + 0.5f) / 256.f, q->r3, q->g3, q->b3);
+                    uint8_t abr = (uint8_t)((q->tpage >> 5) & 3);
+                    emit_tri(&v0, &v1, &v2, slot, raw, semi, abr);
+                    emit_tri(&v1, &v3, &v2, slot, raw, semi, abr);
+                }
             }
         }
         cur = next;
@@ -560,19 +789,116 @@ void DrawOTag(u_long *ot) {
 
     g_frame_count++;
     g_total_prims += prims;
-    present_vram_to_3ds_top();
 
-    if (g_dump_enabled && (g_frame_count == 130 || g_frame_count == 260 || g_frame_count == 360 || g_frame_count == 600)) {
-        dump_disp_bmp(g_frame_count);
+    if (g_c3d_ready) {
+        if (g_cur_verts > 0) {
+            GSPGPU_FlushDataCache(g_vbo, g_cur_verts * sizeof(PsxVert));
+        }
+
+        C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+        uint32_t clear_rgba = 0x000000FFu;
+        if (g_disp_mask && g_draw_env.isbg) {
+            clear_rgba = ((uint32_t)g_draw_env.r0 << 24) |
+                         ((uint32_t)g_draw_env.g0 << 16) |
+                         ((uint32_t)g_draw_env.b0 << 8) | 0xFFu;
+        }
+        C3D_RenderTargetClear(g_top_target, C3D_CLEAR_ALL, clear_rgba, 0);
+        C3D_FrameDrawOn(g_top_target);
+
+        if (g_disp_mask && g_cur_batches > 0) {
+            C3D_BindProgram(&g_shader_prog);
+            C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_u_proj, &g_proj_mtx);
+
+            C3D_AttrInfo *ai = C3D_GetAttrInfo();
+            AttrInfo_Init(ai);
+            AttrInfo_AddLoader(ai, 0, GPU_FLOAT, 2);
+            AttrInfo_AddLoader(ai, 1, GPU_FLOAT, 2);
+            AttrInfo_AddLoader(ai, 2, GPU_UNSIGNED_BYTE, 4);
+
+            C3D_BufInfo *bi = C3D_GetBufInfo();
+            BufInfo_Init(bi);
+            BufInfo_Add(bi, g_vbo, sizeof(PsxVert), 3, 0x210);
+
+            C3D_CullFace(GPU_CULL_NONE);
+            C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+
+            int bound_slot = -2;
+            for (uint32_t i = 0; i < g_cur_batches; i++) {
+                const DrawBatch *b = &g_batches[i];
+                /* Map logical clip rect (0..320, 0..240) to physical 240x400 top screen (x_off=40) */
+                int sc_left   = 240 - (b->clip_y + b->clip_h);
+                int sc_bottom = 40 + b->clip_x;
+                int sc_right  = 240 - b->clip_y;
+                int sc_top    = 40 + (b->clip_x + b->clip_w);
+                if (sc_left < 0) sc_left = 0;
+                if (sc_right > 240) sc_right = 240;
+                if (sc_bottom < 40) sc_bottom = 40;
+                if (sc_top > 360) sc_top = 360;
+                if (sc_left >= sc_right || sc_bottom >= sc_top) continue;
+                C3D_SetScissor(GPU_SCISSOR_NORMAL, (u32)sc_left, (u32)sc_bottom, (u32)sc_right, (u32)sc_top);
+
+                C3D_TexEnv *env = C3D_GetTexEnv(0);
+                C3D_TexEnvInit(env);
+                if (b->tex_slot >= 0) {
+                    if (bound_slot != b->tex_slot) {
+                        C3D_TexBind(0, &g_tex_cache[b->tex_slot].tex);
+                        bound_slot = b->tex_slot;
+                    }
+                    if (b->raw_tex) {
+                        C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, 0, 0);
+                        C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+                        C3D_TexEnvScale(env, C3D_Both, GPU_TEVSCALE_1);
+                    } else {
+                        C3D_TexEnvSrc(env, C3D_RGB, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+                        C3D_TexEnvFunc(env, C3D_RGB, GPU_MODULATE);
+                        C3D_TexEnvScale(env, C3D_RGB, GPU_TEVSCALE_2);
+                        C3D_TexEnvSrc(env, C3D_Alpha, GPU_TEXTURE0, 0, 0);
+                        C3D_TexEnvFunc(env, C3D_Alpha, GPU_REPLACE);
+                    }
+
+                    if (!b->semi) {
+                        C3D_AlphaTest(true, GPU_GREATER, 0);
+                        set_opaque_blend();
+                        C3D_DrawArrays(GPU_TRIANGLES, (int)b->first_vert, (int)b->vert_count);
+                    } else {
+                        /* Pass 1: STP=0 texels (alpha==255) draw opaque */
+                        C3D_AlphaTest(true, GPU_GREATER, 128);
+                        set_opaque_blend();
+                        C3D_DrawArrays(GPU_TRIANGLES, (int)b->first_vert, (int)b->vert_count);
+                        /* Pass 2: STP=1 texels (alpha==128) blend using ABR */
+                        C3D_AlphaTest(true, GPU_EQUAL, 128);
+                        apply_abr_blend(b->abr);
+                        C3D_DrawArrays(GPU_TRIANGLES, (int)b->first_vert, (int)b->vert_count);
+                    }
+                } else {
+                    C3D_TexEnvSrc(env, C3D_Both, GPU_PRIMARY_COLOR, 0, 0);
+                    C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+                    C3D_TexEnvScale(env, C3D_Both, GPU_TEVSCALE_1);
+                    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+                    if (b->semi) apply_abr_blend(b->abr);
+                    else set_opaque_blend();
+                    C3D_DrawArrays(GPU_TRIANGLES, (int)b->first_vert, (int)b->vert_count);
+                }
+            }
+            C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
+            set_opaque_blend();
+        }
+
+        C3D_FrameEnd(0);
+
+        if (g_dump_enabled && (g_frame_count == 260 || g_frame_count == 425 || g_frame_count == 490 || g_frame_count == 560)) {
+            dump_top_fb_bmp(g_frame_count);
+        }
     }
 
     psx_pad_poll();
     psx_cd_tick();
 
     if (g_frame_count <= 5 || (g_frame_count % 30) == 0) {
-        psx_logf("FRAME %u: ot_prims=%u total_prims=%u load_img=%u vsync=%u",
-                 (unsigned)g_frame_count, (unsigned)prims, (unsigned)g_total_prims,
-                 (unsigned)g_load_images, (unsigned)g_vsync_ticks);
+        psx_logf("FRAME %u: prims=%u batches=%u verts=%u tex_up=%u load_img=%u vsync=%u",
+                 (unsigned)g_frame_count, (unsigned)prims, (unsigned)g_cur_batches,
+                 (unsigned)g_cur_verts, (unsigned)g_tex_uploads, (unsigned)g_load_images,
+                 (unsigned)g_vsync_ticks);
     }
 
     if (!aptMainLoop()) {

@@ -17,6 +17,7 @@ GCC = f"{DKP}/devkitARM/bin/arm-none-eabi-gcc"
 NM = f"{DKP}/devkitARM/bin/arm-none-eabi-nm"
 OBJCOPY = f"{DKP}/devkitARM/bin/arm-none-eabi-objcopy"
 TOOL_3DSX = f"{DKP}/tools/bin/3dsxtool"
+PICASSO = f"{DKP}/tools/bin/picasso"
 LIBCTRU_INC = f"{DKP}/libctru/include"
 LIBCTRU_LIB = f"{DKP}/libctru/lib"
 
@@ -170,7 +171,20 @@ def main():
     r_gen = run_checked(gen_cmd, "gen_psx_tables")
     print(r_gen.stdout.strip())
 
-    # 4. Compile 3DS shim C and ASM files + generated relocation table
+    # 4. Compile Picasso vertex shader and 3DS shim C/ASM files + generated relocation table
+    vshader_src = os.path.join(port_dir, "src", "psx_vshader.v.pica")
+    vshader_bin = os.path.join(args.out_dir, "psx_vshader.shbin")
+    vshader_hdr = os.path.join(args.out_dir, "psx_vshader_shbin.h")
+    run_checked([PICASSO, "-o", vshader_bin, vshader_src], "picasso/psx_vshader")
+    sh_bytes = open(vshader_bin, "rb").read()
+    with open(vshader_hdr, "w") as hf:
+        hf.write("#pragma once\n#include <stdint.h>\n")
+        hf.write(f"static const uint32_t psx_vshader_shbin_size = {len(sh_bytes)}u;\n")
+        hf.write("static const uint8_t psx_vshader_shbin[] = {\n")
+        for i in range(0, len(sh_bytes), 16):
+            hf.write("  " + ",".join(f"0x{b:02X}" for b in sh_bytes[i:i+16]) + ",\n")
+        hf.write("};\n")
+
     shim_srcs = sorted(glob.glob(os.path.join(port_dir, "src/*.c"))) + \
                 sorted(glob.glob(os.path.join(port_dir, "src/*.S"))) + \
                 [psx_reloc_c]
@@ -181,6 +195,7 @@ def main():
         "-march=armv6k", "-mtune=mpcore", "-mfloat-abi=hard", "-mtp=soft",
         "-O2", "-D__3DS__", "-DM2CTX=1",
         f"-I{LIBCTRU_INC}",
+        f"-I{args.out_dir}",
         f"-I{shim_inc}",
         f"-I{os.path.join(port_dir, 'src')}",
         f"-I{args.decomp}/include",
@@ -205,7 +220,7 @@ def main():
         *decomp_objs,
         *overlay_objs_all,
         psx_syms_ld,
-        f"-L{LIBCTRU_LIB}", "-lctru", "-lm",
+        f"-L{LIBCTRU_LIB}", "-lcitro3d", "-lctru", "-lm",
         "-o", elf_path,
     ]
     run_checked(link_cmd, "link")

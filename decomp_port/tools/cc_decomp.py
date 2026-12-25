@@ -28,6 +28,19 @@ RE_CD_DATA_DONE = re.compile(r'if\s*\(\s*--Cd_comb_work\.count\s*==\s*0\s*\)\s*\
 RE_BREAK_ASM = re.compile(r'__asm__\s+volatile\s*\(\s*"break\s+1024"\s*\)')
 # Avoid shadowing newlib POSIX open/close/read/write with PS1 memory card BIOS calls
 RE_MC_CALL = re.compile(r'(?<!\.)(?<!->)\b(open|close|read|write|format)\s*\(')
+# Capcom's original PS1 map renderer uses (u_long *)1 as a non-NULL sentinel (safe on PS1, faults on ARM32)
+RE_TAIL_ONE = re.compile(r'\btail\s*=\s*\(\s*u_long\s*\*\s*\)\s*1\s*;')
+# Yield main.c's VSync spin-wait cleanly to 3DS VBlank (Vsync_wait expands to scratchpad+0x0001)
+RE_VSYNC_SPIN = re.compile(r'while\s*\(\s*Vsync_count\s*<[^\n;]+\)\s*\{\s*\}')
+# ST00 mouth/eye cue animation reads *(sint16 *)0x00000002 on PS1 before first cue initializes pointers
+RE_ST00_MOUTH_1 = re.compile(r'count\s*=\s*D_80122460_S->count\s*;')
+RE_ST00_MOUTH_2 = re.compile(r'count\s*=\s*D_80122468_S->count\s*;')
+# Untag 24-bit masked PS1 pointers in map/HED/IDX/STG/collision code (top byte holds flags)
+RE_UNTAG_PTR = re.compile(r'(\(\s*(?:STG_MODEL|uint32|u_long)\s*\*\s*\))\s*\(\s*([^;()]+(?:\([^;()]*\)[^;()]*)*?)\s*&\s*0xFFFFFF\s*\)')
+RE_UNTAG_PTR_PLUS4 = re.compile(r'\(\s*u_long\s*\*\s*\)\s*\(\s*\(\s*([A-Za-z0-9_]+)\s*&\s*0xFFFFFF\s*\)\s*\+\s*4\s*\)')
+RE_UNTAG_OR80 = re.compile(r'\(\s*([A-Za-z0-9_\[\]]+)\s*&\s*0xFFFFFF\s*\)\s*\|\s*0x80000000')
+RE_HED_IDX_CMP = re.compile(r'\(\s*Stage_hed_tbl\[j\]\.model\s*&\s*0xFFFFFF\s*\)\s*==\s*\(\s*\(\s*uint32\s*\)\s*Stage_idx_tbl\[i\]\.ptr\s*&\s*0xFFFFFF\s*\)')
+RE_UNTAG_IDX_U18 = re.compile(r'\(\s*uint32\s*\*\s*\)\s*\(\s*\(\s*uint32\s*\)\s*([A-Za-z0-9_\[\].>-]+->unk18)\s*&\s*0xFFFFFF\s*\)')
 
 
 def rewrite_psx_literals(src_text):
@@ -50,6 +63,15 @@ def rewrite_psx_literals(src_text):
     out = RE_CD_DATA_DONE.sub('if (--Cd_comb_work.count == 0) { psx_comb_data_finish(); Cd_head_state = 0; }', out)
     out = RE_BREAK_ASM.sub('psx_debug_break()', out)
     out = RE_MC_CALL.sub(r'psx_mc_\1(', out)
+    out = RE_TAIL_ONE.sub('{ static u_long _psx_dummy_tail = 0; tail = &_psx_dummy_tail; }', out)
+    out = RE_VSYNC_SPIN.sub(lambda m: m.group(0)[:-1] + ' extern void psx_vsync_wait_step(void); psx_vsync_wait_step(); }', out)
+    out = RE_ST00_MOUTH_1.sub('if (!D_80122460_S) { static STAGE_MOUTH _zm1 = {0, 0}; D_80122460_S = &_zm1; } count = D_80122460_S->count;', out)
+    out = RE_ST00_MOUTH_2.sub('if (!D_80122468_S) { static STAGE_MOUTH _zm2 = {0, 0}; D_80122468_S = &_zm2; } count = D_80122468_S->count;', out)
+    out = RE_UNTAG_IDX_U18.sub(r'(uint32 *)psx_untag24((uint32_t)(\1))', out)
+    out = RE_UNTAG_PTR_PLUS4.sub(r'(u_long *)(psx_untag24((uint32_t)(\1)) + 4)', out)
+    out = RE_UNTAG_PTR.sub(r'\1psx_untag24((uint32_t)(\2))', out)
+    out = RE_UNTAG_OR80.sub(r'psx_untag24((uint32_t)(\1))', out)
+    out = RE_HED_IDX_CMP.sub('psx_untag24(Stage_hed_tbl[j].model) == psx_untag24((uint32_t)Stage_idx_tbl[i].ptr)', out)
     return out
 
 

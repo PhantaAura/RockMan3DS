@@ -46,17 +46,23 @@ void ChangeClearPAD(long val) {
 }
 
 extern uint32_t psx_gpu_frame_count(void);
-static int g_autopress_start = -1;
+static int g_autopress_mode = -1; /* 0=off, 1=title, 2=newgame */
 
 void psx_pad_poll(void) {
     hidScanInput();
     u32 k = hidKeysHeld();
     if (!g_pad_started || !g_pad_buf_a || g_pad_len_a < 4) return;
 
-    if (g_autopress_start < 0) {
-        FILE *f = fopen("sdmc:/3ds/Legends3DSDecomp/autopress_title.flag", "rb");
-        g_autopress_start = f ? 1 : 0;
-        if (f) fclose(f);
+    if (g_autopress_mode < 0) {
+        FILE *f2 = fopen("sdmc:/3ds/Legends3DSDecomp/autopress_newgame.flag", "rb");
+        if (f2) {
+            g_autopress_mode = 2;
+            fclose(f2);
+        } else {
+            FILE *f1 = fopen("sdmc:/3ds/Legends3DSDecomp/autopress_title.flag", "rb");
+            g_autopress_mode = f1 ? 1 : 0;
+            if (f1) fclose(f1);
+        }
     }
 
     uint16_t psx = 0;
@@ -75,11 +81,22 @@ void psx_pad_poll(void) {
     if (k & KEY_B)      psx |= PAD_CROSS;
     if (k & KEY_Y)      psx |= PAD_SQUARE;
 
-    /* Optional test-only auto-press to skip ST01 intro into Title Screen */
-    if (g_autopress_start == 1) {
+    /* Optional test-only auto-press: mode 1 skips ST01->Title; mode 2 also picks New Game->ST00 */
+    if (g_autopress_mode >= 1) {
         uint32_t fr = psx_gpu_frame_count();
         if (fr >= 155 && fr <= 165) {
             psx |= PAD_START;
+        }
+        if (g_autopress_mode >= 2) {
+            if (fr >= 265 && fr <= 272) {
+                psx |= PAD_START;
+            } else if (fr >= 325 && fr <= 332) {
+                psx |= PAD_CROSS;
+            } else if (fr >= 450 && fr <= 456) {
+                psx |= PAD_START;
+            } else if (fr >= 500 && fr <= 545) {
+                psx |= PAD_UP;
+            }
         }
     }
 

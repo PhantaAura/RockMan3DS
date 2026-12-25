@@ -64,21 +64,25 @@ void SetGeomScreen(long h) {
 
 void SetFogNear(long a, long h) {
     if (a <= 0) a = 1;
-    /* PsyQ formula: DQA = -(a * h / 100)? Standard PsyQ: dqa = (-a * h) >> 6, dqb = (1<<24) */
-    g_gte.dqa = (int16_t)clamp_i32((-(int64_t)a * (int64_t)h) / 100, -32768, 32767);
+    if (h <= 0) h = 1;
+    /* Sony PsyQ SetFogNear(a, h): DQB = 0x01400000 (320 << 16), DQA = -(320 * a) / h.
+     * Gives ir0 = 0 at z = a and ir0 = 4096 (100% fog) at z = 5 * a. */
+    g_gte.dqa = (int16_t)clamp_i32((-(int64_t)320 * (int64_t)a) / (int64_t)h, -32768, 32767);
     g_gte.dqb = 0x01400000;
 }
 
 void SetFarColor(long rfc, long gfc, long bfc) {
-    g_gte.fc[0] = (int32_t)rfc;
-    g_gte.fc[1] = (int32_t)gfc;
-    g_gte.fc[2] = (int32_t)bfc;
+    /* GTE RFC/GFC/BFC are 4.12 fixed-point (0..255 << 4). */
+    g_gte.fc[0] = (int32_t)(rfc << 4);
+    g_gte.fc[1] = (int32_t)(gfc << 4);
+    g_gte.fc[2] = (int32_t)(bfc << 4);
 }
 
 void SetBackColor(long rbk, long gbk, long bbk) {
-    g_gte.bk[0] = (int32_t)rbk;
-    g_gte.bk[1] = (int32_t)gbk;
-    g_gte.bk[2] = (int32_t)bbk;
+    /* GTE RBK/GBK/BBK are 4.12 fixed-point (0..255 << 4). */
+    g_gte.bk[0] = (int32_t)(rbk << 4);
+    g_gte.bk[1] = (int32_t)(gbk << 4);
+    g_gte.bk[2] = (int32_t)(bbk << 4);
 }
 
 void SetColorMatrix(MATRIX *m) {
