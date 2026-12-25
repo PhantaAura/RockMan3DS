@@ -38,3 +38,6 @@ sd_out/
 .sd_out-staging/
 CDDATA/
 .claude/worktrees/
+decomp_port/assets/icon.png
+decomp_port/assets/banner.png
+decomp_port/assets/banner.wav
