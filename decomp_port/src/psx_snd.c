@@ -827,7 +827,7 @@ void psx_snd_tick_60hz(void) {
         steps++;
     }
     if (elapsed >= ticks_60 * 4) g_snd_last_tick = now;
-    if (steps == 0) steps = 1;
+    if (steps == 0) return;
 
     for (int step = 0; step < steps; step++) {
         /* 1. Release decay on SEQ synth voices */
