@@ -182,8 +182,8 @@ long TestEvent(u_long event) {
     return 0;
 }
 
-/* --- SD-backed PS1 Memory Card (Slot 1 = sdmc:/3ds/Legends3DSDecomp/saves) --- */
-static const char *kSaveDir = "sdmc:/3ds/Legends3DSDecomp/saves";
+/* --- SD-backed PS1 Memory Card (Slot 1 = sdmc:/3ds/RockMan3DS/saves) --- */
+static const char *kSaveDir = "sdmc:/3ds/RockMan3DS/saves";
 
 static void ensure_save_dir(void) {
     mkdir(kSaveDir, 0777);

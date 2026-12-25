@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
+#include <sys/stat.h>
 
 extern void psx_threads_init_tot(void);
 extern void psx_gpu_init_3ds(void);
@@ -32,12 +33,16 @@ int main(int argc, char **argv) {
     gfxInitDefault();
     gfxSet3D(true);
 
-    const char *base_dir = "sdmc:/3ds/Legends3DSDecomp";
+    const char *base_dir = "sdmc:/3ds/RockMan3DS";
+    char mods_dir[256];
+    snprintf(mods_dir, sizeof(mods_dir), "%s/mods", base_dir);
+    mkdir(mods_dir, 0777);
+
     char log_path[256];
     snprintf(log_path, sizeof(log_path), "%s/boot.log", base_dir);
     g_log_fp = fopen(log_path, "w");
 
-    psx_logf("=== MML3DS Decomp Port (Milestone 1) ===");
+    psx_logf("=== RockMan3DS (Native 3DS Decomp Port) ===");
     psx_logf("g_psx_ram = %p .. %p (24-bit OT safe: %s)",
              (void *)g_psx_ram, (void *)(g_psx_ram + sizeof(g_psx_ram)),
              ((uintptr_t)(g_psx_ram + sizeof(g_psx_ram)) <= 0x00FF0000u) ? "YES" : "NO!");
@@ -45,7 +50,14 @@ int main(int argc, char **argv) {
     psx_cd_init_index(base_dir);
 
     char exe_path[256];
-    snprintf(exe_path, sizeof(exe_path), "%s/ROCK_NEO.EXE", base_dir);
+    snprintf(exe_path, sizeof(exe_path), "%s/mods/ROCK_NEO.EXE", base_dir);
+    FILE *mod_exe = fopen(exe_path, "rb");
+    if (mod_exe) {
+        fclose(mod_exe);
+        psx_logf("MOD override: ROCK_NEO.EXE");
+    } else {
+        snprintf(exe_path, sizeof(exe_path), "%s/ROCK_NEO.EXE", base_dir);
+    }
     PsxRelocStats st;
     if (!psx_mem_load_rock_neo(exe_path, &st)) {
         psx_logf("Place your ROCK_NEO.EXE at %s", exe_path);

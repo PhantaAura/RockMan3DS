@@ -20,8 +20,12 @@
 int g_3ds_widescreen     = 1;
 int g_3ds_stereo_enabled = 1;
 int g_3ds_modern_move    = 1;
+int g_3ds_fast_text      = 1;
+int g_3ds_lockon_toggle  = 0;
+int g_3ds_lockon_latched = 0;
 int g_3ds_show_log       = 0;
 int g_3ds_data_save_req  = 0;
+int g_3ds_swap_arm_req   = 0;
 
 /* Ring buffer for optional bottom-screen debug log overlay */
 #define LOG_RING_LINES 24
@@ -338,7 +342,10 @@ enum {
     BTN_MENU      = 6,
     BTN_3D        = 7,
     BTN_LOG       = 8,
-    BTN_COUNT     = 9
+    BTN_SWAP_ARM  = 9,
+    BTN_FAST_TXT  = 10,
+    BTN_LOCK_TGL  = 11,
+    BTN_COUNT     = 12
 };
 
 typedef struct { int x, y, w, h; } UiRect;
@@ -352,6 +359,9 @@ static const UiRect kBtns[BTN_COUNT] = {
     { 163, 184,  72, 34 }, /* BTN_MENU      */
     { 240, 184,  72, 34 }, /* BTN_3D        */
     { 272,   6,  42, 18 }, /* BTN_LOG       */
+    {  14,  63, 178, 15 }, /* BTN_SWAP_ARM  */
+    { 126,  79,  88, 14 }, /* BTN_FAST_TXT  */
+    { 220,  79,  86, 14 }, /* BTN_LOCK_TGL  */
 };
 
 static int hit_button(int tx, int ty) {
@@ -414,6 +424,18 @@ uint16_t psx_botui_handle_touch(int held, int down, int tx, int ty) {
         case BTN_LOG:
             if (down) g_3ds_show_log = 1;
             break;
+        case BTN_SWAP_ARM:
+            if (down && can_call_data_now()) g_3ds_swap_arm_req = 1;
+            break;
+        case BTN_FAST_TXT:
+            if (down) g_3ds_fast_text = !g_3ds_fast_text;
+            break;
+        case BTN_LOCK_TGL:
+            if (down) {
+                g_3ds_lockon_toggle = !g_3ds_lockon_toggle;
+                g_3ds_lockon_latched = 0;
+            }
+            break;
         default:
             break;
     }
@@ -463,7 +485,7 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
                      stage_display_name(Game_work.stage_no),
                      (unsigned)Game_work.stage_no, (unsigned)Game_work.area_no);
         } else {
-            snprintf(hdr_sub, sizeof(hdr_sub), "MEGA MAN LEGENDS 3DS");
+            snprintf(hdr_sub, sizeof(hdr_sub), "ROCKMAN 3DS");
         }
         draw_text(32, 5, 1.0f, hdr_sub, 235, 248, 255);
 
@@ -514,17 +536,37 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
         /* Divider line inside telemetry card */
         draw_rect(16, 62, 288, 1, 46, 98, 168, 200);
 
-        /* Special Weapon + Zenny */
-        draw_text(18, 69, 1.0f, "ARM:", 120, 210, 255);
-        draw_text(46, 69, 1.0f, weapon_display_name(Player_work[0].weapon_right_no), 230, 245, 255);
+        /* Special Weapon (tap to Quick-Swap when developed!) + Zenny */
+        draw_text(18, 67, 1.0f, "ARM:", 120, 210, 255);
+        draw_text(46, 67, 1.0f, weapon_display_name(Player_work[0].weapon_right_no),
+                  (Player_work[0].tbl_sel != 0 && Player_work[0].unk44E > 0) ? 140 : 230,
+                  (Player_work[0].tbl_sel != 0 && Player_work[0].unk44E > 0) ? 255 : 245, 255);
 
         char z_txt[28];
         snprintf(z_txt, sizeof(z_txt), "Z %ld", (long)Game_work.money);
-        draw_text(196, 69, 1.0f, z_txt, 255, 215, 72);
+        draw_text(204, 67, 1.0f, z_txt, 255, 215, 72);
 
-        char sub_txt[48];
-        snprintf(sub_txt, sizeof(sub_txt), "CANTEEN:%u   SAVES:SD SLOT 1", (unsigned)Game_work.unk07C);
+        char sub_txt[24];
+        snprintf(sub_txt, sizeof(sub_txt), "CANTEEN:%u", (unsigned)Game_work.unk07C);
         draw_text(18, 82, 1.0f, sub_txt, 145, 185, 225);
+
+        /* Compact QoL Toggle Pills: FAST TEXT & LOCK-ON TOGGLE */
+        draw_bevel_panel(126, 79, 88, 14,
+                         g_3ds_fast_text ? 22 : 24, g_3ds_fast_text ? 90 : 40, g_3ds_fast_text ? 132 : 76,
+                         12, 34, 62,
+                         g_3ds_fast_text ? 96 : 86, g_3ds_fast_text ? 238 : 138, g_3ds_fast_text ? 210 : 185,
+                         g_pressed_btn == BTN_FAST_TXT);
+        draw_text_centered(170, 82, 1.0f, g_3ds_fast_text ? "TXT:FAST" : "TXT:NORM",
+                           g_3ds_fast_text ? 150 : 195, 255, g_3ds_fast_text ? 215 : 225);
+
+        draw_bevel_panel(220, 79, 86, 14,
+                         g_3ds_lockon_toggle ? 22 : 24, g_3ds_lockon_toggle ? 90 : 40, g_3ds_lockon_toggle ? 132 : 76,
+                         12, 34, 62,
+                         g_3ds_lockon_toggle ? 96 : 86, g_3ds_lockon_toggle ? 238 : 138, g_3ds_lockon_toggle ? 210 : 185,
+                         g_pressed_btn == BTN_LOCK_TGL);
+        draw_text_centered(263, 82, 1.0f,
+                           g_3ds_lockon_toggle ? (g_3ds_lockon_latched ? "LCK:ON*" : "LCK:TGL") : "LCK:HLD",
+                           g_3ds_lockon_latched ? 255 : 195, g_3ds_lockon_toggle ? 255 : 225, g_3ds_lockon_latched ? 120 : 225);
 
         /* 4. Primary Action Buttons */
         int data_ok = can_call_data_now();

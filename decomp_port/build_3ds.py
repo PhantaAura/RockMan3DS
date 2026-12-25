@@ -17,6 +17,7 @@ GCC = f"{DKP}/devkitARM/bin/arm-none-eabi-gcc"
 NM = f"{DKP}/devkitARM/bin/arm-none-eabi-nm"
 OBJCOPY = f"{DKP}/devkitARM/bin/arm-none-eabi-objcopy"
 TOOL_3DSX = f"{DKP}/tools/bin/3dsxtool"
+TOOL_SMDH = f"{DKP}/tools/bin/smdhtool"
 PICASSO = f"{DKP}/tools/bin/picasso"
 LIBCTRU_INC = f"{DKP}/libctru/include"
 LIBCTRU_LIB = f"{DKP}/libctru/lib"
@@ -54,12 +55,73 @@ def parse_overlay_yaml(decomp, name):
     return vbase, dstart, dend, stcom
 
 
+def make_default_icon_png(path):
+    """Generate a clean 48x48 cobalt-blue Mega Man Crest placeholder PNG (zero external deps)."""
+    import struct, zlib
+    w, h = 48, 48
+    raw = bytearray()
+    for y in range(h):
+        raw.append(0)
+        for x in range(w):
+            if x < 2 or y < 2 or x >= w - 2 or y >= h - 2:
+                r, g, b = 10, 22, 52
+            elif x < 4 or y < 4:
+                r, g, b = 88, 212, 255
+            elif x >= w - 4 or y >= h - 4:
+                r, g, b = 18, 52, 112
+            elif 18 <= x < 30 and 12 <= y < 36:
+                r, g, b = 255, 216, 76
+            elif 12 <= x < 36 and 18 <= y < 30:
+                r, g, b = 72, 186, 255
+            else:
+                r, g, b = 22, 86, 192
+            raw.extend((r, g, b, 255))
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b"")
+    with open(path, "wb") as f:
+        f.write(png)
+
+
+def make_default_banner_png(path):
+    """Generate a clean 256x128 cobalt-blue Mega Man Legends Home Menu banner PNG."""
+    import struct, zlib
+    w, h = 256, 128
+    raw = bytearray()
+    for y in range(h):
+        raw.append(0)
+        for x in range(w):
+            if x < 4 or y < 4 or x >= w - 4 or y >= h - 4:
+                r, g, b = 10, 22, 52
+            elif x < 7 or y < 7:
+                r, g, b = 88, 212, 255
+            elif x >= w - 7 or y >= h - 7:
+                r, g, b = 18, 52, 112
+            elif 104 <= x < 152 and 24 <= y < 104:
+                r, g, b = 255, 216, 76
+            elif 80 <= x < 176 and 46 <= y < 82:
+                r, g, b = 72, 186, 255
+            else:
+                r = 14 + (y * 12) // h
+                g = 46 + (y * 36) // h
+                b = 112 + (y * 64) // h
+            raw.extend((r, g, b, 255))
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b"")
+    with open(path, "wb") as f:
+        f.write(png)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--decomp", default=os.path.expanduser("~/Desktop/3DSPORTS/MegaManLegendsDecomp-clean"))
     ap.add_argument("--out-dir", default="/tmp/mml3ds-decomp-build")
     ap.add_argument("--jobs", type=int, default=8)
     ap.add_argument("--rebuild", action="store_true", help="Force full recompile of all objects")
+    ap.add_argument("--cia", action="store_true", help="Also package RockMan3DS.cia (requires bannertool + makerom)")
     args = ap.parse_args()
 
     port_dir = os.path.dirname(os.path.abspath(__file__))
@@ -242,14 +304,15 @@ def main():
         run_checked([GCC] + flags + ["-c", src, "-o", out_o], f"shim/{os.path.basename(src)}")
         shim_objs.append(out_o)
 
-    # 5. Link into ELF and convert to .3dsx
-    elf_path = os.path.join(args.out_dir, "Legends3DSDecomp.elf")
-    dsx_path = os.path.join(args.out_dir, "Legends3DSDecomp.3dsx")
-    print("[5/5] Linking Legends3DSDecomp.elf -> Legends3DSDecomp.3dsx...")
+    # 5. Link into ELF, build SMDH icon/metadata, convert to RockMan3DS.3dsx (and optional .cia)
+    elf_path = os.path.join(args.out_dir, "RockMan3DS.elf")
+    dsx_path = os.path.join(args.out_dir, "RockMan3DS.3dsx")
+    smdh_path = os.path.join(args.out_dir, "RockMan3DS.smdh")
+    print("[5/5] Linking RockMan3DS.elf -> RockMan3DS.3dsx...")
     link_cmd = [
         GCC, "-specs=3dsx.specs",
         "-march=armv6k", "-mtune=mpcore", "-mfloat-abi=hard", "-mtp=soft",
-        "-Wl,-Map," + os.path.join(args.out_dir, "Legends3DSDecomp.map"),
+        "-Wl,-Map," + os.path.join(args.out_dir, "RockMan3DS.map"),
         *shim_objs,
         *decomp_objs,
         *overlay_objs_all,
@@ -258,9 +321,55 @@ def main():
         "-o", elf_path,
     ]
     run_checked(link_cmd, "link")
-    run_checked([TOOL_3DSX, elf_path, dsx_path], "3dsxtool")
+
+    custom_icon = os.path.join(port_dir, "assets", "icon.png")
+    icon_path = custom_icon if os.path.exists(custom_icon) else os.path.join(args.out_dir, "default_icon.png")
+    if not os.path.exists(icon_path):
+        make_default_icon_png(icon_path)
+
+    if os.path.exists(TOOL_SMDH):
+        run_checked([
+            TOOL_SMDH, "--create",
+            "RockMan3DS",
+            "Mega Man Legends Native 3DS Port (MegaManLegendsDecomp)",
+            "RockMan3DS / rickdgray",
+            icon_path,
+            smdh_path,
+        ], "smdhtool")
+        run_checked([TOOL_3DSX, elf_path, dsx_path, f"--smdh={smdh_path}"], "3dsxtool")
+    else:
+        run_checked([TOOL_3DSX, elf_path, dsx_path], "3dsxtool")
+
     sz = os.path.getsize(dsx_path)
     print(f"SUCCESS: built {dsx_path} ({sz} bytes)")
+
+    if args.cia:
+        rsf_path = os.path.join(port_dir, "assets", "RockMan3DS.rsf")
+        banner_bin = os.path.join(args.out_dir, "RockMan3DS.bnr")
+        cia_path = os.path.join(args.out_dir, "RockMan3DS.cia")
+        custom_banner = os.path.join(port_dir, "assets", "banner.png")
+        banner_img = custom_banner if os.path.exists(custom_banner) else os.path.join(args.out_dir, "default_banner.png")
+        if not os.path.exists(banner_img):
+            make_default_banner_png(banner_img)
+        audio_wav = os.path.join(port_dir, "assets", "banner.wav")
+        if not os.path.exists(audio_wav):
+            import struct
+            audio_wav = os.path.join(args.out_dir, "silent_banner.wav")
+            ns = 5512
+            with open(audio_wav, "wb") as wf:
+                wf.write(b"RIFF" + struct.pack("<I", 36 + ns * 2) + b"WAVEfmt " +
+                         struct.pack("<IHHIIHH", 16, 1, 1, 22050, 44100, 2, 16) +
+                         b"data" + struct.pack("<I", ns * 2) + (b"\x00" * (ns * 2)))
+        run_checked(["bannertool", "makebanner", "-i", banner_img, "-a", audio_wav, "-o", banner_bin], "bannertool")
+        run_checked([
+            "makerom", "-f", "cia", "-target", "t", "-exefslogo",
+            "-o", cia_path,
+            "-elf", elf_path,
+            "-rsf", rsf_path,
+            "-icon", smdh_path,
+            "-banner", banner_bin,
+        ], "makerom")
+        print(f"SUCCESS: built {cia_path} ({os.path.getsize(cia_path)} bytes)")
 
 
 if __name__ == "__main__":

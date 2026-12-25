@@ -1,57 +1,50 @@
-# decomp_port: B7 trial (compile the matching decomp instead of hand-porting)
+# RockMan3DS — Native Nintendo 3DS Decompilation Port of Mega Man Legends
 
-Standalone; not part of the main CMake build. Reads `~/Desktop/3DSPORTS/MegaManLegendsDecomp`
-(MIT) read-only. `probe.sh` reproduces every number below in about a minute.
+A native ARM32 Nintendo 3DS / Old 3DS XL port of *Mega Man Legends* (PlayStation 1, USA `SLUS-00603`), compiled directly from matching C decompilation source and running on the 3DS PICA200 GPU (`citro3d`) and 24-channel DSP (`ndsp`) at a locked **30 fps**.
 
-## Result (2026-12-13, Claude): compiles; does not run yet. Verdict: viable, not cheap
+> **BYOG (Bring Your Own Game):** This repository contains **zero** copyrighted Capcom code, binaries, models, textures, audio, or disc files. You must supply your own legal copy of *Mega Man Legends (USA)* (`SLUS-00603`) to build and extract game data.
 
-**What works.** All 28 ROCK_NEO C files, the 10 ST00 files and ST00's 7 `stage_common` files
-(45 total) go through clang for `armv6k-none-eabi`. 43/45 compile to objects as-is; the other
-two fail only on GTE inline asm in a form the probe's crude filter misses. The C itself
-is portable: apart from GTE asm, the only errors are ~30 missing prototypes.
+---
 
-**Shim surface** (symbols nothing in those 45 files defines): 1026.
-- ~810 **data symbols**: 691 `D_800xxxxx`/`D_801xxxxx` plus ~120 named ones (`Game_work`,
-  `Player_work`, `Scene_func_tbl`, `Sound_*_tbl`, `stcomNN_D_*`...).
-- ~110 **PsyQ calls**: GPU/OT (~20), GTE lib (~25), CD (~12), libsnd/SPU `Ss*`/`Spu*` (~40),
-  pad/card/file/thread/event (~25).
-- 51 `func_*`: the 18 `INCLUDE_ASM` functions plus code in other overlays/files.
+## Credits & Acknowledgments
 
-## What blocks it (ranked by cost)
+- **Matching PS1 Decompilation:** Built on top of **[MegaManLegendsDecomp](https://github.com/rickdgray/MegaManLegendsDecomp)** by **rickdgray** and contributors (MIT License). All 7,048 functions across `ROCK_NEO.EXE`, all 31 stage overlays (`r3_st00`–`r3_st1e`), `r3_sup`, and all 12 special weapon overlays (`r3_shl02`–`r3_shl0d`) come directly from their extraordinary decompilation work.
+- **3DS Homebrew Toolchain:** [devkitPro](https://devkitpro.org/) (`devkitARM`, `libctru`, `citro3d`, `picasso`, `3dsxtool`, `smdhtool`), `bannertool`, and `makerom`.
+- *Mega Man Legends* / *Rockman DASH* is © Capcom. This project is an independent fan preservation/porting effort with no affiliation with Capcom.
 
-1. **Data is not C.** Every `.data`/`.rodata` table is a raw splat blob at a fixed address
-   (ROCK_NEO ~94 KB data + ~185 KB BSS; ST00 ~35 KB), reached by address-named symbols and
-   full of embedded MIPS pointers (slot routine tables, model/anim/text tables). Plan:
-   one 2 MB "PS1 RAM" array linked at a fixed address in the 3dsx, every `D_8xxxxxxx` defined
-   as `RAM + (addr - 0x80000000)` via `--defsym` (generated from `symbol_addrs.txt` + the
-   splat outputs), blobs loaded at runtime from the user's own EXE/BIN, then **pointer
-   relocation**: function addresses -> ARM function pointers (address->function table),
-   data addresses -> +delta. Telling pointers from integers needs splat's symbolized data
-   output (run the decomp's extraction on the user's disc, in scratch, never committed).
-   Est. 1-2 weeks of sessions; this is the real risk (missed pointers crash late).
-2. **Drawing.** The game builds PS1 GPU primitive packets (POLY_FT4/GT3..., OT lists,
-   `DrawOTag`, VRAM `LoadImage`/CLUT/TPage). Needs a PS1-GPU-command renderer on citro3d
-   with a VRAM texture cache. This repo's renderer is model-level, so reuse is limited to
-   texture decode and citro3d plumbing. Est. 1-2 weeks. (Most of the 18 asm functions are
-   draw code — `mesh_draw`, `parts_model_draw*`, gauges — replaced by this.)
-3. **Sound.** libsnd sequencer (`SsSeq*`, `SsVab*`) + SPU: needs a SEQ/VAB player, or
-   route to this repo's audio code. Est. ~1 week; can be stubbed silent to boot.
-4. **GTE.** 546 inline-asm macro uses -> a C GTE (port from the psxrecomp oracle). 2-3 days.
-5. **Small:** scratchpad (176 fixed `0x1F80xxxx` casts in headers) -> array; 60 fixed
-   `(T*)0x80xxxxxx` casts -> RAM base; CD file reads -> user's extraction; pad/card.
+---
 
-**Not a blocker:** overlays. Rename each overlay's symbols (`objcopy --prefix-symbols` or
-`-D`), link all 44 into one binary (~3-4 MB ARM code total), and on stage load copy only the
-overlay's data blob into RAM at 0x80100000 and point its entry table at that overlay's
-functions.
+## Features
 
-**Host trial caveat.** macOS arm64 has 64-bit pointers; the C stores pointers in 32-bit
-fields throughout, so a Mac run is not meaningful. Runtime testing must be 32-bit:
-devkitARM on Azahar.
+- **100% Native Game Code:** All 44 overlays (31 stages + Support Car/Shop + 12 Special Weapons) + `ROCK_NEO.EXE` compiled natively to 3DS ARM32 (`~5.5 MB` static RAM — Old 3DS & Old 3DS XL friendly!).
+- **Hardware PICA200 GPU (`citro3d`):** Batched rendering, Morton-tiled 48-slot VRAM/CLUT texture cache, exact PS1 STP transparency & ABR blending, and GTE lighting/fog.
+- **Native 400×240 Widescreen** (live toggleable to original 4:3 anytime, with unstretched centered 2D HUD & widened 2D/3D backdrops).
+- **Hardware Stereoscopic 3D:** Real 3DS 3D depth slider support using per-Ordering-Table-depth hardware vertex-shader parallax (with 2D HUD locked cleanly at screen depth).
+- **Real 24-Channel 3DS `ndsp` Audio:** PS1 4-bit SPU ADPCM VAB/VAG SFX, 14-channel `.SEQ`/`.SEP` MIDI BGM synth, and real-time CD-XA ADPCM voice acting & stereo music streaming.
+- **Custom Mega Man Legends Bottom-Screen UI:** Hardware-rendered *Flutter Tactical Link* panel with live segmented Life Gauge, Special Weapon readout, Zenny, Canteen count, location name, and touch shortcuts.
+- **3DS Quality-of-Life Features (all live-toggleable):**
+  - **Data Anywhere:** Tap `CALL DATA (SAVE)` to open Capcom's official save menu from anywhere to SD Memory Card Slot 1 (no remote heal — healing still requires visiting Data).
+  - **8-Way / 360° Camera-Relative Analog Controls:** Smooth Circle Pad steering relative to camera yaw (toggleable back to 1998 PS1 Tank Controls anytime) + New 3DS C-Stick / Circle Pad Pro camera.
+  - **Quick-Swap Special Weapon:** Tap the `ARM:` readout on the bottom screen to equip/unequip your developed special weapon without pausing.
+  - **Fast Text, Lock-On Toggle, and First-Playthrough Cutscene Skip (`START`).**
+- **Built-In Drop-In Mod Support:** Drop modded game files into `sdmc:/3ds/RockMan3DS/mods/` mirroring the disc structure (e.g., `mods/CDDATA/DAT/HEAD01.BIN`, `mods/CDDATA/XA/XA1806E.XA`, or `mods/ROCK_NEO.EXE`). Any file present in `mods/` automatically overrides the base disc file without modifying your original rip!
 
-## Estimate to milestones (agent sessions, CANDIDATE)
-- First frame (boots, logic runs, nothing drawn): data/reloc + stubs, ~1-2 weeks.
-- Title screen drawn: + GPU prim renderer, ~1 more week.
-- ST00 area 1 with control: + GTE, pad, CD stage loading, ~1 more week.
-Total ~3-5 weeks before it matches the hand port's current reach; after that, every stage
-comes nearly free (only data relocation per overlay).
+---
+
+## Setup & Installation (3DS / Old 3DS XL / Azahar)
+
+1. **Extract your own legal USA disc image** (`Mega Man Legends (USA) (Track 1).bin`):
+   ```bash
+   python3 decomp_port/tools/extract_disc.py "/path/to/Mega Man Legends (USA) (Track 1).bin" /path/to/sd/3ds/RockMan3DS
+   ```
+   *(Pass `--no-xa` if you want a smaller ~100 MB footprint without voice/streamed XA music.)*
+2. **Build `RockMan3DS.3dsx`** (and optionally `RockMan3DS.cia`):
+   ```bash
+   python3 decomp_port/build_3ds.py --decomp /path/to/MegaManLegendsDecomp --out-dir /tmp/rockman3ds-build
+   # Optional CIA build (drop a custom 48x48 icon at decomp_port/assets/icon.png first!):
+   python3 decomp_port/build_3ds.py --decomp /path/to/MegaManLegendsDecomp --out-dir /tmp/rockman3ds-build --cia
+   ```
+3. **Copy to your 3DS SD card:**
+   - Place `RockMan3DS.3dsx` inside `sdmc:/3ds/RockMan3DS/` alongside the extracted `ROCK_NEO.EXE`, `disc_lba.txt`, and `CDDATA/`.
+   - Make sure `/3ds/dspfirm.cdc` is dumped on your 3DS (via DSP1 / Rosalina) for full `ndsp` audio.
+   - Launch **RockMan3DS** from Homebrew Launcher (or install `RockMan3DS.cia` with FBI)!

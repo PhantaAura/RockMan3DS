@@ -9,6 +9,8 @@
 #include "moji.h"
 #include "code_80037FB4.h"
 #include "code_8006430C.h"
+#include "code_8002E7A8.h"
+#include "sound.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -90,17 +92,17 @@ void psx_pad_poll(void) {
     if (!g_pad_started || !g_pad_buf_a || g_pad_len_a < 4) return;
 
     if (g_autopress_mode < 0) {
-        FILE *f3 = fopen("sdmc:/3ds/Legends3DSDecomp/autopress_data_test.flag", "rb");
+        FILE *f3 = fopen("sdmc:/3ds/RockMan3DS/autopress_data_test.flag", "rb");
         if (f3) {
             g_autopress_mode = 3;
             fclose(f3);
         } else {
-            FILE *f2 = fopen("sdmc:/3ds/Legends3DSDecomp/autopress_newgame.flag", "rb");
+            FILE *f2 = fopen("sdmc:/3ds/RockMan3DS/autopress_newgame.flag", "rb");
             if (f2) {
                 g_autopress_mode = 2;
                 fclose(f2);
             } else {
-                FILE *f1 = fopen("sdmc:/3ds/Legends3DSDecomp/autopress_title.flag", "rb");
+                FILE *f1 = fopen("sdmc:/3ds/RockMan3DS/autopress_title.flag", "rb");
                 g_autopress_mode = f1 ? 1 : 0;
                 if (f1) fclose(f1);
             }
@@ -111,9 +113,15 @@ void psx_pad_poll(void) {
     if (k & KEY_SELECT) psx |= PAD_SELECT;
     if (k & KEY_START)  psx |= PAD_START;
 
-    /* Shoulders + New 3DS C-Stick / Old 3DS Circle Pad Pro camera controls */
-    if ((k & KEY_L)  || cstick.dx < -24) psx |= PAD_L1;
-    if ((k & KEY_R)  || cstick.dx >  24) psx |= PAD_R1;
+    /* Shoulders + New 3DS C-Stick / Old 3DS Circle Pad Pro camera controls + Lock-On Toggle */
+    if ((k & KEY_L) || cstick.dx < -24) psx |= PAD_L1;
+    if (g_3ds_lockon_toggle && in_free_gameplay()) {
+        if (kdown & KEY_R) g_3ds_lockon_latched = !g_3ds_lockon_latched;
+        if (g_3ds_lockon_latched || cstick.dx > 24) psx |= PAD_R1;
+    } else {
+        g_3ds_lockon_latched = 0;
+        if ((k & KEY_R) || cstick.dx > 24) psx |= PAD_R1;
+    }
     if ((k & KEY_ZL) || cstick.dy >  36) psx |= PAD_L2;
     if ((k & KEY_ZR) || cstick.dy < -36) psx |= PAD_R2;
 
@@ -155,6 +163,27 @@ void psx_pad_poll(void) {
 
     /* Interactive Mega Man Legends Bottom-Screen UI touch handling */
     psx |= psx_botui_handle_touch((k & KEY_TOUCH) != 0, (kdown & KEY_TOUCH) != 0, touch.px, touch.py);
+
+    /* Quick-Swap Special Weapon QoL: tap ARM bar to equip/unequip developed special weapon live */
+    if (g_3ds_swap_arm_req) {
+        g_3ds_swap_arm_req = 0;
+        PL_WORK *pp = &Player_work[0];
+        if (in_free_gameplay() && pp->tbl_sel != 0 && pp->unk44E > 0) {
+            if (pp->weapon_right_no == 0) {
+                pp->unk44F = 1;
+                pp->weapon_right_no = pp->tbl_sel;
+            } else {
+                pp->unk44F = 0;
+                pp->weapon_right_no = 0;
+            }
+            Pl00_shot_enable_off(pp);
+            Pl00_shot_enable_on(pp);
+            Obj_work_flag_change(WORK_PL_SHL, WORK_KILL);
+            pp->unk110 = 0;
+            Sound_call(SE_DECISION, 1, 0);
+            psx_logf("QUICK-SWAP ARM: weapon_right_no=%d", (int)pp->weapon_right_no);
+        }
+    }
 
     /* Data Anywhere QoL: launch Capcom's official Save Screen (Game routine 6) without healing */
     if (g_3ds_data_save_req) {

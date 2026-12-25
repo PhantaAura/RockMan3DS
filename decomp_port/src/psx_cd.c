@@ -13,7 +13,7 @@ typedef struct {
     char path[160];
 } DiscFileEntry;
 
-static char g_base_dir[192] = "sdmc:/3ds/Legends3DSDecomp";
+static char g_base_dir[192] = "sdmc:/3ds/RockMan3DS";
 static DiscFileEntry g_files[MAX_DISC_FILES];
 static int g_file_count = 0;
 
@@ -114,12 +114,19 @@ static bool read_lba_user_data(int32_t lba, uint8_t *dst2048) {
             g_open_idx = idx;
             if (idx >= 0) {
                 char full[384];
-                snprintf(full, sizeof(full), "%s/%s", g_base_dir, g_files[idx].path);
+                /* Drop-in mod support: check sdmc:/3ds/RockMan3DS/mods/<rel> first! */
+                snprintf(full, sizeof(full), "%s/mods/%s", g_base_dir, g_files[idx].path);
                 g_open_fp = fopen(full, "rb");
-                if (!g_open_fp) {
-                    psx_logf("WARN: missing CD file %s (lba=%d)", full, (int)lba);
+                if (g_open_fp) {
+                    psx_logf("MOD override: %s (lba=%d)", g_files[idx].path, (int)lba);
                 } else {
-                    psx_logf("CD open: %s (lba=%d, %d B)", g_files[idx].path, (int)lba, (int)g_files[idx].size);
+                    snprintf(full, sizeof(full), "%s/%s", g_base_dir, g_files[idx].path);
+                    g_open_fp = fopen(full, "rb");
+                    if (!g_open_fp) {
+                        psx_logf("WARN: missing CD file %s (lba=%d)", full, (int)lba);
+                    } else {
+                        psx_logf("CD open: %s (lba=%d, %d B)", g_files[idx].path, (int)lba, (int)g_files[idx].size);
+                    }
                 }
             }
         }
@@ -235,7 +242,14 @@ static int cd_exec_cmd(u_char com, u_char *param, u_char *result, int blocking) 
                 if (g_cur_lba >= g_files[i].lba_start &&
                     g_cur_lba < g_files[i].lba_start + g_files[i].sectors) {
                     char full[384];
-                    snprintf(full, sizeof(full), "%s/%s", g_base_dir, g_files[i].path);
+                    snprintf(full, sizeof(full), "%s/mods/%s", g_base_dir, g_files[i].path);
+                    FILE *mf = fopen(full, "rb");
+                    if (mf) {
+                        fclose(mf);
+                        psx_logf("MOD override XA: %s", g_files[i].path);
+                    } else {
+                        snprintf(full, sizeof(full), "%s/%s", g_base_dir, g_files[i].path);
+                    }
                     psx_xa_start(full, g_files[i].lba_start, g_cur_lba,
                                  g_files[i].sectors, g_xa_filter_file, g_xa_filter_chan);
                     break;

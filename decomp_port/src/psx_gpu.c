@@ -108,7 +108,7 @@ void psx_gpu_init_3ds(void) {
     memset(g_tex_cache, 0, sizeof(g_tex_cache));
     init_morton_table();
 
-    FILE *f = fopen("sdmc:/3ds/Legends3DSDecomp/dump_frames.flag", "rb");
+    FILE *f = fopen("sdmc:/3ds/RockMan3DS/dump_frames.flag", "rb");
     if (f) { g_dump_enabled = 1; fclose(f); }
 
     if (!C3D_Init(C3D_DEFAULT_CMDBUF_SIZE)) {
@@ -549,7 +549,7 @@ static void dump_top_fb_bmp(uint32_t frame) {
     if (!fb) return;
 
     char path[256];
-    snprintf(path, sizeof(path), "sdmc:/3ds/Legends3DSDecomp/frame_%04u.bmp", (unsigned)frame);
+    snprintf(path, sizeof(path), "sdmc:/3ds/RockMan3DS/frame_%04u.bmp", (unsigned)frame);
     FILE *f = fopen(path, "wb");
     if (!f) return;
 
@@ -592,7 +592,7 @@ static void dump_bot_fb_bmp(uint32_t frame) {
     if (!fb) return;
 
     char path[256];
-    snprintf(path, sizeof(path), "sdmc:/3ds/Legends3DSDecomp/bot_frame_%04u.bmp", (unsigned)frame);
+    snprintf(path, sizeof(path), "sdmc:/3ds/RockMan3DS/bot_frame_%04u.bmp", (unsigned)frame);
     FILE *f = fopen(path, "wb");
     if (!f) return;
 

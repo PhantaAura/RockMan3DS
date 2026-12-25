@@ -3,6 +3,8 @@ build/
 build_3ds/
 /host/
 *.3dsx
+*.cia
+*.bnr
 *.smdh
 *.elf
 *.map
@@ -19,6 +21,10 @@ __pycache__/
 *.cue
 *.bin
 *.BIN
+*.XA
+*.xa
+*.STR
+*.str
 *.iso
 *.img
 *.exe

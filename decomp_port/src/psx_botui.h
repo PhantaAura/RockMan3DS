@@ -9,8 +9,12 @@
 extern int g_3ds_widescreen;      /* 1 = Native 400x240 widescreen, 0 = 4:3 original */
 extern int g_3ds_stereo_enabled;  /* 1 = Follow 3DS 3D depth slider, 0 = Force 2D */
 extern int g_3ds_modern_move;     /* 1 = Camera-relative 8-way Circle Pad, 0 = PS1 Tank */
-extern int g_3ds_show_log;        /* 0 = Mega Man Legends Bottom UI, 1 = Debug Log */
+extern int g_3ds_fast_text;       /* 1 = Instant non-voiced dialogue reveal, 0 = PS1 speed */
+extern int g_3ds_lockon_toggle;   /* 1 = Tap R to toggle Lock-On, 0 = Hold R (PS1) */
+extern int g_3ds_lockon_latched;  /* Current latched state when g_3ds_lockon_toggle == 1 */
+extern int g_3ds_show_log;        /* 0 = RockMan3DS Bottom UI, 1 = Debug Log */
 extern int g_3ds_data_save_req;   /* Set to 1 when user taps CALL DATA (SAVE) */
+extern int g_3ds_swap_arm_req;    /* Set to 1 when user taps ARM quick-swap */
 
 /* Called from main_3ds.c psx_logf() so the optional LOG overlay shows recent lines */
 void psx_botui_push_log(const char *line);
@@ -22,7 +26,7 @@ void psx_botui_shutdown(void);
 /* Process touchscreen input on the 320x240 bottom screen; returns synthesized PS1 pad bits */
 uint16_t psx_botui_handle_touch(int held, int down, int tx, int ty);
 
-/* Render the Mega Man Legends Flutter/Data Comm-Link UI onto the 320x240 bottom target */
+/* Render the RockMan3DS Flutter/Data Comm-Link UI onto the 320x240 bottom target */
 void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_count);
 
 #endif /* PSX_BOTUI_H */
