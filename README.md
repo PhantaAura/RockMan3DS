@@ -3,6 +3,8 @@
 A native ARM32 Nintendo 3DS / Old 3DS XL port of *Mega Man Legends* (PlayStation 1, USA `SLUS-00603`), compiled directly from matching C decompilation source and running on the 3DS PICA200 GPU (`citro3d`) and 24-channel DSP (`ndsp`) at a locked **30 fps**.
 
 > **BYOG (Bring Your Own Game):** This repository contains **zero** copyrighted Capcom code, binaries, models, textures, audio, or disc files. You must supply your own legal copy of *Mega Man Legends (USA)* (`SLUS-00603`) to build and extract game data.
+>
+> **Easy In-Browser Installer & FBI QR Code:** **[https://phantaaura.github.io/RockMan3DS/](https://phantaaura.github.io/RockMan3DS/)** — drop your own legal `.bin` dump in your browser (100% client-side, nothing uploaded) to extract your `3ds/RockMan3DS/` SD folder and scan the FBI QR code to install!
 
 ---
 

@@ -1,0 +1,449 @@
+/* RockMan3DS — 100% Client-Side Browser Disc Extractor & SD Package Builder
+ *
+ * Parses a user's legal Mega Man Legends (USA, SLUS-00603) Track 1 .bin (Mode2/2352)
+ * locally in the browser using File.slice() — zero data is ever uploaded!
+ *
+ * Supports:
+ *   1. Direct write to 3DS SD card folder (Chrome/Edge File System Access API)
+ *   2. Instant STORE-mode .zip download (all browsers — Chrome, Safari, Firefox)
+ */
+(function (global) {
+  "use strict";
+
+  const EXPECTED_ROCK_NEO_SHA1 = "ffc08fd2b6113e84dc0e75ba63a4feaca0eb1d46";
+  const RELEASE_BASE = "https://github.com/PhantaAura/RockMan3DS/releases/latest/download";
+  const CIA_URL = `${RELEASE_BASE}/RockMan3DS.cia`;
+  const DSX_URL = `${RELEASE_BASE}/RockMan3DS.3dsx`;
+
+  /* --- CRC32 for standard ZIP files --- */
+  const CRC_TABLE = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    CRC_TABLE[i] = c >>> 0;
+  }
+  function crc32(bytes) {
+    let c = 0xFFFFFFFF;
+    for (let i = 0; i < bytes.length; i++) {
+      c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+    }
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  /* --- Lightweight STORE-mode ZIP builder (stores Uint8Array parts into a Blob, zero compression CPU!) --- */
+  class StoreZipBuilder {
+    constructor() {
+      this.parts = [];
+      this.central = [];
+      this.offset = 0;
+    }
+    addFile(name, data) {
+      const nameBytes = new TextEncoder().encode(name);
+      const crc = crc32(data);
+      const size = data.byteLength;
+
+      const lfh = new ArrayBuffer(30 + nameBytes.length);
+      const lv = new DataView(lfh);
+      lv.setUint32(0, 0x04034b50, true);
+      lv.setUint16(4, 20, true);
+      lv.setUint16(6, 0x0800, true); // UTF-8
+      lv.setUint16(8, 0, true);      // STORE
+      lv.setUint16(10, 0, true);
+      lv.setUint16(12, 0x21, true);
+      lv.setUint32(14, crc, true);
+      lv.setUint32(18, size, true);
+      lv.setUint32(22, size, true);
+      lv.setUint16(26, nameBytes.length, true);
+      lv.setUint16(28, 0, true);
+      new Uint8Array(lfh, 30).set(nameBytes);
+
+      this.parts.push(new Uint8Array(lfh), data);
+
+      const cfh = new ArrayBuffer(46 + nameBytes.length);
+      const cv = new DataView(cfh);
+      cv.setUint32(0, 0x02014b50, true);
+      cv.setUint16(4, 20, true);
+      cv.setUint16(6, 20, true);
+      cv.setUint16(8, 0x0800, true);
+      cv.setUint16(10, 0, true);
+      cv.setUint16(12, 0, true);
+      cv.setUint16(14, 0x21, true);
+      cv.setUint32(16, crc, true);
+      cv.setUint32(20, size, true);
+      cv.setUint32(24, size, true);
+      cv.setUint16(28, nameBytes.length, true);
+      cv.setUint16(30, 0, true);
+      cv.setUint16(32, 0, true);
+      cv.setUint16(34, 0, true);
+      cv.setUint16(36, 0, true);
+      cv.setUint32(38, 0, true);
+      cv.setUint32(42, this.offset, true);
+      new Uint8Array(cfh, 46).set(nameBytes);
+      this.central.push(new Uint8Array(cfh));
+
+      this.offset += 30 + nameBytes.length + size;
+    }
+    toBlob() {
+      let centralSize = 0;
+      for (const c of this.central) centralSize += c.byteLength;
+
+      const eocd = new ArrayBuffer(22);
+      const ev = new DataView(eocd);
+      ev.setUint32(0, 0x06054b50, true);
+      ev.setUint16(4, 0, true);
+      ev.setUint16(6, 0, true);
+      ev.setUint16(8, this.central.length, true);
+      ev.setUint16(10, this.central.length, true);
+      ev.setUint32(12, centralSize, true);
+      ev.setUint32(16, this.offset, true);
+      ev.setUint16(20, 0, true);
+
+      return new Blob([...this.parts, ...this.central, new Uint8Array(eocd)], {
+        type: "application/zip",
+      });
+    }
+  }
+
+  /* --- ISO-9660 + PS1 Mode2/2352 Reader (works on Browser File or Node buffer adapter) --- */
+  async function readSlice(file, start, len) {
+    const ab = await file.slice(start, start + len).arrayBuffer();
+    return new Uint8Array(ab);
+  }
+
+  async function detectDiscFormat(file) {
+    // Check Mode2/2352 first (sector 16 * 2352 + 24)
+    const m2 = await readSlice(file, 16 * 2352 + 24, 2048);
+    if (m2.length >= 6 && m2[1] === 0x43 && m2[2] === 0x44 && m2[3] === 0x30 && m2[4] === 0x30 && m2[5] === 0x31) {
+      return { sectorSize: 2352, userOffset: 24, isRaw2352: true, pvd: m2 };
+    }
+    // Fallback: 2048-byte ISO
+    const iso = await readSlice(file, 16 * 2048, 2048);
+    if (iso.length >= 6 && iso[1] === 0x43 && iso[2] === 0x44 && iso[3] === 0x30 && iso[4] === 0x30 && iso[5] === 0x31) {
+      return { sectorSize: 2048, userOffset: 0, isRaw2352: false, pvd: iso };
+    }
+    return null;
+  }
+
+  async function readIsoFile(file, fmt, lba, size) {
+    const sectors = Math.ceil(size / 2048);
+    if (!fmt.isRaw2352) {
+      return await readSlice(file, lba * 2048, size);
+    }
+    // Read contiguous raw sectors in one slice, then strip 24B header + 280B EDC/ECC per sector
+    const raw = await readSlice(file, lba * 2352, sectors * 2352);
+    const out = new Uint8Array(size);
+    let rem = size;
+    let dst = 0;
+    for (let s = 0; s < sectors; s++) {
+      const take = Math.min(rem, 2048);
+      const srcOff = s * 2352 + 24;
+      out.set(raw.subarray(srcOff, srcOff + take), dst);
+      dst += take;
+      rem -= take;
+    }
+    return out;
+  }
+
+  async function readRawSectors(file, lba, size) {
+    const sectors = Math.ceil(size / 2048);
+    return await readSlice(file, lba * 2352, sectors * 2352);
+  }
+
+  async function walkIsoDir(file, fmt, lba, size, prefix) {
+    const data = await readIsoFile(file, fmt, lba, size);
+    const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    let pos = 0;
+    const results = [];
+    while (pos < data.length) {
+      const reclen = data[pos];
+      if (reclen === 0) {
+        pos = (Math.floor(pos / 2048) + 1) * 2048;
+        continue;
+      }
+      const elba = dv.getUint32(pos + 2, true);
+      const esize = dv.getUint32(pos + 10, true);
+      const flags = data[pos + 25];
+      const namelen = data[pos + 32];
+      if (!(namelen === 1 && (data[pos + 33] === 0 || data[pos + 33] === 1))) {
+        let rawName = "";
+        for (let i = 0; i < namelen; i++) rawName += String.fromCharCode(data[pos + 33 + i]);
+        const name = rawName.split(";")[0];
+        const rel = prefix ? `${prefix}/${name}` : name;
+        if (flags & 2) {
+          const sub = await walkIsoDir(file, fmt, elba, esize, rel);
+          for (const item of sub) results.push(item);
+        } else {
+          results.push({ lba: elba, size: esize, rel });
+        }
+      }
+      pos += reclen;
+    }
+    return results;
+  }
+
+  async function sha1Hex(bytes) {
+    const hashBuf = await crypto.subtle.digest("SHA-1", bytes);
+    return Array.from(new Uint8Array(hashBuf))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  }
+
+  async function inspectDisc(file) {
+    const fmt = await detectDiscFormat(file);
+    if (!fmt) {
+      throw new Error("Not a valid PS1 ISO-9660 disc image (.bin or .iso). Please select Mega Man Legends (USA) (Track 1).bin.");
+    }
+    const dv = new DataView(fmt.pvd.buffer, fmt.pvd.byteOffset, fmt.pvd.byteLength);
+    const rootLba = dv.getUint32(156 + 2, true);
+    const rootSize = dv.getUint32(156 + 10, true);
+    const files = await walkIsoDir(file, fmt, rootLba, rootSize, "");
+    files.sort((a, b) => a.lba - b.lba);
+
+    const rockNeo = files.find((f) => f.rel === "ROCK_NEO.EXE");
+    if (!rockNeo) {
+      throw new Error("ROCK_NEO.EXE not found on this disc. Please supply Mega Man Legends (USA, SLUS-00603) Track 1 .bin.");
+    }
+    const exeBytes = await readIsoFile(file, fmt, rockNeo.lba, rockNeo.size);
+    const sha1 = await sha1Hex(exeBytes);
+    if (sha1 !== EXPECTED_ROCK_NEO_SHA1) {
+      throw new Error(`ROCK_NEO.EXE SHA-1 mismatch (got ${sha1.slice(0, 12)}..., expected USA SLUS-00603 ${EXPECTED_ROCK_NEO_SHA1.slice(0, 12)}...).`);
+    }
+
+    const xaCount = files.filter((f) => f.rel.toUpperCase().endsWith(".XA")).length;
+    const datCount = files.filter((f) => f.rel.toUpperCase().startsWith("CDDATA/DAT/")).length;
+
+    return { fmt, files, sha1, xaCount, datCount };
+  }
+
+  function buildDiscLbaTxt(files) {
+    const text = files.map((f) => `${f.lba}\t${f.size}\t${f.rel}\n`).join("");
+    return new TextEncoder().encode(text);
+  }
+
+  function formatBytes(n) {
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${n} B`;
+  }
+
+  // Export core engine for Node.js verification tests as well as Browser UI
+  global.RockManExtractor = {
+    EXPECTED_ROCK_NEO_SHA1,
+    CIA_URL,
+    DSX_URL,
+    StoreZipBuilder,
+    inspectDisc,
+    readIsoFile,
+    readRawSectors,
+    buildDiscLbaTxt,
+  };
+
+  /* --- Browser UI Wiring --- */
+  if (typeof document === "undefined") return;
+
+  let currentFile = null;
+  let currentDisc = null;
+
+  const $ = (id) => document.getElementById(id);
+
+  function setStatus(kind, html) {
+    const el = $("discStatus");
+    el.className = `status-box status-${kind}`;
+    el.innerHTML = html;
+    el.hidden = false;
+  }
+
+  function setProgress(pct, label) {
+    $("progressWrap").hidden = false;
+    $("progressBar").style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    $("progressLabel").textContent = label;
+  }
+
+  async function handleFileSelected(file) {
+    if (!file) return;
+    currentFile = file;
+    currentDisc = null;
+    $("buildActions").classList.add("disabled");
+    $("btnBuildZip").disabled = true;
+    if ($("btnWriteSd")) $("btnWriteSd").disabled = true;
+
+    setStatus("info", `Inspecting <strong>${file.name}</strong> (${formatBytes(file.size)}) locally in your browser...`);
+    try {
+      const disc = await inspectDisc(file);
+      currentDisc = disc;
+      const modeNote = disc.fmt.isRaw2352
+        ? "Mode 2 / 2352 raw .bin (full XA voice & music supported)"
+        : "2048-byte .iso (Compact mode only — use raw .bin for XA voices)";
+      setStatus(
+        "ok",
+        `<strong>Verified: Mega Man Legends (USA · SLUS-00603)</strong><br>` +
+        `SHA-1: <code>${disc.sha1}</code><br>` +
+        `Format: ${modeNote} · ${disc.files.length} files (${disc.datCount} stage DATs, ${disc.xaCount} XA audio tracks)`
+      );
+      if (!disc.fmt.isRaw2352) {
+        $("optCompact").checked = true;
+        $("optFull").disabled = true;
+      } else {
+        $("optFull").disabled = false;
+      }
+      $("buildActions").classList.remove("disabled");
+      $("btnBuildZip").disabled = false;
+      if ($("btnWriteSd")) $("btnWriteSd").disabled = false;
+    } catch (err) {
+      setStatus("err", `<strong>Verification failed:</strong> ${err.message}`);
+    }
+  }
+
+  function getSelectedFiles(disc, includeXa) {
+    return disc.files.filter((f) => {
+      const up = f.rel.toUpperCase();
+      if (up.endsWith(".STR")) return false; // CAPCOM20.STR logo FMV is unused by ROCK_NEO.EXE
+      if (!includeXa && up.endsWith(".XA")) return false;
+      return true;
+    });
+  }
+
+  async function extractToZip() {
+    if (!currentFile || !currentDisc) return;
+    const includeXa = $("optFull").checked && currentDisc.fmt.isRaw2352;
+    const list = getSelectedFiles(currentDisc, includeXa);
+
+    $("btnBuildZip").disabled = true;
+    if ($("btnWriteSd")) $("btnWriteSd").disabled = true;
+
+    try {
+      const zip = new StoreZipBuilder();
+      zip.addFile("3ds/RockMan3DS/disc_lba.txt", buildDiscLbaTxt(currentDisc.files));
+
+      let totalBytes = 0;
+      for (let i = 0; i < list.length; i++) {
+        const f = list[i];
+        const isXa = f.rel.toUpperCase().endsWith(".XA");
+        const bytes = isXa
+          ? await readRawSectors(currentFile, f.lba, f.size)
+          : await readIsoFile(currentFile, currentDisc.fmt, f.lba, f.size);
+        zip.addFile(`3ds/RockMan3DS/${f.rel}`, bytes);
+        totalBytes += bytes.byteLength;
+        if (i % 4 === 0 || i === list.length - 1) {
+          setProgress(((i + 1) / list.length) * 95, `Extracting ${i + 1}/${list.length}: ${f.rel} (${formatBytes(totalBytes)})`);
+          await new Promise((r) => setTimeout(r, 0));
+        }
+      }
+
+      setProgress(98, "Finalizing RockMan3DS SD package (.zip)...");
+      const blob = zip.toBlob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = includeXa ? "RockMan3DS-SD-Full.zip" : "RockMan3DS-SD-Compact.zip";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+
+      setProgress(100, `Done! Downloaded ${a.download} (${formatBytes(blob.size)}) — extract to the root of your 3DS SD card, then install RockMan3DS.cia via the QR code below!`);
+    } catch (err) {
+      setStatus("err", `<strong>Extraction error:</strong> ${err.message}`);
+    } finally {
+      $("btnBuildZip").disabled = false;
+      if ($("btnWriteSd")) $("btnWriteSd").disabled = false;
+    }
+  }
+
+  async function ensureSubDir(rootHandle, relDir) {
+    let dir = rootHandle;
+    for (const part of relDir.split("/").filter(Boolean)) {
+      dir = await dir.getDirectoryHandle(part, { create: true });
+    }
+    return dir;
+  }
+
+  async function writeDirectlyToSd() {
+    if (!currentFile || !currentDisc || !window.showDirectoryPicker) return;
+    const includeXa = $("optFull").checked && currentDisc.fmt.isRaw2352;
+    const list = getSelectedFiles(currentDisc, includeXa);
+
+    try {
+      const sdRoot = await window.showDirectoryPicker({ mode: "readwrite" });
+      $("btnBuildZip").disabled = true;
+      $("btnWriteSd").disabled = true;
+
+      const baseDir = await ensureSubDir(sdRoot, "3ds/RockMan3DS");
+      await ensureSubDir(baseDir, "mods");
+      await ensureSubDir(baseDir, "saves");
+
+      // Write disc_lba.txt
+      const lbaFh = await baseDir.getFileHandle("disc_lba.txt", { create: true });
+      const lbaWr = await lbaFh.createWritable();
+      await lbaWr.write(buildDiscLbaTxt(currentDisc.files));
+      await lbaWr.close();
+
+      let totalBytes = 0;
+      for (let i = 0; i < list.length; i++) {
+        const f = list[i];
+        const isXa = f.rel.toUpperCase().endsWith(".XA");
+        const bytes = isXa
+          ? await readRawSectors(currentFile, f.lba, f.size)
+          : await readIsoFile(currentFile, currentDisc.fmt, f.lba, f.size);
+
+        const parts = f.rel.split("/");
+        const fileName = parts.pop();
+        const targetDir = parts.length ? await ensureSubDir(baseDir, parts.join("/")) : baseDir;
+        const fh = await targetDir.getFileHandle(fileName, { create: true });
+        const wr = await fh.createWritable();
+        await wr.write(bytes);
+        await wr.close();
+
+        totalBytes += bytes.byteLength;
+        setProgress(((i + 1) / list.length) * 100, `Writing to SD ${i + 1}/${list.length}: ${f.rel} (${formatBytes(totalBytes)})`);
+      }
+
+      setProgress(100, `All ${list.length} files (${formatBytes(totalBytes)}) written directly to 3ds/RockMan3DS/! Now scan the FBI QR code below to install RockMan3DS on your 3DS HOME Menu.`);
+    } catch (err) {
+      if (err && err.name !== "AbortError") {
+        setStatus("err", `<strong>SD write error:</strong> ${err.message}`);
+      }
+    } finally {
+      $("btnBuildZip").disabled = false;
+      $("btnWriteSd").disabled = false;
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    // Render crisp FBI QR Code for RockMan3DS.cia
+    $("qrBox").innerHTML = global.RockManQR.renderQRToSvg(CIA_URL, 210);
+    $("ciaDirectLink").href = CIA_URL;
+    $("dsxDirectLink").href = DSX_URL;
+    $("qrUrlText").textContent = CIA_URL;
+
+    // Show direct-to-SD button on Chromium/Edge browsers that support File System Access API
+    if (typeof window.showDirectoryPicker === "function") {
+      $("btnWriteSd").hidden = false;
+    }
+
+    const dropZone = $("dropZone");
+    const fileInput = $("fileInput");
+
+    dropZone.addEventListener("click", () => fileInput.click());
+    dropZone.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fileInput.click(); }
+    });
+    fileInput.addEventListener("change", (e) => handleFileSelected(e.target.files[0]));
+
+    dropZone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropZone.classList.add("dragover");
+    });
+    dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
+    dropZone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropZone.classList.remove("dragover");
+      if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+        handleFileSelected(e.dataTransfer.files[0]);
+      }
+    });
+
+    $("btnBuildZip").addEventListener("click", extractToZip);
+    $("btnWriteSd").addEventListener("click", writeDirectlyToSd);
+  });
+})(typeof window !== "undefined" ? window : globalThis);

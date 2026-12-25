@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RockMan3DS — Native Nintendo 3DS Builder</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <div class="badge-row">
+        <span class="pill">Old 3DS &amp; New 3DS</span>
+        <span class="pill">Locked 30 FPS · Native 3D</span>
+        <span class="pill gold">100% Browser-Side · Zero Upload</span>
+      </div>
+      <h1>RockMan3DS</h1>
+      <p class="subtitle">
+        Native ARM32 Nintendo 3DS port of <em>Mega Man Legends</em> (PS1 USA <code>SLUS-00603</code>),
+        built from the matching C decompilation with 400×240 widescreen, hardware 3D depth, 8-way analog controls, and a custom bottom-screen UI.
+      </p>
+    </header>
+
+    <div class="legal-banner">
+      <strong>Bring Your Own Game (BYOG):</strong> This site hosts <strong>zero</strong> copyrighted Capcom game data, ROMs, textures, models, or audio.
+      All disc extraction happens <strong>100% locally in your browser</strong> — your disc image never leaves your computer.
+    </div>
+
+    <!-- STEP 1: CLIENT-SIDE DISC EXTRACTOR -->
+    <section class="card">
+      <div class="card-head">
+        <div class="step-num">1</div>
+        <h2>Extract Your Legal Disc Image (In-Browser)</h2>
+      </div>
+      <p style="margin-top:0;color:var(--muted);">
+        Drop your own legal <code>Mega Man Legends (USA) (Track 1).bin</code> dump below. Your browser verifies the USA <code>SLUS-00603</code> signature locally and builds the exact <code>sdmc:/3ds/RockMan3DS/</code> folder for your 3DS SD card.
+      </p>
+
+      <div id="dropZone" class="drop-zone" role="button" tabindex="0" aria-label="Select Mega Man Legends Track 1 .bin file">
+        <div class="drop-icon">💿</div>
+        <div class="drop-title">Drop <code>Mega Man Legends (USA) (Track 1).bin</code> here</div>
+        <div class="drop-hint">or click to browse · processed 100% locally on your device</div>
+        <input id="fileInput" type="file" accept=".bin,.iso" hidden />
+      </div>
+
+      <div id="discStatus" class="status-box" hidden></div>
+
+      <div id="buildActions" class="disabled">
+        <div class="options-grid">
+          <label class="radio-card">
+            <input id="optFull" type="radio" name="packMode" value="full" checked />
+            <div>
+              <strong>Full Edition (~435 MB)</strong>
+              <small>All 31 stages + SFX + MIDI BGM + all 38 XA voice acting &amp; music tracks (recommended).</small>
+            </div>
+          </label>
+          <label class="radio-card">
+            <input id="optCompact" type="radio" name="packMode" value="compact" />
+            <div>
+              <strong>Compact Edition (~105 MB)</strong>
+              <small>All 31 stages + SFX + MIDI BGM, skipping large XA voice/music files for faster SD copy.</small>
+            </div>
+          </label>
+        </div>
+
+        <div class="btn-row">
+          <button id="btnBuildZip" class="btn btn-primary" disabled>
+            Build &amp; Download SD Package (.zip)
+          </button>
+          <button id="btnWriteSd" class="btn btn-gold" disabled hidden>
+            Write Directly to 3DS SD Card
+          </button>
+        </div>
+
+        <div id="progressWrap" class="progress-wrap" hidden>
+          <div class="progress-track"><div id="progressBar" class="progress-bar"></div></div>
+          <div id="progressLabel" class="progress-label"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- STEP 2: CIA & FBI QR CODE -->
+    <section class="card">
+      <div class="card-head">
+        <div class="step-num">2</div>
+        <h2>Install RockMan3DS on Your 3DS (FBI QR Code / .cia / .3dsx)</h2>
+      </div>
+      <div class="qr-layout">
+        <div class="qr-box" id="qrBox" aria-label="FBI Remote Install QR Code for RockMan3DS.cia"></div>
+        <div>
+          <p style="margin-top:0;">
+            Scan this QR code in <strong>FBI → Remote Install → Scan QR Code</strong> to install <strong>RockMan3DS</strong> directly onto your 3DS HOME Menu (~1.5 MB clean-room binary; requires Step 1's SD files to boot).
+          </p>
+          <div class="btn-row">
+            <a id="ciaDirectLink" class="btn btn-gold" href="#">Download RockMan3DS.cia</a>
+            <a id="dsxDirectLink" class="btn btn-secondary" href="#">Download RockMan3DS.3dsx</a>
+          </div>
+          <div class="qr-url" id="qrUrlText"></div>
+        </div>
+      </div>
+
+      <ol class="steps" style="margin-top:18px;">
+        <li>Copy the extracted <code>3ds/RockMan3DS/</code> folder from Step 1 onto the root of your 3DS SD card.</li>
+        <li>Ensure you have dumped your 3DS DSP firmware to <code>sdmc:/3ds/dspfirm.cdc</code> (via DSP1 or Rosalina) for full 24-channel audio.</li>
+        <li>Scan the QR code in <strong>FBI</strong> to install <code>RockMan3DS.cia</code> (or place <code>RockMan3DS.3dsx</code> inside <code>sdmc:/3ds/RockMan3DS/</code> for Homebrew Launcher) and launch!</li>
+        <li><strong>Drop-In Mods:</strong> Place any custom/modded files in <code>sdmc:/3ds/RockMan3DS/mods/</code> mirroring the disc structure to override base files non-destructively.</li>
+      </ol>
+    </section>
+
+    <!-- FEATURES -->
+    <section class="card">
+      <div class="card-head">
+        <div class="step-num">★</div>
+        <h2>What's Inside RockMan3DS</h2>
+      </div>
+      <div class="features">
+        <div class="feat"><strong>100% Native Full Game</strong>All 44 overlays (31 stages, Support Car/Shop, 12 Special Weapons) compiled natively to ARM32 — Old 3DS &amp; Old 3DS XL ready.</div>
+        <div class="feat"><strong>400×240 Widescreen + 3D</strong>Seamless widescreen gameplay, title screen &amp; corner-anchored HUD plus real hardware 3D depth slider (toggleable to 4:3 anytime).</div>
+        <div class="feat"><strong>Flutter Tactical Link UI</strong>Hardware PICA200 bottom screen with live Life Gauge, Special Weapon quick-swap, Data Anywhere save (no remote heal), and instant toggles.</div>
+        <div class="feat"><strong>Modern 3DS Controls</strong>8-Way / 360° camera-relative Circle Pad (or classic 1998 tank), C-Stick / CPP camera, 1-tap R2 Lock-On toggle, Fast Text, and Texture Filter.</div>
+      </div>
+    </section>
+
+    <footer>
+      <p>
+        Built on <a href="https://github.com/rickdgray/MegaManLegendsDecomp" target="_blank" rel="noopener">MegaManLegendsDecomp</a> (MIT) by <strong>rickdgray</strong> &amp; contributors ·
+        Source on <a href="https://github.com/PhantaAura/RockMan3DS" target="_blank" rel="noopener">GitHub (PhantaAura/RockMan3DS)</a>
+      </p>
+      <p><em>Mega Man Legends</em> / <em>Rockman DASH</em> is © Capcom. Independent fan preservation project, unaffiliated with Capcom.</p>
+    </footer>
+  </div>
+
+  <script src="qr.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
