@@ -1,8 +1,9 @@
-/* RockMan3DS — Pure Client-Side MAME CHD v5 CD-ROM Reader (Zero Dependencies)
+/* RockMan3DS — Pure Client-Side MAME CHD v5 CD-ROM Reader
  *
- * Supports standard PS1 CD-ROM CHD v5 images created by chdman createcd:
+ * Supports all standard PS1 CD-ROM CHD v5 codecs created by chdman createcd:
  *   - cdlz (LZMA1 CD base + zlib subcode)
  *   - cdzl (zlib/deflate-raw CD base + zlib subcode)
+ *   - cdzs (Zstandard/zstd CD base + zstd subcode — chdman 0.258+ default!)
  *   - none (uncompressed hunks) & self (deduplicated hunks)
  *
  * Reads lazily via File.slice() with an LRU hunk cache so 400+ MB PS1 CHDs
@@ -13,6 +14,14 @@
 
   const CD_FRAME_DATA = 2352;
   const CD_FRAME_TOTAL = 2448;
+
+  function decompressZstd(bytes) {
+    const fz = global.fzstd || (typeof require === "function" ? require("./fzstd.js") : null);
+    if (!fz || typeof fz.decompress !== "function") {
+      throw new Error("Zstandard decoder (fzstd.js) failed to load. Please hard-refresh the page.");
+    }
+    return fz.decompress(bytes);
+  }
 
   /* --- Pure-JS LZMA1 Decoder (lc=3, lp=0, pb=2 — MAME libchdr cdlz standard) --- */
   function decodeLzma1Raw(src, outLen, lc, lp, pb) {
@@ -499,8 +508,8 @@
           }
         } else {
           const codec = this.header.compressors[t];
-          if (codec !== "cdlz" && codec !== "cdzl") {
-            throw new Error(`Unsupported CHD CD codec "${codec}" at hunk ${hunkIdx}. (Standard PS1 chdman createcd uses cdlz/cdzl.)`);
+          if (codec !== "cdlz" && codec !== "cdzl" && codec !== "cdzs") {
+            throw new Error(`Unsupported CHD CD codec "${codec}" at hunk ${hunkIdx}. (Supported PS1 codecs: cdlz, cdzl, cdzs.)`);
           }
           const eccBytes = Math.ceil(frames / 8);
           const lenBytes = this.header.hunkBytes < 65536 ? 2 : 3;
@@ -510,6 +519,8 @@
 
           if (codec === "cdlz") {
             out = decodeLzma1Raw(compBase, baseLen, 3, 0, 2);
+          } else if (codec === "cdzs") {
+            out = decompressZstd(compBase);
           } else {
             out = await inflateRaw(compBase);
           }

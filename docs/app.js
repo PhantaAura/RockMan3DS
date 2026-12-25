@@ -216,14 +216,43 @@
     const files = await walkIsoDir(file, fmt, rootLba, rootSize, "");
     files.sort((a, b) => a.lba - b.lba);
 
-    const rockNeo = files.find((f) => f.rel === "ROCK_NEO.EXE");
+    const sysCnf = files.find((f) => f.rel.toUpperCase() === "SYSTEM.CNF");
+    let bootId = "";
+    if (sysCnf) {
+      try {
+        const cnfBytes = await readIsoFile(file, fmt, sysCnf.lba, Math.min(sysCnf.size, 512));
+        const cnfText = new TextDecoder("ascii").decode(cnfBytes);
+        const m = cnfText.match(/([A-Z]{4}[_-]\d{3}\.\d{2})/i);
+        if (m) bootId = m[1].toUpperCase().replace("_", "-").replace(".", "");
+      } catch (_) {}
+    }
+
+    const KNOWN_UNSUPPORTED = {
+      "SLES-01402": "Mega Man Legends (Europe PAL — SLES-01402)",
+      "SLPS-01141": "Rockman DASH (Japan — SLPS-01141)",
+      "SLPS-01680": "Rockman DASH (Japan PlayStation the Best — SLPS-01680)",
+      "SLPM-86168": "Rockman DASH (Japan — SLPM-86168)",
+      "SLPS-91119": "Rockman DASH (Japan — SLPS-91119)",
+      "SLPS-02689": "Rockman DASH 2 (Japan — SLPS-02689)",
+      "SLUS-01140": "Mega Man Legends 2 (USA — SLUS-01140)",
+    };
+
+    const rockNeo = files.find((f) => f.rel.toUpperCase() === "ROCK_NEO.EXE");
     if (!rockNeo) {
-      throw new Error("ROCK_NEO.EXE not found on this disc. Please supply Mega Man Legends (USA, SLUS-00603) Track 1 .bin.");
+      if (bootId && KNOWN_UNSUPPORTED[bootId]) {
+        throw new Error(`Detected ${KNOWN_UNSUPPORTED[bootId]}. RockMan3DS currently requires the USA SLUS-00603 release because the upstream matching decompilation (MegaManLegendsDecomp) targets USA SLUS-00603.`);
+      }
+      const idNote = bootId ? ` (detected disc ID ${bootId})` : "";
+      throw new Error(`ROCK_NEO.EXE not found on this disc${idNote}. Please supply Mega Man Legends (USA, SLUS-00603) .chd or Track 1 .bin.`);
     }
     const exeBytes = await readIsoFile(file, fmt, rockNeo.lba, rockNeo.size);
     const sha1 = await sha1Hex(exeBytes);
     if (sha1 !== EXPECTED_ROCK_NEO_SHA1) {
-      throw new Error(`ROCK_NEO.EXE SHA-1 mismatch (got ${sha1.slice(0, 12)}..., expected USA SLUS-00603 ${EXPECTED_ROCK_NEO_SHA1.slice(0, 12)}...).`);
+      if (bootId && KNOWN_UNSUPPORTED[bootId]) {
+        throw new Error(`Detected ${KNOWN_UNSUPPORTED[bootId]} (ROCK_NEO.EXE SHA-1 ${sha1.slice(0, 12)}...). RockMan3DS currently requires the USA SLUS-00603 build because the upstream matching C decompilation targets USA SLUS-00603 offsets & English font tables.`);
+      }
+      const idNote = bootId ? ` [${bootId}]` : "";
+      throw new Error(`ROCK_NEO.EXE SHA-1 mismatch${idNote} (got ${sha1.slice(0, 12)}..., expected USA SLUS-00603 ${EXPECTED_ROCK_NEO_SHA1.slice(0, 12)}...).`);
     }
 
     const xaCount = files.filter((f) => f.rel.toUpperCase().endsWith(".XA")).length;
