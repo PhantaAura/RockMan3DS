@@ -1,359 +1,355 @@
+/* RockMan3DS — Kattelox Sky & 1998 Mega Man Legends Clean-Room UI Theme (v3) */
+@import url("https://fonts.googleapis.com/css2?family=Chakra+Petch:ital,wght@0,600;0,700;1,700&family=Silkscreen:wght@400;700&display=swap");
+
 :root {
-  --sky-top: #1258b8;
-  --sky-mid: #288be6;
-  --sky-glow: #66d2ff;
-  --ruins-deep: #07142b;
-  --ruins-mid: #0d2248;
+  --sky-zenith: #1676d8;
+  --sky-mid: #47b2f8;
+  --sky-horizon: #c7f0ff;
 
-  --metal-hi: #8ee6ff;
-  --metal-mid: #2a78d4;
-  --metal-dark: #071633;
-  --panel-top: #13387a;
-  --panel-bot: #0a204d;
+  --mm-blue: #124ec9;
+  --mm-blue-deep: #092578;
+  --mm-teal: #42e8d8;
+  --mm-teal-dark: #159994;
+  --flutter-red: #e83b48;
+  --refractor: #ffd038;
+  --refractor-hi: #fff2a6;
+  --refractor-lo: #c97208;
 
-  --dlg-bg: #07124a;
-  --dlg-border: #dceeff;
-
-  --refractor: #ffbe2e;
-  --refractor-hi: #fff099;
-  --refractor-lo: #b86706;
-  --flutter-red: #e84545;
-  --emerald: #3ef2a1;
-  --cyan: #57ddff;
-  --text: #f0f8ff;
-  --muted: #a6c9ee;
-  --err: #ff6b7c;
+  --dlg-navy: #08125c;
+  --dlg-border: #ffffff;
+  --card-bg: #f4fbff;
+  --card-tint: #e3f3ff;
+  --ink: #0a1f4d;
+  --ink-muted: #2d4e85;
+  --steel: #7ba3d4;
+  --ok: #0e9f6e;
+  --err: #d62839;
 }
 
 * { box-sizing: border-box; }
 
 body {
   margin: 0;
-  color: var(--text);
-  font-family: "Trebuchet MS", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
-  background-color: var(--ruins-deep);
-  /* Kattelox blue sky fading into ancient ruins geometric tile grid */
+  color: var(--ink);
+  font-family: "Chakra Petch", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  /* Bright sunny Kattelox Island daytime sky + subtle PS1 subscreen diagonal grid */
+  background-color: #2993eb;
   background-image:
-    linear-gradient(180deg, rgba(18, 92, 196, 0.92) 0%, rgba(28, 128, 224, 0.65) 18%, rgba(11, 32, 74, 0.92) 48%, rgba(7, 20, 43, 0.98) 100%),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cg fill='none' stroke='%2359c8ff' stroke-opacity='0.14' stroke-width='1'%3E%3Crect x='2' y='2' width='60' height='60'/%3E%3Crect x='10' y='10' width='44' height='44'/%3E%3Cpath d='M32 2v8M32 54v8M2 32h8M54 32h8M18 32h28M32 18v28'/%3E%3Crect x='26' y='26' width='12' height='12' fill='%23ffbe2e' fill-opacity='0.06'/%3E%3C/g%3E%3C/svg%3E");
-  background-size: 100% 100%, 64px 64px;
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1200' height='420' viewBox='0 0 1200 420'%3E%3Cg fill='%23ffffff' fill-opacity='0.88'%3E%3Cellipse cx='120' cy='310' rx='160' ry='62'/%3E%3Cellipse cx='250' cy='335' rx='130' ry='55'/%3E%3Cellipse cx='470' cy='275' rx='120' ry='46'/%3E%3Cellipse cx='565' cy='295' rx='95' ry='42'/%3E%3Cellipse cx='860' cy='255' rx='150' ry='52'/%3E%3Cellipse cx='990' cy='280' rx='135' ry='48'/%3E%3Cellipse cx='1130' cy='320' rx='160' ry='65'/%3E%3C/g%3E%3Cg fill='%23dff6ff' fill-opacity='0.65'%3E%3Cellipse cx='200' cy='370' rx='260' ry='78'/%3E%3Cellipse cx='640' cy='360' rx='300' ry='72'/%3E%3Cellipse cx='1040' cy='380' rx='260' ry='80'/%3E%3C/g%3E%3C/svg%3E"),
+    repeating-linear-gradient(
+      45deg,
+      rgba(255, 255, 255, 0.06) 0px,
+      rgba(255, 255, 255, 0.06) 24px,
+      transparent 24px,
+      transparent 48px
+    ),
+    linear-gradient(180deg, #1065c8 0%, #3aa8f5 32%, #8cd9ff 62%, #1b5eb8 100%);
+  background-repeat: repeat-x, repeat, no-repeat;
+  background-position: top center, 0 0, 0 0;
+  background-size: 1200px 420px, 68px 68px, 100% 100%;
   background-attachment: fixed;
-  line-height: 1.55;
+  line-height: 1.5;
   min-height: 100vh;
 }
 
 .wrap {
   max-width: 940px;
   margin: 0 auto;
-  padding: 20px 16px 64px;
+  padding: 18px 16px 64px;
 }
 
-/* --- Top Flutter Tactical Status Bar --- */
+/* --- PS1 Mega Man Legends Subscreen Top Bar --- */
 .top-strip {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 14px;
+  padding: 9px 14px;
   margin-bottom: 18px;
-  background: linear-gradient(180deg, #17499e, #0c2659);
-  border: 2px solid var(--metal-hi);
-  box-shadow:
-    inset 0 2px 0 rgba(255, 255, 255, 0.28),
-    inset 0 -2px 0 rgba(4, 12, 32, 0.7),
-    0 6px 18px rgba(0, 0, 0, 0.45);
+  background: linear-gradient(180deg, #1559d6 0%, #0b3496 100%);
+  border: 3px solid #ffffff;
   border-radius: 6px;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 12px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  box-shadow: 0 4px 0 #071d5c, 0 10px 22px rgba(7, 32, 92, 0.35);
+  color: #fff;
+  font-family: "Silkscreen", ui-monospace, monospace;
+  font-size: 11px;
+  letter-spacing: 0.04em;
 }
 
 .strip-left {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-weight: 800;
-  color: #fff;
-  text-shadow: 1px 1px 0 #041028;
+  text-shadow: 2px 2px 0 #071952;
 }
 
 .led-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-  background: var(--emerald);
-  box-shadow: 0 0 10px var(--emerald);
-  border: 1px solid #d2ffea;
+  width: 11px;
+  height: 11px;
+  background: var(--mm-teal);
+  border: 2px solid #fff;
+  box-shadow: 0 0 10px var(--mm-teal);
 }
 
 .strip-right {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 7px;
 }
 
 .hud-chip {
-  padding: 2px 8px;
-  background: #061433;
-  border: 1px solid #48a9f8;
-  border-radius: 4px;
-  color: #9ce6ff;
-  font-weight: 700;
+  padding: 3px 8px;
+  background: #071a59;
+  border: 2px solid var(--mm-teal);
+  border-radius: 3px;
+  color: #d6fffb;
+  font-size: 10px;
 }
 
 .hud-chip.gold {
-  border-color: var(--refractor);
-  color: var(--refractor-hi);
+  background: var(--refractor);
+  border-color: #fff;
+  color: #1c1000;
+  font-weight: 700;
 }
 
-/* --- Hero Header (Sky + Refractor Crystal + Chrome Steel Title) --- */
+/* --- Sunny Kattelox Hero Banner --- */
 header.hero {
   position: relative;
   text-align: center;
-  padding: 26px 20px 24px;
+  padding: 28px 22px 26px;
   margin-bottom: 20px;
-  border-radius: 10px;
-  border: 2px solid var(--metal-hi);
+  border-radius: 12px;
+  border: 4px solid #ffffff;
   background:
-    radial-gradient(ellipse at 50% 0%, rgba(160, 232, 255, 0.42), transparent 62%),
-    linear-gradient(180deg, #1a78db 0%, #124ea8 58%, #0b265c 100%);
+    radial-gradient(circle at 50% 15%, rgba(255, 245, 185, 0.45), transparent 55%),
+    linear-gradient(180deg, #1b82eb 0%, #3cb5ff 55%, #b3ecff 100%);
   box-shadow:
-    inset 0 2px 0 rgba(255, 255, 255, 0.35),
-    inset 0 -4px 0 rgba(5, 16, 40, 0.65),
-    0 14px 32px rgba(0, 0, 0, 0.45);
+    inset 0 0 0 3px var(--mm-blue),
+    0 6px 0 #0b2d80,
+    0 16px 34px rgba(8, 36, 98, 0.35);
   overflow: hidden;
 }
 
-/* Subtle diagonal sky light beams */
-header.hero::before {
+/* Teal armor trim stripe along bottom of hero */
+header.hero::after {
   content: "";
   position: absolute;
-  inset: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 10px;
   background: repeating-linear-gradient(
-    -25deg,
-    rgba(255, 255, 255, 0.04) 0px,
-    rgba(255, 255, 255, 0.04) 18px,
-    transparent 18px,
-    transparent 52px
+    90deg,
+    var(--mm-blue) 0 42px,
+    var(--mm-teal) 42px 84px,
+    var(--refractor) 84px 96px
   );
-  pointer-events: none;
+  border-top: 2px solid #fff;
 }
 
-.hero-inner {
-  position: relative;
-  z-index: 1;
-}
+.hero-inner { position: relative; z-index: 1; }
 
-.crystal-badge {
+.hero-emblem-row {
   display: inline-flex;
   align-items: center;
   gap: 10px;
   padding: 5px 14px;
   margin-bottom: 10px;
-  background: rgba(6, 20, 52, 0.72);
-  border: 1px solid rgba(142, 230, 255, 0.55);
-  border-radius: 999px;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.07em;
-  color: var(--refractor-hi);
-  text-transform: uppercase;
+  background: var(--flutter-red);
+  border: 2px solid #fff;
+  border-radius: 4px;
+  box-shadow: 0 3px 0 #8a1622;
+  color: #fff;
+  font-family: "Silkscreen", ui-monospace, monospace;
+  font-size: 11px;
+  letter-spacing: 0.05em;
 }
 
 h1.mml-title {
   margin: 0;
-  font-size: clamp(2.2rem, 6vw, 3.6rem);
-  font-weight: 900;
+  font-size: clamp(2.5rem, 6.8vw, 4.1rem);
+  font-weight: 700;
   font-style: italic;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
   text-transform: uppercase;
-  line-height: 1.05;
-  background: linear-gradient(180deg, #ffffff 0%, #e7f6ff 38%, #8ed8ff 54%, #ffffff 74%, #9bb7d6 100%);
+  line-height: 1.02;
+  background: linear-gradient(180deg, #ffffff 0%, #f5fbff 42%, #87d6ff 55%, #ffffff 74%, #c2dcf7 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 3px 0 #071b45) drop-shadow(0 0 18px rgba(87, 221, 255, 0.45));
+  filter:
+    drop-shadow(0 4px 0 #0a2d82)
+    drop-shadow(0 0 2px #0a2d82)
+    drop-shadow(0 8px 18px rgba(8, 36, 108, 0.4));
 }
 
 .hero-subline {
-  margin: 8px 0 12px;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 0.92rem;
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  display: inline-block;
+  margin: 10px 0 12px;
+  padding: 4px 14px;
+  background: var(--mm-blue-deep);
+  border: 2px solid var(--mm-teal);
+  border-radius: 4px;
+  font-family: "Silkscreen", ui-monospace, monospace;
+  font-size: 11px;
   color: var(--refractor-hi);
-  text-shadow: 1px 2px 0 #071636;
+  letter-spacing: 0.06em;
 }
 
 .subtitle {
   margin: 0 auto;
   max-width: 680px;
-  color: #e2f2ff;
-  font-size: 0.98rem;
-  text-shadow: 0 1px 2px rgba(4, 14, 34, 0.8);
+  color: #09245e;
+  font-weight: 700;
+  font-size: 1.02rem;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
-/* --- Classic PS1 Capcom Dialogue Box (BYOG Notice) --- */
+/* --- Authentic 1998 PS1 Mega Man Legends Dialogue Box --- */
 .dialogue-box {
   position: relative;
-  background: linear-gradient(180deg, #0b1a63 0%, #060e3b 100%);
-  border: 2px solid var(--dlg-border);
+  background: linear-gradient(180deg, #102080 0%, #070f4f 100%);
+  border: 3px solid #ffffff;
   border-radius: 6px;
-  padding: 14px 18px;
+  padding: 15px 18px;
   margin-bottom: 22px;
   box-shadow:
-    inset 0 0 0 2px #1a4ca8,
-    0 10px 24px rgba(0, 0, 0, 0.5);
-  font-size: 0.94rem;
-  color: #f3f9ff;
-  text-shadow: 1px 1px 0 #02071e;
+    inset 0 0 0 2px #2c67e8,
+    0 5px 0 #050a33,
+    0 12px 24px rgba(6, 18, 66, 0.4);
+  color: #ffffff;
+  font-size: 0.98rem;
+  text-shadow: 2px 2px 0 #030726;
 }
 
 .dialogue-speaker {
-  display: inline-block;
-  margin-bottom: 5px;
-  padding: 1px 10px;
-  background: linear-gradient(180deg, #ffca47, #cc7a08);
-  color: #160e02;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 11px;
-  font-weight: 900;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding: 2px 10px;
+  background: var(--refractor);
+  border: 2px solid #fff;
   border-radius: 3px;
+  color: #1a1000;
+  font-family: "Silkscreen", ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
   text-shadow: none;
 }
 
 .blink-tri {
   display: inline-block;
-  margin-left: 6px;
-  color: var(--cyan);
-  animation: blink 1s steps(2, start) infinite;
+  margin-left: 8px;
+  color: var(--refractor);
+  animation: blink 0.9s steps(2, start) infinite;
 }
 @keyframes blink { 50% { opacity: 0; } }
 
-/* --- Metallic Bevelled Mega Man Legends Panels (with 4 corner rivets!) --- */
+/* --- Crisp Mega Man Armor Cards (Ice-White Interior + Royal Cobalt Header Bar) --- */
 .card {
   position: relative;
-  background: linear-gradient(180deg, var(--panel-top) 0%, var(--panel-bot) 100%);
-  border: 2px solid #48a7f5;
-  border-top-color: var(--metal-hi);
-  border-left-color: #6bc8ff;
-  border-bottom-color: #0b2d6b;
-  border-right-color: #14438e;
-  border-radius: 8px;
-  padding: 22px 22px 24px;
-  margin-bottom: 22px;
+  background: linear-gradient(180deg, var(--card-bg) 0%, var(--card-tint) 100%);
+  border: 3px solid var(--mm-blue);
+  border-radius: 10px;
+  padding: 0 22px 22px;
+  margin-bottom: 24px;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    inset 0 -2px 0 rgba(4, 12, 32, 0.65),
-    0 14px 30px rgba(0, 0, 0, 0.45);
+    inset 0 0 0 2px #ffffff,
+    0 6px 0 var(--mm-blue-deep),
+    0 16px 32px rgba(8, 34, 96, 0.32);
+  overflow: hidden;
 }
-
-/* Corner metallic rivets */
-.card::before, .card::after {
-  content: "";
-  position: absolute;
-  width: 6px;
-  height: 6px;
-  border-radius: 1px;
-  background: #8ee6ff;
-  box-shadow: 1px 1px 0 #071633;
-  top: 8px;
-}
-.card::before { left: 8px; }
-.card::after  { right: 8px; }
 
 .card-head {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 14px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid rgba(110, 206, 255, 0.35);
+  margin: 0 -22px 16px;
+  padding: 12px 18px;
+  background: linear-gradient(180deg, #1962e0 0%, #0e3ea8 100%);
+  border-bottom: 4px solid var(--mm-teal);
+  color: #ffffff;
 }
 
 .step-num {
-  width: 34px;
-  height: 34px;
-  border-radius: 5px;
-  display: grid;
-  place-items: center;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-weight: 900;
-  font-size: 1rem;
-  background: linear-gradient(180deg, #ffcf52, #c97708);
-  border: 1px solid #fff0a6;
+  padding: 4px 10px;
+  border-radius: 4px;
+  font-family: "Silkscreen", ui-monospace, monospace;
+  font-weight: 700;
+  font-size: 12px;
+  background: var(--refractor);
+  border: 2px solid #ffffff;
   color: #1a1000;
-  box-shadow: inset 0 -2px 0 rgba(80, 40, 0, 0.45), 0 0 12px rgba(255, 190, 46, 0.35);
+  box-shadow: 0 2px 0 var(--refractor-lo);
   flex-shrink: 0;
 }
 
 .card h2 {
   margin: 0;
-  font-size: 1.2rem;
+  font-size: 1.18rem;
+  font-weight: 700;
   letter-spacing: 0.03em;
   text-transform: uppercase;
-  text-shadow: 1px 2px 0 #061433;
+  text-shadow: 2px 2px 0 #071e5c;
 }
 
-/* --- Disc Drop Zone (Ruins Scanner Bay) --- */
+.card p { color: var(--ink-muted); font-weight: 600; }
+
+/* --- Ruins Scanner Drop Zone --- */
 .drop-zone {
-  border: 2px dashed var(--metal-hi);
+  border: 3px dashed var(--mm-blue);
   border-radius: 8px;
   background:
     repeating-linear-gradient(
-      0deg,
-      rgba(87, 221, 255, 0.04) 0px,
-      rgba(87, 221, 255, 0.04) 2px,
-      transparent 2px,
-      transparent 6px
+      -45deg,
+      rgba(66, 232, 216, 0.09) 0px,
+      rgba(66, 232, 216, 0.09) 14px,
+      transparent 14px,
+      transparent 28px
     ),
-    rgba(5, 15, 38, 0.85);
-  padding: 30px 18px;
+    #ffffff;
+  padding: 28px 18px;
   text-align: center;
   cursor: pointer;
-  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+  transition: border-color 0.15s, transform 0.1s, box-shadow 0.15s;
 }
 
 .drop-zone:hover, .drop-zone.dragover {
-  border-color: var(--refractor);
-  box-shadow: inset 0 0 28px rgba(255, 190, 46, 0.2), 0 0 16px rgba(255, 190, 46, 0.25);
+  border-color: var(--flutter-red);
+  box-shadow: 0 0 0 4px rgba(255, 208, 56, 0.45);
+  transform: translateY(-1px);
 }
 
-.drop-icon {
-  display: inline-flex;
-  margin-bottom: 8px;
-}
+.drop-icon { display: inline-flex; margin-bottom: 8px; }
 
 .drop-title {
-  font-weight: 800;
-  font-size: 1.06rem;
+  font-weight: 700;
+  font-size: 1.1rem;
+  color: var(--mm-blue-deep);
   margin-bottom: 4px;
-  text-shadow: 1px 1px 0 #040d24;
 }
 
 .drop-hint {
-  color: var(--muted);
-  font-size: 0.88rem;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-family: "Silkscreen", ui-monospace, monospace;
 }
 
-/* --- Status Box (PS1 Terminal Readout) --- */
+/* --- Status Readout --- */
 .status-box {
   margin-top: 14px;
   padding: 12px 14px;
   border-radius: 6px;
   font-size: 0.9rem;
   word-break: break-word;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-weight: 600;
 }
-.status-info { background: #071a45; border: 2px solid #57ddff; }
-.status-ok   { background: #07292a; border: 2px solid var(--emerald); color: #dcfff0; }
-.status-err  { background: #330c18; border: 2px solid var(--err); color: #ffd9e0; }
+.status-info { background: #dff2ff; border: 2px solid var(--mm-blue); color: #092578; }
+.status-ok   { background: #dcfce7; border: 2px solid var(--ok); color: #064e3b; }
+.status-err  { background: #ffe4e6; border: 2px solid var(--err); color: #881337; }
 
 /* --- Radio Cards --- */
 .options-grid {
@@ -368,23 +364,24 @@ h1.mml-title {
   gap: 10px;
   align-items: flex-start;
   padding: 13px 14px;
-  border-radius: 6px;
-  background: linear-gradient(180deg, #0b2252, #07173b);
-  border: 2px solid #265fb3;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 2px solid var(--steel);
   cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
 
 .radio-card:has(input:checked) {
-  border-color: var(--metal-hi);
-  background: linear-gradient(180deg, #164896, #0d2b66);
-  box-shadow: inset 0 0 14px rgba(87, 221, 255, 0.2);
+  border-color: var(--mm-blue);
+  background: #e6f9ff;
+  box-shadow: inset 4px 0 0 var(--mm-teal), 0 3px 0 #a3c8f0;
 }
 
-.radio-card input { margin-top: 4px; accent-color: var(--refractor); }
-.radio-card small { display: block; color: var(--muted); margin-top: 3px; font-size: 0.85rem; }
+.radio-card input { margin-top: 4px; accent-color: var(--mm-blue); }
+.radio-card strong { color: var(--mm-blue-deep); }
+.radio-card small { display: block; color: var(--ink-muted); margin-top: 2px; font-size: 0.88rem; }
 
-/* --- Bevelled 3DS Bottom-UI Style Buttons --- */
+/* --- Chunky Console Buttons --- */
 .btn-row {
   display: flex;
   flex-wrap: wrap;
@@ -396,72 +393,68 @@ h1.mml-title {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 9px;
+  gap: 8px;
   padding: 12px 20px;
   border-radius: 6px;
-  border: 2px solid transparent;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-weight: 900;
-  font-size: 0.92rem;
-  letter-spacing: 0.04em;
+  border: 3px solid #ffffff;
+  font-family: "Silkscreen", ui-monospace, monospace;
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.03em;
   text-transform: uppercase;
   cursor: pointer;
   text-decoration: none;
-  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.3), inset 0 -3px 0 rgba(0, 0, 0, 0.35), 0 5px 14px rgba(0, 0, 0, 0.35);
-  transition: transform 0.1s, filter 0.15s;
+  transition: transform 0.08s, filter 0.15s;
 }
 
-.btn:hover:not(:disabled) { filter: brightness(1.1); transform: translateY(-1px); }
+.btn:hover:not(:disabled) { filter: brightness(1.07); transform: translateY(-2px); }
 .btn:active:not(:disabled) { transform: translateY(1px); }
-.btn:disabled { opacity: 0.42; cursor: not-allowed; }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .btn-primary {
-  background: linear-gradient(180deg, #27a4ff, #1154bd);
-  border-color: #9ce6ff;
-  color: #fff;
-  text-shadow: 1px 1px 0 #072257;
+  background: linear-gradient(180deg, #1b70f5 0%, #0d43b5 100%);
+  box-shadow: 0 4px 0 #07226b;
+  color: #ffffff;
 }
 
 .btn-gold {
-  background: linear-gradient(180deg, #ffd154, #c97706);
-  border-color: #fff2a8;
-  color: #1c1100;
+  background: linear-gradient(180deg, #ffdd57 0%, #f09e0f 100%);
+  box-shadow: 0 4px 0 #9e5800;
+  color: #1c1000;
 }
 
 .btn-secondary {
-  background: linear-gradient(180deg, #1d468a, #0e2859);
-  border-color: #5caef8;
-  color: #eaf6ff;
+  background: linear-gradient(180deg, #25b8b0 0%, #107d7c 100%);
+  box-shadow: 0 4px 0 #084a4c;
+  color: #ffffff;
 }
 
-.disabled { opacity: 0.62; }
+.disabled { opacity: 0.6; }
 
-/* --- Segmented Mega Man Legends Life-Gauge Progress Bar --- */
+/* --- Mega Man Legends Segmented Energy / Life Gauge Progress Bar --- */
 .progress-wrap {
   margin-top: 16px;
-  padding: 10px 12px;
-  background: #061330;
-  border: 2px solid #4883c7;
-  border-radius: 6px;
+  padding: 12px 14px;
+  background: var(--dlg-navy);
+  border: 3px solid #ffffff;
+  border-radius: 8px;
+  box-shadow: 0 4px 0 #040933;
 }
 
 .gauge-head {
   display: flex;
   justify-content: space-between;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 11px;
-  font-weight: 800;
+  font-family: "Silkscreen", ui-monospace, monospace;
+  font-size: 10px;
   color: var(--refractor-hi);
-  letter-spacing: 0.08em;
-  margin-bottom: 6px;
+  margin-bottom: 7px;
 }
 
 .progress-track {
-  position: relative;
-  height: 16px;
-  border-radius: 3px;
-  background: #040b1e;
-  border: 2px solid #7f9cc4;
+  height: 18px;
+  border-radius: 4px;
+  background: #040a29;
+  border: 2px solid var(--mm-teal);
   overflow: hidden;
 }
 
@@ -472,23 +465,23 @@ h1.mml-title {
     repeating-linear-gradient(
       90deg,
       transparent 0px,
-      transparent 22px,
-      rgba(15, 25, 50, 0.85) 22px,
-      rgba(15, 25, 50, 0.85) 25px
+      transparent 20px,
+      #08125c 20px,
+      #08125c 24px
     ),
-    linear-gradient(180deg, #fff099 0%, #ffb72b 52%, #e06a00 100%);
-  box-shadow: 0 0 12px rgba(255, 190, 46, 0.6);
+    linear-gradient(180deg, #fff5a8 0%, #ffbe2e 50%, #eb6b00 100%);
+  box-shadow: 0 0 12px rgba(255, 208, 56, 0.7);
   transition: width 0.12s linear;
 }
 
 .progress-label {
-  margin-top: 6px;
+  margin-top: 7px;
   font-size: 0.84rem;
-  color: var(--muted);
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color: #cde8ff;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
 }
 
-/* --- FBI QR Section --- */
+/* --- FBI QR Box --- */
 .qr-layout {
   display: grid;
   grid-template-columns: 236px 1fr;
@@ -502,27 +495,27 @@ h1.mml-title {
 }
 
 .qr-box {
-  background: #fff;
-  padding: 11px;
+  background: #ffffff;
+  padding: 10px;
   border-radius: 8px;
-  border: 3px solid var(--metal-hi);
+  border: 4px solid var(--mm-blue);
   width: 236px;
   height: 236px;
   display: grid;
   place-items: center;
-  box-shadow: 0 0 24px rgba(87, 221, 255, 0.35), 0 8px 20px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 5px 0 var(--mm-blue-deep), 0 0 0 2px var(--mm-teal);
 }
 
 .qr-url {
   display: inline-block;
   margin-top: 10px;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 0.78rem;
-  color: var(--muted);
+  color: var(--ink-muted);
   word-break: break-all;
 }
 
-/* --- Feature Cards --- */
+/* --- Digger Equipment Feature Grid --- */
 .features {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
@@ -530,56 +523,59 @@ h1.mml-title {
 }
 
 .feat {
-  background: linear-gradient(180deg, #0b204d, #061433);
-  border: 1px solid #3575c9;
-  border-top: 2px solid var(--cyan);
-  border-radius: 6px;
+  background: #ffffff;
+  border: 2px solid var(--mm-blue);
+  border-top: 5px solid var(--mm-teal);
+  border-radius: 8px;
   padding: 13px 14px;
-  font-size: 0.89rem;
-  color: #dceeff;
+  font-size: 0.92rem;
+  color: var(--ink-muted);
+  box-shadow: 0 3px 0 #bad7f5;
 }
 
 .feat strong {
-  color: var(--refractor-hi);
+  color: var(--mm-blue-deep);
   display: block;
   margin-bottom: 4px;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 0.86rem;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-family: "Silkscreen", ui-monospace, monospace;
+  font-size: 11px;
 }
 
 code {
-  background: #050f29;
-  border: 1px solid rgba(110, 210, 255, 0.35);
+  background: #0a2268;
+  color: #a8f8ff;
   padding: 1px 6px;
   border-radius: 4px;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 0.86em;
-  color: #9be8ff;
+}
+
+.dialogue-box code {
+  background: #1b36a8;
+  color: var(--refractor-hi);
+  border: 1px solid rgba(255, 255, 255, 0.35);
 }
 
 ol.steps {
-  padding-left: 20px;
-  margin: 14px 0 0;
+  padding-left: 22px;
+  margin: 16px 0 0;
+  color: var(--ink);
+  font-weight: 600;
 }
-ol.steps li {
-  margin-bottom: 7px;
-  color: #e4f2ff;
-}
+ol.steps li { margin-bottom: 7px; }
 
 footer {
   text-align: center;
   margin-top: 26px;
-  padding-top: 16px;
-  border-top: 1px solid rgba(100, 196, 255, 0.25);
-  font-size: 0.86rem;
-  color: var(--muted);
+  padding: 16px;
+  background: rgba(8, 22, 74, 0.88);
+  border: 2px solid #ffffff;
+  border-radius: 8px;
+  color: #d6ecff;
+  font-size: 0.88rem;
 }
 
 footer a {
-  color: var(--metal-hi);
-  text-decoration: none;
-  border-bottom: 1px dotted rgba(142, 230, 255, 0.5);
+  color: var(--refractor-hi);
+  font-weight: 700;
 }
-footer a:hover { color: var(--refractor-hi); }

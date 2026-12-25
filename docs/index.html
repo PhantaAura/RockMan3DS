@@ -3,74 +3,73 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RockMan3DS — Flutter Tactical Link · Native 3DS Builder</title>
-  <link rel="stylesheet" href="style.css" />
+  <title>RockMan3DS — Kattelox 3DS Builder</title>
+  <link rel="stylesheet" href="style.css?v=3" />
 </head>
 <body>
   <div class="wrap">
-    <!-- Top Flutter Tactical HUD Strip -->
+    <!-- Top PS1 Subscreen Strip -->
     <div class="top-strip">
       <div class="strip-left">
         <span class="led-dot"></span>
-        <span>FLUTTER TACTICAL LINK · KATTELOX SYSTEM</span>
+        <span>FLUTTER TACTICAL LINK · KATTELOX 3DS</span>
       </div>
       <div class="strip-right">
-        <span class="hud-chip">OLD 3DS / NEW 3DS</span>
+        <span class="hud-chip">OLD 3DS + NEW 3DS</span>
         <span class="hud-chip">30 FPS · 3D · 400×240</span>
-        <span class="hud-chip gold">BYOG · ZERO UPLOAD</span>
+        <span class="hud-chip gold">BYOG · 100% LOCAL</span>
       </div>
     </div>
 
-    <!-- Sky & Refractor Hero Banner -->
+    <!-- Sunny Kattelox Sky Hero Banner -->
     <header class="hero">
       <div class="hero-inner">
-        <div class="crystal-badge">
-          <!-- Original geometric faceted Refractor Crystal SVG -->
+        <div class="hero-emblem-row">
+          <!-- Clean-room geometric Refractor Crystal SVG -->
           <svg width="16" height="18" viewBox="0 0 16 18" aria-hidden="true">
-            <polygon points="8,1 15,6 12,17 4,17 1,6" fill="#ffbe2e" stroke="#fff3a8" stroke-width="1.2"/>
-            <polygon points="8,1 11,6 8,16 5,6" fill="#fff29c" opacity="0.65"/>
-            <polygon points="8,1 15,6 11,6" fill="#ff9800" opacity="0.55"/>
+            <polygon points="8,1 15,6 12,17 4,17 1,6" fill="#ffd038" stroke="#ffffff" stroke-width="1.4"/>
+            <polygon points="8,1 11,6 8,16 5,6" fill="#fff4a8" opacity="0.7"/>
           </svg>
-          <span>Native ARM32 Decompilation Port</span>
+          <span>NATIVE NINTENDO 3DS DECOMPILATION PORT</span>
         </div>
 
         <h1 class="mml-title">RockMan3DS</h1>
-        <div class="hero-subline">SLUS-00603 · Browser Disc Extractor &amp; FBI QR Installer</div>
+        <div class="hero-subline">SLUS-00603 · IN-BROWSER EXTRACTOR + FBI QR</div>
         <p class="subtitle">
           Play <em>Mega Man Legends</em> natively on Old 3DS &amp; New 3DS with 400×240 widescreen,
-          hardware 3D depth, 8-way analog controls, 24-channel audio, and a custom bottom-screen UI.
+          hardware 3D depth, 8-way analog controls, 24-channel audio, and the Flutter Tactical Link bottom screen.
         </p>
       </div>
     </header>
 
-    <!-- Classic PS1 Capcom Radio Dialogue Box (BYOG Notice) -->
+    <!-- Authentic 1998 PS1 Radio Dialogue Box -->
     <div class="dialogue-box">
-      <div class="dialogue-speaker">ROLL · RADIO CHECK (BYOG)</div>
+      <div class="dialogue-speaker">ROLL · RADIO TRANSMISSION (BYOG)</div>
       <div>
-        No copyrighted Capcom ROMs, art, models, textures, or audio are hosted on this site.
-        Drop your own legal <code>SLUS-00603</code> disc image below — extraction runs <strong>100% inside your browser</strong> and never leaves your computer.<span class="blink-tri">▼</span>
+        No copyrighted Capcom ROMs, art, models, textures, or audio are hosted here!
+        Drop your own legal <code>SLUS-00603</code> disc image below — everything extracts <strong>100% locally inside your browser</strong> and never uploads anywhere.<span class="blink-tri">▼</span>
       </div>
     </div>
 
-    <!-- STEP 1: CLIENT-SIDE DISC EXTRACTOR -->
+    <!-- STEP 01: CLIENT-SIDE DISC EXTRACTOR -->
     <section class="card">
       <div class="card-head">
-        <div class="step-num">01</div>
-        <h2>Scan &amp; Extract Your Legal Disc Image (In-Browser)</h2>
+        <div class="step-num">STEP 01</div>
+        <h2>Extract Your Legal Disc Image (In-Browser)</h2>
       </div>
-      <p style="margin-top:0;color:var(--muted);">
+      <p style="margin-top:0;">
         Drop your own legal <code>Mega Man Legends (USA).chd</code> or <code>(Track 1).bin</code> dump below. Your browser verifies the USA <code>SLUS-00603</code> SHA-1 locally and builds the exact <code>sdmc:/3ds/RockMan3DS/</code> folder for your 3DS SD card.
       </p>
 
       <div id="dropZone" class="drop-zone" role="button" tabindex="0" aria-label="Select Mega Man Legends .chd or Track 1 .bin file">
         <div class="drop-icon">
-          <!-- Clean-room geometric optical disc + refractor center SVG -->
-          <svg width="46" height="46" viewBox="0 0 48 48" aria-hidden="true">
-            <circle cx="24" cy="24" r="21" fill="#103678" stroke="#8ee6ff" stroke-width="2"/>
-            <path d="M24 3 A21 21 0 0 1 45 24 L31 24 A7 7 0 0 0 24 17 Z" fill="#39c8ff" opacity="0.35"/>
-            <path d="M24 45 A21 21 0 0 1 3 24 L17 24 A7 7 0 0 0 24 31 Z" fill="#ffbe2e" opacity="0.28"/>
-            <circle cx="24" cy="24" r="8" fill="#07142b" stroke="#ffbe2e" stroke-width="2"/>
-            <circle cx="24" cy="24" r="3" fill="#8ee6ff"/>
+          <!-- Clean-room geometric optical disc + Refractor hub SVG -->
+          <svg width="52" height="52" viewBox="0 0 48 48" aria-hidden="true">
+            <circle cx="24" cy="24" r="21" fill="#124ec9" stroke="#092578" stroke-width="2.5"/>
+            <path d="M24 3 A21 21 0 0 1 45 24 L31 24 A7 7 0 0 0 24 17 Z" fill="#42e8d8" opacity="0.75"/>
+            <path d="M24 45 A21 21 0 0 1 3 24 L17 24 A7 7 0 0 0 24 31 Z" fill="#ffd038" opacity="0.6"/>
+            <circle cx="24" cy="24" r="8" fill="#ffffff" stroke="#092578" stroke-width="2"/>
+            <circle cx="24" cy="24" r="3.5" fill="#e83b48"/>
           </svg>
         </div>
         <div class="drop-title">Drop <code>Mega Man Legends (USA).chd</code> or <code>(Track 1).bin</code> here</div>
@@ -109,7 +108,7 @@
 
         <div id="progressWrap" class="progress-wrap" hidden>
           <div class="gauge-head">
-            <span>ENERGY TRANSFER</span>
+            <span>LIFE / ENERGY TRANSFER</span>
             <span>SDMC:/3DS/ROCKMAN3DS/</span>
           </div>
           <div class="progress-track"><div id="progressBar" class="progress-bar"></div></div>
@@ -118,11 +117,11 @@
       </div>
     </section>
 
-    <!-- STEP 2: CIA & FBI QR CODE -->
+    <!-- STEP 02: CIA & FBI QR CODE -->
     <section class="card">
       <div class="card-head">
-        <div class="step-num">02</div>
-        <h2>Install RockMan3DS on 3DS (FBI QR Code / .CIA / .3DSX)</h2>
+        <div class="step-num">STEP 02</div>
+        <h2>Install RockMan3DS on 3DS (FBI QR / .CIA / .3DSX)</h2>
       </div>
       <div class="qr-layout">
         <div class="qr-box" id="qrBox" aria-label="FBI Remote Install QR Code for RockMan3DS.cia"></div>
@@ -131,32 +130,32 @@
             Scan this QR code in <strong>FBI → Remote Install → Scan QR Code</strong> to install <strong>RockMan3DS</strong> onto your 3DS HOME Menu (~1.4 MB clean-room binary; requires Step 01's SD files to boot).
           </p>
           <div class="btn-row">
-            <a id="ciaDirectLink" class="btn btn-gold" href="#">Download RockMan3DS.cia</a>
-            <a id="dsxDirectLink" class="btn btn-secondary" href="#">Download RockMan3DS.3dsx</a>
+            <a id="ciaDirectLink" class="btn btn-gold" href="#">Download .CIA</a>
+            <a id="dsxDirectLink" class="btn btn-secondary" href="#">Download .3DSX</a>
           </div>
           <div class="qr-url" id="qrUrlText"></div>
         </div>
       </div>
 
       <ol class="steps">
-        <li>Copy the extracted <code>3ds/RockMan3DS/</code> folder from Step 01 onto the root of your 3DS SD card.</li>
+        <li>Copy the extracted <code>3ds/RockMan3DS/</code> folder from Step 01 onto the root of your 3DS SD card (or via FTPD).</li>
         <li>Make sure your 3DS DSP firmware is dumped at <code>sdmc:/3ds/dspfirm.cdc</code> (via DSP1 or Rosalina) for full 24-channel audio.</li>
-        <li>Scan the QR code in <strong>FBI</strong> to install <code>RockMan3DS.cia</code> (or drop <code>RockMan3DS.3dsx</code> into <code>sdmc:/3ds/RockMan3DS/</code> for Homebrew Launcher) and play!</li>
-        <li><strong>Drop-In Mod Loader:</strong> Place any modded disc files in <code>sdmc:/3ds/RockMan3DS/mods/</code> mirroring the disc paths to override them non-destructively.</li>
+        <li>Scan the QR code in <strong>FBI</strong> to install <code>RockMan3DS.cia</code> (or put <code>RockMan3DS.3dsx</code> in <code>sdmc:/3ds/RockMan3DS/</code> for Homebrew Launcher) and launch!</li>
+        <li><strong>Drop-In Mod Loader:</strong> Drop any modded disc files in <code>sdmc:/3ds/RockMan3DS/mods/</code> to override base files non-destructively.</li>
       </ol>
     </section>
 
-    <!-- FEATURES -->
+    <!-- DIGGER EQUIPMENT / FEATURES -->
     <section class="card">
       <div class="card-head">
-        <div class="step-num">★</div>
-        <h2>Digger Equipment &amp; 3DS Upgrades</h2>
+        <div class="step-num">EQUIP</div>
+        <h2>Digger Equipment &amp; 3DS Enhancements</h2>
       </div>
       <div class="features">
-        <div class="feat"><strong>100% Native Full Game</strong>All 44 overlays (31 stages, Support Car, 12 Special Weapons) compiled natively to ARM32 — runs locked 30 fps even on Old 3DS.</div>
-        <div class="feat"><strong>400×240 Widescreen + 3D</strong>Seamless widescreen gameplay, mirrored ruins title screen, corner-anchored HUD, and real hardware 3D depth slider.</div>
-        <div class="feat"><strong>Flutter Tactical Link UI</strong>Hardware PICA200 bottom screen with live segmented Life Gauge, Special Weapon quick-swap, and Data Anywhere save (no remote heal).</div>
-        <div class="feat"><strong>Modern 3DS Controls</strong>8-Way camera-relative Circle Pad (or classic 1998 tank), C-Stick / CPP camera, 1-tap R2 Lock-On toggle, Fast Text, and Texture Filter.</div>
+        <div class="feat"><strong>100% NATIVE FULL GAME</strong>All 44 overlays (31 stages, Support Car, 12 Special Weapons) compiled natively to ARM32 — locked 30 fps even on Old 3DS.</div>
+        <div class="feat"><strong>400×240 WIDESCREEN + 3D</strong>Seamless widescreen gameplay, mirrored ruins title screen, corner-anchored HUD, and real hardware 3D depth slider.</div>
+        <div class="feat"><strong>FLUTTER TACTICAL UI</strong>Hardware PICA200 bottom screen with live segmented Life Gauge, Special Weapon quick-swap, and Data Anywhere save (no remote heal).</div>
+        <div class="feat"><strong>MODERN 3DS CONTROLS</strong>8-Way camera-relative Circle Pad (or classic 1998 tank), C-Stick / CPP camera, 1-tap R2 Lock-On toggle, Fast Text, and Texture Filter.</div>
       </div>
     </section>
 
@@ -169,8 +168,8 @@
     </footer>
   </div>
 
-  <script src="qr.js"></script>
-  <script src="chd.js"></script>
-  <script src="app.js"></script>
+  <script src="qr.js?v=3"></script>
+  <script src="chd.js?v=3"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>
