@@ -8,10 +8,13 @@ A native ARM32 Nintendo 3DS / Old 3DS XL port of *Mega Man Legends* (PlayStation
 
 ---
 
-## Credits & Acknowledgments
+## Credits & AI Disclosure
 
+- **Project Lead, Direction & QA:** [PhantaAura](https://github.com/PhantaAura) — port design, visual/accuracy QA, bug catches, and testing.
 - **Matching PS1 Decompilation:** Built on top of **[MegaManLegendsDecomp](https://github.com/rickdgray/MegaManLegendsDecomp)** by **rickdgray** and contributors (MIT License). All 7,048 functions across `ROCK_NEO.EXE`, all 31 stage overlays (`r3_st00`–`r3_st1e`), `r3_sup`, and all 12 special weapon overlays (`r3_shl02`–`r3_shl0d`) come directly from their extraordinary decompilation work.
-- **3DS Homebrew Toolchain:** [devkitPro](https://devkitpro.org/) (`devkitARM`, `libctru`, `citro3d`, `picasso`, `3dsxtool`, `smdhtool`), `bannertool`, and `makerom`.
+- **3DS Homebrew Toolchain:** [devkitPro](https://devkitpro.org/) (`devkitARM`, `libctru`, `citro3d`, `picasso`, `3dsxtool`, `smdhtool`), `bannertool`, `makerom`, FBI, and Universal-Updater.
+- **AI Transparency Disclosure:** AI coding assistants (Google Antigravity / Gemini, with earlier archived hand-port experiments assisted by Claude) were used heavily to author and debug the 3DS hardware shim layer (`citro3d` PICA200 GPU backend, GTE math, 24-channel `ndsp` audio/XA/SEQ engine, hardware bottom-screen UI, build scripts, and client-side web extractor), under active human direction, review, and live verification. **Zero AI-generated game art or copyrighted Capcom assets** are included — all public release icons, banners, startup jingle audio, and website graphics are clean-room procedural code/CSS/SVG.
+- **Universal-Updater Auto-Updates:** Scan the UniStore QR code at **[https://phantaaura.github.io/RockMan3DS/](https://phantaaura.github.io/RockMan3DS/)** or add `https://phantaaura.github.io/RockMan3DS/unistore/rockman3ds.unistore`.
 - *Mega Man Legends* / *Rockman DASH* is © Capcom. This project is an independent fan preservation/porting effort with no affiliation with Capcom.
 
 ---

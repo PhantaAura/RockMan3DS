@@ -56,25 +56,39 @@ def parse_overlay_yaml(decomp, name):
 
 
 def make_default_icon_png(path):
-    """Generate a clean 48x48 cobalt-blue Mega Man Crest placeholder PNG (zero external deps)."""
+    """Generate a clean-room 48x48 Kattelox Sky + Faceted Refractor Crystal icon PNG."""
     import struct, zlib
     w, h = 48, 48
     raw = bytearray()
     for y in range(h):
         raw.append(0)
         for x in range(w):
+            # Kattelox sky gradient backdrop
+            r = 18 + (y * 28) // h
+            g = 96 + (y * 74) // h
+            b = 208 + (y * 42) // h
+            # Diagonal turquoise/cobalt armor accent strip at bottom
+            if y >= 38:
+                r, g, b = (66, 232, 216) if ((x // 8) & 1) else (18, 78, 201)
+            # Faceted diamond Refractor Crystal centered at (24, 21)
+            dx = abs(x - 24)
+            dy = y - 21
+            if dy >= -14 and dy <= 14:
+                half_w = (14 - abs(dy)) * 0.72
+                if dx <= half_w:
+                    if dx <= half_w * 0.42 and dy < 2:
+                        r, g, b = 255, 246, 178  # bright facet highlight
+                    elif x < 24:
+                        r, g, b = 255, 208, 56   # sunlit gold facet
+                    else:
+                        r, g, b = 224, 140, 14   # shaded amber facet
+                elif dx <= half_w + 1.4:
+                    r, g, b = 255, 255, 255      # crisp white rim
+            # Bevelled metallic outer border
             if x < 2 or y < 2 or x >= w - 2 or y >= h - 2:
-                r, g, b = 10, 22, 52
+                r, g, b = 9, 34, 112
             elif x < 4 or y < 4:
-                r, g, b = 88, 212, 255
-            elif x >= w - 4 or y >= h - 4:
-                r, g, b = 18, 52, 112
-            elif 18 <= x < 30 and 12 <= y < 36:
-                r, g, b = 255, 216, 76
-            elif 12 <= x < 36 and 18 <= y < 30:
-                r, g, b = 72, 186, 255
-            else:
-                r, g, b = 22, 86, 192
+                r, g, b = 235, 248, 255
             raw.extend((r, g, b, 255))
     def chunk(tag, data):
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
@@ -85,27 +99,86 @@ def make_default_icon_png(path):
 
 
 def make_default_banner_png(path):
-    """Generate a clean 256x128 cobalt-blue Mega Man Legends Home Menu banner PNG."""
+    """Generate a clean-room 256x128 Kattelox Sky + Faceted Refractor + 'ROCKMAN3DS' banner PNG."""
     import struct, zlib
     w, h = 256, 128
+    # Compact 5x7 pixel font for crisp 'ROCKMAN3DS' banner title
+    glyphs = {
+        'R': [0x1E,0x11,0x11,0x1E,0x14,0x12,0x11],
+        'O': [0x0E,0x11,0x11,0x11,0x11,0x11,0x0E],
+        'C': [0x0E,0x11,0x10,0x10,0x10,0x11,0x0E],
+        'K': [0x11,0x12,0x14,0x18,0x14,0x12,0x11],
+        'M': [0x11,0x1B,0x15,0x15,0x11,0x11,0x11],
+        'A': [0x0E,0x11,0x11,0x1F,0x11,0x11,0x11],
+        'N': [0x11,0x19,0x15,0x13,0x11,0x11,0x11],
+        '3': [0x1F,0x02,0x04,0x02,0x01,0x11,0x0E],
+        'D': [0x1C,0x12,0x11,0x11,0x11,0x12,0x1C],
+        'S': [0x0E,0x11,0x10,0x0E,0x01,0x11,0x0E],
+    }
+    buf = [[(0, 0, 0) for _ in range(w)] for _ in range(h)]
+    for y in range(h):
+        for x in range(w):
+            # Bright Kattelox sky fading to horizon glow + cobalt lower band
+            if y < 86:
+                r = 22 + (y * 92) // 86
+                g = 114 + (y * 102) // 86
+                b = 224 + (y * 30) // 86
+                # Subtle cloud wave near horizon
+                if y > 56 + int(8 * ((x % 64) - 32) ** 2 / 1024):
+                    r = min(255, r + 65); g = min(255, g + 45); b = min(255, b + 20)
+            elif y < 92:
+                r, g, b = (66, 232, 216) if ((x // 16) & 1) else (18, 78, 201)
+            else:
+                r, g, b = 10, 32, 92
+            # Left-side faceted Refractor Crystal emblem centered at (44, 54)
+            dx = abs(x - 44)
+            dy = y - 54
+            if -26 <= dy <= 26:
+                hw = (26 - abs(dy)) * 0.75
+                if dx <= hw:
+                    if dx <= hw * 0.42 and dy < 4:
+                        r, g, b = 255, 248, 186
+                    elif x < 44:
+                        r, g, b = 255, 208, 56
+                    else:
+                        r, g, b = 224, 134, 12
+                elif dx <= hw + 1.8:
+                    r, g, b = 255, 255, 255
+            # Outer metallic frame
+            if x < 3 or y < 3 or x >= w - 3 or y >= h - 3:
+                r, g, b = 8, 24, 82
+            elif x < 5 or y < 5:
+                r, g, b = 235, 248, 255
+            buf[y][x] = (r, g, b)
+
+    # Render bold 'ROCKMAN3DS' at 3x scale with drop shadow
+    title = "ROCKMAN3DS"
+    scale = 3
+    tx0, ty0 = 76, 42
+    for ci, ch in enumerate(title):
+        g_rows = glyphs[ch]
+        for gy in range(7):
+            row_bits = g_rows[gy]
+            for gx in range(5):
+                if (row_bits >> (4 - gx)) & 1:
+                    for sy in range(scale):
+                        for sx in range(scale):
+                            px = tx0 + ci * 17 + gx * scale + sx
+                            py = ty0 + gy * scale + sy
+                            if 0 <= px + 2 < w and 0 <= py + 2 < h:
+                                buf[py + 2][px + 2] = (8, 26, 86)
+                    for sy in range(scale):
+                        for sx in range(scale):
+                            px = tx0 + ci * 17 + gx * scale + sx
+                            py = ty0 + gy * scale + sy
+                            if 0 <= px < w and 0 <= py < h:
+                                buf[py][px] = (255, 248, 196) if ci >= 7 else ((255, 255, 255) if gy < 3 else (196, 234, 255))
+
     raw = bytearray()
     for y in range(h):
         raw.append(0)
         for x in range(w):
-            if x < 4 or y < 4 or x >= w - 4 or y >= h - 4:
-                r, g, b = 10, 22, 52
-            elif x < 7 or y < 7:
-                r, g, b = 88, 212, 255
-            elif x >= w - 7 or y >= h - 7:
-                r, g, b = 18, 52, 112
-            elif 104 <= x < 152 and 24 <= y < 104:
-                r, g, b = 255, 216, 76
-            elif 80 <= x < 176 and 46 <= y < 82:
-                r, g, b = 72, 186, 255
-            else:
-                r = 14 + (y * 12) // h
-                g = 46 + (y * 36) // h
-                b = 112 + (y * 64) // h
+            r, g, b = buf[y][x]
             raw.extend((r, g, b, 255))
     def chunk(tag, data):
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
@@ -347,9 +420,10 @@ def main():
         rsf_path = os.path.join(port_dir, "assets", "RockMan3DS.rsf")
         banner_bin = os.path.join(args.out_dir, "RockMan3DS.bnr")
         cia_path = os.path.join(args.out_dir, "RockMan3DS.cia")
+        custom_cgfx = os.path.join(port_dir, "assets", "banner.cgfx")
         custom_banner = os.path.join(port_dir, "assets", "banner.png")
         banner_img = custom_banner if os.path.exists(custom_banner) else os.path.join(args.out_dir, "default_banner.png")
-        if not os.path.exists(banner_img):
+        if not os.path.exists(custom_cgfx) and not os.path.exists(banner_img):
             make_default_banner_png(banner_img)
         audio_wav = os.path.join(port_dir, "assets", "banner.wav")
         if not os.path.exists(audio_wav):
@@ -376,7 +450,10 @@ def main():
                 wf.write(b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt " +
                          struct.pack("<IHHIIHH", 16, 1, 1, sr, sr * 2, 2, 16) +
                          b"data" + struct.pack("<I", len(pcm)) + bytes(pcm))
-        run_checked(["bannertool", "makebanner", "-i", banner_img, "-a", audio_wav, "-o", banner_bin], "bannertool")
+        if os.path.exists(custom_cgfx):
+            run_checked(["bannertool", "makebanner", "-ci", custom_cgfx, "-a", audio_wav, "-o", banner_bin], "bannertool")
+        else:
+            run_checked(["bannertool", "makebanner", "-i", banner_img, "-a", audio_wav, "-o", banner_bin], "bannertool")
         run_checked([
             "makerom", "-f", "cia", "-target", "t", "-exefslogo",
             "-o", cia_path,

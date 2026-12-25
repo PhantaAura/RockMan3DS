@@ -27,6 +27,7 @@ static uint8_t *g_pad_buf_b = NULL;
 static long g_pad_len_b = 0;
 static int g_pad_started = 0;
 static int g_irrst_ready = 0;
+static int g_gyro_ready  = 0;
 static int g_autopress_mode = -1; /* 0=off, 1=title, 2=newgame, 3=data_test */
 
 long InitPAD(char *bufA, long lenA, char *bufB, long lenB) {
@@ -117,10 +118,17 @@ void psx_pad_poll(void) {
     if (k & KEY_START)  psx |= PAD_START;
 
     /* Shoulders + New 3DS C-Stick / Old 3DS Circle Pad Pro camera controls + Lock-On Toggle.
-     * In Mega Man Legends default Type A controls:
-     *   L1/R1 = Turn Left/Right, L2 = First-Person Look/Aim, R2 = Lock-On! */
-    if ((k & KEY_L) || cstick.dx < -24) psx |= PAD_L1;
-    if ((k & KEY_R) || cstick.dx >  24) psx |= PAD_R1;
+     * Supports customizable Shoulder Mode (Turn vs Strafe) and C-Stick Invert X! */
+    int cstk_x = g_3ds_cstick_inv_x ? -cstick.dx : cstick.dx;
+    if (g_3ds_shoulder_mode && in_free_gameplay()) {
+        if (k & KEY_L) psx |= PAD_LEFT;
+        if (k & KEY_R) psx |= PAD_RIGHT;
+    } else {
+        if (k & KEY_L) psx |= PAD_L1;
+        if (k & KEY_R) psx |= PAD_R1;
+    }
+    if (cstk_x < -24) psx |= PAD_L1;
+    if (cstk_x >  24) psx |= PAD_R1;
     if ((k & KEY_ZL) || cstick.dy > 36) psx |= PAD_L2;
     if (g_3ds_lockon_toggle && in_free_gameplay()) {
         if (kdown & KEY_ZR) g_3ds_lockon_latched = !g_3ds_lockon_latched;
@@ -130,10 +138,45 @@ void psx_pad_poll(void) {
         if ((k & KEY_ZR) || cstick.dy < -36) psx |= PAD_R2;
     }
 
-    if (k & KEY_X) psx |= PAD_TRIANGLE;
-    if (k & KEY_A) psx |= PAD_CIRCLE;
-    if (k & KEY_B) psx |= PAD_CROSS;
-    if (k & KEY_Y) psx |= PAD_SQUARE;
+    /* Customizable face button presets (0=3DS Std, 1=Swap A/B, 2=Shooter) */
+    if (g_3ds_btn_preset == 1) {
+        if (k & KEY_X) psx |= PAD_TRIANGLE;
+        if (k & KEY_B) psx |= PAD_CIRCLE;
+        if (k & KEY_A) psx |= PAD_CROSS;
+        if (k & KEY_Y) psx |= PAD_SQUARE;
+    } else if (g_3ds_btn_preset == 2) {
+        if (k & KEY_A) psx |= PAD_TRIANGLE;
+        if (k & KEY_X) psx |= PAD_CIRCLE;
+        if (k & KEY_B) psx |= PAD_CROSS;
+        if (k & KEY_Y) psx |= PAD_SQUARE;
+    } else {
+        if (k & KEY_X) psx |= PAD_TRIANGLE;
+        if (k & KEY_A) psx |= PAD_CIRCLE;
+        if (k & KEY_B) psx |= PAD_CROSS;
+        if (k & KEY_Y) psx |= PAD_SQUARE;
+    }
+
+    /* Optional 3DS Gyroscope Aiming during First-Person Look (routine_1 == 0xE / holding L2 LOOK) */
+    if (g_3ds_gyro_aim) {
+        if (!g_gyro_ready) {
+            if (R_SUCCEEDED(HIDUSER_EnableGyroscope())) g_gyro_ready = 1;
+        }
+        if (g_gyro_ready && Game_work.routine_0 == 3 && Game_work.routine_1 == 2 &&
+            Scene_work.unk00 == 0 && Moji_flag == 0 &&
+            (Player_work[0].routine_1 == 0xE || (psx & PAD_L2))) {
+            angularRate gyro = {0, 0, 0};
+            hidGyroRead(&gyro);
+            int dyaw   = -(int)gyro.y / 14;
+            int dpitch =  (int)gyro.x / 18;
+            if (dyaw > 64) dyaw = 64; else if (dyaw < -64) dyaw = -64;
+            if (dpitch > 48) dpitch = 48; else if (dpitch < -48) dpitch = -48;
+            Player_work[0].ang.vy = (sint16)((Player_work[0].ang.vy + dyaw) & 0xFFF);
+            int np = Player_work[0].val_108 + dpitch;
+            if (np >  0x200) np =  0x200;
+            if (np < -0x200) np = -0x200;
+            Player_work[0].val_108 = (sint16)np;
+        }
+    }
 
     /* Digital D-Pad always works as crisp classic input (and menu navigation) */
     if (k & KEY_DUP)    psx |= PAD_UP;

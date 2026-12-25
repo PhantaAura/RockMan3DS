@@ -5,15 +5,20 @@
 #include <citro3d.h>
 #include <stdint.h>
 
-/* Shared QoL state flags */
+/* Shared QoL & customizable controls state flags (persisted in settings.cfg) */
 extern int g_3ds_widescreen;      /* 1 = Native 400x240 widescreen, 0 = 4:3 original */
 extern int g_3ds_stereo_enabled;  /* 1 = Follow 3DS 3D depth slider, 0 = Force 2D */
 extern int g_3ds_modern_move;     /* 1 = Camera-relative 8-way Circle Pad, 0 = PS1 Tank */
 extern int g_3ds_fast_text;       /* 1 = Instant non-voiced dialogue reveal, 0 = PS1 speed */
-extern int g_3ds_lockon_toggle;   /* 1 = Tap R to toggle Lock-On, 0 = Hold R (PS1) */
+extern int g_3ds_lockon_toggle;   /* 1 = Tap R2/ZR to toggle Lock-On, 0 = Hold (PS1) */
 extern int g_3ds_lockon_latched;  /* Current latched state when g_3ds_lockon_toggle == 1 */
 extern int g_3ds_smooth_tex;      /* 0 = Crisp PS1 nearest, 1 = Smooth bilinear filtering */
-extern int g_3ds_show_log;        /* 0 = RockMan3DS Bottom UI, 1 = Debug Log */
+extern int g_3ds_ui_theme;        /* 0 = Cobalt, 1 = Dark Mode, 2 = Dimmed, 3 = Screen Off */
+extern int g_3ds_btn_preset;      /* 0 = 3DS Std, 1 = Swap A/B, 2 = Shooter */
+extern int g_3ds_shoulder_mode;   /* 0 = L/R Turn Camera, 1 = L/R Strafe */
+extern int g_3ds_cstick_inv_x;    /* 0 = Normal C-Stick X, 1 = Invert C-Stick X */
+extern int g_3ds_gyro_aim;        /* 0 = Off, 1 = Gyroscope aim assist during L2 First-Person Look */
+extern int g_3ds_show_log;        /* 0 = Normal UI, 1 = Debug Log */
 extern int g_3ds_data_save_req;   /* Set to 1 when user taps CALL DATA (SAVE) */
 extern int g_3ds_swap_arm_req;    /* Set to 1 when user taps ARM quick-swap */
 

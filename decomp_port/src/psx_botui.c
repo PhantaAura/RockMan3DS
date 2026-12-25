@@ -24,9 +24,15 @@ int g_3ds_fast_text      = 1;
 int g_3ds_lockon_toggle  = 0;
 int g_3ds_lockon_latched = 0;
 int g_3ds_smooth_tex     = 0;
+int g_3ds_ui_theme       = 0; /* 0=Cobalt, 1=Dark, 2=Dim, 3=Off */
+int g_3ds_btn_preset     = 0; /* 0=3DS Std, 1=Swap A/B, 2=Shooter */
+int g_3ds_shoulder_mode  = 0; /* 0=L/R Turn, 1=L/R Strafe */
+int g_3ds_cstick_inv_x   = 0;
+int g_3ds_gyro_aim       = 0;
 int g_3ds_show_log       = 0;
 int g_3ds_data_save_req  = 0;
 int g_3ds_swap_arm_req   = 0;
+static int g_show_settings = 0;
 
 static const char *kSettingsPath = "sdmc:/3ds/RockMan3DS/settings.cfg";
 
@@ -42,11 +48,17 @@ void psx_settings_load(void) {
         else if (strcmp(key, "fast_text") == 0) g_3ds_fast_text = val ? 1 : 0;
         else if (strcmp(key, "lockon_toggle") == 0) g_3ds_lockon_toggle = val ? 1 : 0;
         else if (strcmp(key, "smooth_tex") == 0) g_3ds_smooth_tex = val ? 1 : 0;
+        else if (strcmp(key, "ui_theme") == 0) g_3ds_ui_theme = (val >= 0 && val <= 3) ? val : 0;
+        else if (strcmp(key, "btn_preset") == 0) g_3ds_btn_preset = (val >= 0 && val <= 2) ? val : 0;
+        else if (strcmp(key, "shoulder_mode") == 0) g_3ds_shoulder_mode = val ? 1 : 0;
+        else if (strcmp(key, "cstick_inv_x") == 0) g_3ds_cstick_inv_x = val ? 1 : 0;
+        else if (strcmp(key, "gyro_aim") == 0) g_3ds_gyro_aim = val ? 1 : 0;
     }
     fclose(f);
-    psx_logf("Loaded settings: wide=%d 3d=%d move=%d txt=%d lck=%d tex=%d",
+    psx_logf("Loaded settings: wide=%d 3d=%d move=%d txt=%d lck=%d tex=%d thm=%d btn=%d sh=%d gyro=%d",
              g_3ds_widescreen, g_3ds_stereo_enabled, g_3ds_modern_move,
-             g_3ds_fast_text, g_3ds_lockon_toggle, g_3ds_smooth_tex);
+             g_3ds_fast_text, g_3ds_lockon_toggle, g_3ds_smooth_tex,
+             g_3ds_ui_theme, g_3ds_btn_preset, g_3ds_shoulder_mode, g_3ds_gyro_aim);
 }
 
 void psx_settings_save(void) {
@@ -58,6 +70,11 @@ void psx_settings_save(void) {
     fprintf(f, "fast_text=%d\n", g_3ds_fast_text);
     fprintf(f, "lockon_toggle=%d\n", g_3ds_lockon_toggle);
     fprintf(f, "smooth_tex=%d\n", g_3ds_smooth_tex);
+    fprintf(f, "ui_theme=%d\n", g_3ds_ui_theme);
+    fprintf(f, "btn_preset=%d\n", g_3ds_btn_preset);
+    fprintf(f, "shoulder_mode=%d\n", g_3ds_shoulder_mode);
+    fprintf(f, "cstick_inv_x=%d\n", g_3ds_cstick_inv_x);
+    fprintf(f, "gyro_aim=%d\n", g_3ds_gyro_aim);
     fclose(f);
 }
 
@@ -381,7 +398,9 @@ enum {
     BTN_FAST_TXT  = 10,
     BTN_LOCK_TGL  = 11,
     BTN_SMOOTH    = 12,
-    BTN_COUNT     = 13
+    BTN_SET       = 13,
+    BTN_DIM       = 14,
+    BTN_COUNT     = 15
 };
 
 typedef struct { int x, y, w, h; } UiRect;
@@ -394,17 +413,38 @@ static const UiRect kBtns[BTN_COUNT] = {
     {  85, 184,  72, 34 }, /* BTN_R2        */
     { 163, 184,  72, 34 }, /* BTN_MENU      */
     { 240, 184,  72, 34 }, /* BTN_3D        */
-    { 272,   6,  42, 18 }, /* BTN_LOG       */
+    { 282,   6,  32, 18 }, /* BTN_LOG       */
     {  14,  63, 178, 15 }, /* BTN_SWAP_ARM  */
     {  90,  79,  70, 14 }, /* BTN_FAST_TXT  */
     { 164,  79,  70, 14 }, /* BTN_LOCK_TGL  */
     { 238,  79,  68, 14 }, /* BTN_SMOOTH    */
+    { 204,   6,  36, 18 }, /* BTN_SET       */
+    { 243,   6,  36, 18 }, /* BTN_DIM       */
 };
 
-static int hit_button(int tx, int ty) {
-    for (int i = 0; i < BTN_COUNT; i++) {
-        if (tx >= kBtns[i].x && tx < kBtns[i].x + kBtns[i].w &&
-            ty >= kBtns[i].y && ty < kBtns[i].y + kBtns[i].h) {
+/* Settings drawer 2x5 grid buttons */
+enum {
+    SBTN_WIDE = 0, SBTN_TEX,
+    SBTN_3D,       SBTN_THEME,
+    SBTN_MOVE,     SBTN_SHLDR,
+    SBTN_PRESET,   SBTN_LOCK,
+    SBTN_GYRO,     SBTN_CINV,
+    SBTN_BACK,
+    SBTN_COUNT
+};
+static const UiRect kSetBtns[SBTN_COUNT] = {
+    {   8,  38, 148, 30 }, { 164,  38, 148, 30 },
+    {   8,  73, 148, 30 }, { 164,  73, 148, 30 },
+    {   8, 108, 148, 30 }, { 164, 108, 148, 30 },
+    {   8, 143, 148, 30 }, { 164, 143, 148, 30 },
+    {   8, 178, 148, 30 }, { 164, 178, 148, 30 },
+    { 252,   6,  60, 18 }, /* SBTN_BACK */
+};
+
+static int hit_rects(const UiRect *rects, int count, int tx, int ty) {
+    for (int i = 0; i < count; i++) {
+        if (tx >= rects[i].x && tx < rects[i].x + rects[i].w &&
+            ty >= rects[i].y && ty < rects[i].y + rects[i].h) {
             return i;
         }
     }
@@ -426,9 +466,36 @@ uint16_t psx_botui_handle_touch(int held, int down, int tx, int ty) {
         if (down) g_3ds_show_log = 0;
         return 0;
     }
+    /* Tap anywhere when bottom UI is in Screen-Off mode to wake it cleanly */
+    if (g_3ds_ui_theme == 3) {
+        if (down) { g_3ds_ui_theme = 0; psx_settings_save(); }
+        return 0;
+    }
     if (!held) return 0;
 
-    int b = hit_button(tx, ty);
+    if (g_show_settings) {
+        int sb = hit_rects(kSetBtns, SBTN_COUNT, tx, ty);
+        g_pressed_btn = sb;
+        if (down) {
+            switch (sb) {
+                case SBTN_WIDE:   g_3ds_widescreen = !g_3ds_widescreen; psx_settings_save(); break;
+                case SBTN_TEX:    g_3ds_smooth_tex = !g_3ds_smooth_tex; psx_settings_save(); break;
+                case SBTN_3D:     g_3ds_stereo_enabled = !g_3ds_stereo_enabled; psx_settings_save(); break;
+                case SBTN_THEME:  g_3ds_ui_theme = (g_3ds_ui_theme + 1) & 3; psx_settings_save(); break;
+                case SBTN_MOVE:   g_3ds_modern_move = !g_3ds_modern_move; psx_settings_save(); break;
+                case SBTN_SHLDR:  g_3ds_shoulder_mode = !g_3ds_shoulder_mode; psx_settings_save(); break;
+                case SBTN_PRESET: g_3ds_btn_preset = (g_3ds_btn_preset + 1) % 3; psx_settings_save(); break;
+                case SBTN_LOCK:   g_3ds_lockon_toggle = !g_3ds_lockon_toggle; g_3ds_lockon_latched = 0; psx_settings_save(); break;
+                case SBTN_GYRO:   g_3ds_gyro_aim = !g_3ds_gyro_aim; psx_settings_save(); break;
+                case SBTN_CINV:   g_3ds_cstick_inv_x = !g_3ds_cstick_inv_x; psx_settings_save(); break;
+                case SBTN_BACK:   g_show_settings = 0; break;
+                default: break;
+            }
+        }
+        return 0;
+    }
+
+    int b = hit_rects(kBtns, BTN_COUNT, tx, ty);
     g_pressed_btn = b;
     switch (b) {
         case BTN_DATA_SAVE:
@@ -464,6 +531,12 @@ uint16_t psx_botui_handle_touch(int held, int down, int tx, int ty) {
             break;
         case BTN_LOG:
             if (down) g_3ds_show_log = 1;
+            break;
+        case BTN_SET:
+            if (down) g_show_settings = 1;
+            break;
+        case BTN_DIM:
+            if (down) { g_3ds_ui_theme = (g_3ds_ui_theme + 1) & 3; psx_settings_save(); }
             break;
         case BTN_SWAP_ARM:
             if (down && can_call_data_now()) g_3ds_swap_arm_req = 1;
@@ -505,21 +578,86 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
                 draw_text_raw(6, 24.0f + (float)i * 8.8f, 1.0f, g_log_ring[idx], 130, 245, 170);
             }
         }
+    } else if (g_3ds_ui_theme == 3) {
+        /* Screen-Off / Ultra-Dim Night Mode */
+        draw_rect(0, 0, 320, 240, 2, 4, 8, 255);
+        draw_text_centered(160, 114, 1.0f, "TAP SCREEN TO WAKE UI", 36, 52, 74);
+    } else if (g_show_settings) {
+        /* Native-feeling Settings & Customizable Controls Drawer */
+        int dark = (g_3ds_ui_theme == 1);
+        draw_grad(0, 0, 320, 240, dark ? 10 : 10, dark ? 12 : 22, dark ? 18 : 52, dark ? 5 : 6, dark ? 6 : 13, dark ? 10 : 32);
+        draw_grad(0, 0, 320, 30, dark ? 22 : 22, dark ? 28 : 68, dark ? 44 : 148, dark ? 12 : 12, dark ? 16 : 36, dark ? 26 : 86);
+        draw_rect(0, 29, 320, 2, 88, 212, 255, 255);
+        draw_text(10, 11, 1.0f, "SETTINGS & CONTROLS", 255, 232, 130);
+        draw_bevel_panel(252, 6, 60, 18, 158, 106, 20, 96, 58, 10, 255, 216, 96, g_pressed_btn == SBTN_BACK);
+        draw_text_centered(282, 11, 1.0f, "BACK", 255, 248, 215);
+
+        static const char *kThemeNames[4]  = { "COBALT", "DARK", "DIMMED", "OFF" };
+        static const char *kPresetNames[3] = { "3DS STD", "SWAP A/B", "SHOOTER" };
+        const char *l_lbl[10] = {
+            g_3ds_widescreen    ? "VIEW: 16:9 WIDE" : "VIEW: 4:3 ORIG",
+            g_3ds_smooth_tex    ? "TEX: SMOOTH"     : "TEX: CRISP",
+            g_3ds_stereo_enabled? "3D: ENABLED"     : "3D: 2D ONLY",
+            kThemeNames[g_3ds_ui_theme & 3],
+            g_3ds_modern_move   ? "MOVE: 8-WAY 3D"  : "MOVE: PS1 TANK",
+            g_3ds_shoulder_mode ? "L/R: STRAFE"     : "L/R: TURN CAM",
+            kPresetNames[g_3ds_btn_preset % 3],
+            g_3ds_lockon_toggle ? "LOCK: TOGGLE"    : "LOCK: HOLD",
+            g_3ds_gyro_aim      ? "GYRO: L2 LOOK"   : "GYRO: OFF",
+            g_3ds_cstick_inv_x  ? "C-STK: INVERT X" : "C-STK: NORMAL",
+        };
+        const char *l_sub[10] = {
+            g_3ds_widescreen ? "400X240 NATIVE" : "320X240 CLASSIC",
+            g_3ds_smooth_tex ? "BILINEAR FILTER" : "NEAREST PIXELS",
+            "3DS DEPTH SLIDER",
+            "UI THEME / DIM",
+            "ANALOG MOVEMENT",
+            "SHOULDER MODE",
+            "FACE BTN PRESET",
+            "R2 / ZR LOCK-ON",
+            "3DS GYROSCOPE",
+            "NEW 3DS / CPP",
+        };
+        int active_hi[10] = {
+            g_3ds_widescreen, g_3ds_smooth_tex, g_3ds_stereo_enabled, g_3ds_ui_theme != 0,
+            g_3ds_modern_move, g_3ds_shoulder_mode, g_3ds_btn_preset != 0, g_3ds_lockon_toggle,
+            g_3ds_gyro_aim, g_3ds_cstick_inv_x
+        };
+        for (int i = 0; i < 10; i++) {
+            const UiRect *rc = &kSetBtns[i];
+            int on = active_hi[i];
+            draw_bevel_panel((float)rc->x, (float)rc->y, (float)rc->w, (float)rc->h,
+                             on ? (dark ? 28 : 24) : (dark ? 20 : 28),
+                             on ? (dark ? 54 : 92) : (dark ? 24 : 52),
+                             on ? (dark ? 88 : 162): (dark ? 34 : 98),
+                             on ? 14 : 12, on ? (dark ? 32 : 52) : (dark ? 16 : 30), on ? (dark ? 54 : 102) : (dark ? 24 : 62),
+                             on ? 105 : 88, on ? 228 : 148, on ? 255 : 205,
+                             g_pressed_btn == i);
+            char title_buf[24];
+            if (i == 3) snprintf(title_buf, sizeof(title_buf), "UI: %s", l_lbl[i]);
+            else if (i == 6) snprintf(title_buf, sizeof(title_buf), "BTN: %s", l_lbl[i]);
+            else snprintf(title_buf, sizeof(title_buf), "%s", l_lbl[i]);
+            draw_text_centered((float)(rc->x + rc->w / 2), (float)(rc->y + 5), 1.0f, title_buf, 238, 250, 255);
+            draw_text_centered((float)(rc->x + rc->w / 2), (float)(rc->y + 17), 1.0f, l_sub[i], on ? 132 : 165, on ? 245 : 195, on ? 200 : 228);
+        }
+        draw_rect(0, 218, 320, 22, 6, 12, 26, 255);
+        draw_rect(0, 218, 320, 1, 60, 148, 220, 255);
+        draw_text_centered(160, 225, 1.0f, "SAVED AUTO TO SDMC:/3DS/ROCKMAN3DS/SETTINGS.CFG", 136, 210, 248);
+        if (g_3ds_ui_theme == 2) draw_rect(0, 0, 320, 240, 0, 0, 0, 140);
     } else {
-        /* 1. Deep Cobalt Metallic Capcom Ruins/Flutter Background */
-        draw_grad(0, 0, 320, 240, 10, 22, 52, 6, 13, 32);
-        /* Subtle horizontal tech grid lines */
+        /* 1. Cobalt or Dark Mode Metallic Background */
+        int dark = (g_3ds_ui_theme == 1);
+        draw_grad(0, 0, 320, 240, dark ? 10 : 10, dark ? 12 : 22, dark ? 18 : 52, dark ? 5 : 6, dark ? 6 : 13, dark ? 10 : 32);
         for (int y = 32; y < 224; y += 16) {
-            draw_rect(0, (float)y, 320, 1, 18, 42, 88, 90);
+            draw_rect(0, (float)y, 320, 1, dark ? 24 : 18, dark ? 28 : 42, dark ? 42 : 88, 90);
         }
         for (int x = 16; x < 320; x += 32) {
-            draw_rect((float)x, 30, 1, 194, 18, 42, 88, 60);
+            draw_rect((float)x, 30, 1, 194, dark ? 24 : 18, dark ? 28 : 42, dark ? 42 : 88, 60);
         }
 
         /* 2. Top Header Banner (Flutter / Data Tactical Link) */
-        draw_grad(0, 0, 320, 30, 22, 68, 148, 12, 36, 86);
+        draw_grad(0, 0, 320, 30, dark ? 20 : 22, dark ? 26 : 68, dark ? 42 : 148, dark ? 10 : 12, dark ? 14 : 36, dark ? 24 : 86);
         draw_rect(0, 29, 320, 2, 88, 212, 255, 255);
-        /* Mini Mega Man Blue Crest Emblem */
         draw_rect(8, 6, 18, 18, 20, 110, 240, 255);
         draw_rect(10, 8, 14, 14, 72, 186, 255, 255);
         draw_rect(14, 11, 6, 8, 255, 218, 86, 255);
@@ -536,13 +674,19 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
 
         char hdr_stat[40];
         int pct3d = (int)(slider_3d * 100.0f + 0.5f);
-        snprintf(hdr_stat, sizeof(hdr_stat), "30FPS  3D:%s",
+        snprintf(hdr_stat, sizeof(hdr_stat), "30FPS 3D:%s",
                  (!g_3ds_stereo_enabled) ? "OFF" : (pct3d > 0 ? "ON" : "0%"));
         draw_text(32, 17, 1.0f, hdr_stat, 128, 226, 255);
 
-        /* Compact LOG button in top-right */
-        draw_bevel_panel(272, 6, 42, 18, 22, 52, 102, 12, 28, 64, 96, 200, 255, g_pressed_btn == BTN_LOG);
-        draw_text_centered(293, 11, 1.0f, "LOG", 180, 235, 255);
+        /* Header utility pills: SET | DIM | LOG */
+        draw_bevel_panel(204, 6, 36, 18, 24, 76, 138, 14, 42, 86, 110, 218, 255, g_pressed_btn == BTN_SET);
+        draw_text_centered(222, 11, 1.0f, "SET", 255, 240, 165);
+
+        draw_bevel_panel(243, 6, 36, 18, 22, 52, 102, 12, 28, 64, 96, 200, 255, g_pressed_btn == BTN_DIM);
+        draw_text_centered(261, 11, 1.0f, (g_3ds_ui_theme == 0) ? "DIM" : (g_3ds_ui_theme == 1 ? "DRK" : "LOW"), 180, 235, 255);
+
+        draw_bevel_panel(282, 6, 32, 18, 22, 52, 102, 12, 28, 64, 96, 200, 255, g_pressed_btn == BTN_LOG);
+        draw_text_centered(298, 11, 1.0f, "LOG", 180, 235, 255);
 
         /* 3. Live Telemetry Panel (LIFE Gauge + Special Weapon + Zenny) */
         draw_bevel_panel(8, 36, 304, 60, 14, 30, 68, 9, 18, 44, 76, 178, 245, 0);
@@ -699,10 +843,15 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
             draw_text_centered(276, 205, 1.0f, "2D ONLY", 145, 160, 185);
         }
 
-        /* 5. Bottom Control Key Strip */
+        /* 5. Bottom Control Key Strip (dynamic to button/shoulder preset!) */
         draw_rect(0, 224, 320, 16, 6, 14, 32, 255);
         draw_rect(0, 224, 320, 1, 60, 148, 220, 255);
-        draw_text_centered(160, 228, 1.0f, "Y:BUSTER X:SP.WPN B:JUMP A:ACT L/R/C:CAM", 148, 206, 245);
+        const char *legend =
+            (g_3ds_btn_preset == 1) ? "Y:SHT X:SPW A:JMP B:ACT L/R:CAM" :
+            (g_3ds_btn_preset == 2) ? "Y:SHT A:SPW B:JMP X:ACT L/R:CAM" :
+                                      "Y:BUSTER X:SP.WPN B:JUMP A:ACT L/R:CAM";
+        draw_text_centered(160, 228, 1.0f, legend, 148, 206, 245);
+        if (g_3ds_ui_theme == 2) draw_rect(0, 0, 320, 240, 0, 0, 0, 145);
     }
 
     if (g_bot_verts > 0) {

@@ -14,6 +14,7 @@
   const RELEASE_BASE = "https://github.com/PhantaAura/RockMan3DS/releases/latest/download";
   const CIA_URL = `${RELEASE_BASE}/RockMan3DS.cia`;
   const DSX_URL = `${RELEASE_BASE}/RockMan3DS.3dsx`;
+  const UNISTORE_URL = "https://phantaaura.github.io/RockMan3DS/unistore/rockman3ds.unistore";
 
   /* --- CRC32 for standard ZIP files --- */
   const CRC_TABLE = new Uint32Array(256);
@@ -428,8 +429,12 @@
   }
 
   document.addEventListener("DOMContentLoaded", () => {
-    // Render crisp FBI QR Code for RockMan3DS.cia
+    // Render crisp FBI QR Code for RockMan3DS.cia + Universal-Updater UniStore QR Code
     $("qrBox").innerHTML = global.RockManQR.renderQRToSvg(CIA_URL, 210);
+    if ($("qrUniBox")) {
+      $("qrUniBox").innerHTML = global.RockManQR.renderQRToSvg(UNISTORE_URL, 175);
+      $("uniUrlText").textContent = UNISTORE_URL;
+    }
     $("ciaDirectLink").href = CIA_URL;
     $("dsxDirectLink").href = DSX_URL;
     $("qrUrlText").textContent = CIA_URL;

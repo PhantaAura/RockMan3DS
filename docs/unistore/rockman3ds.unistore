@@ -1,0 +1,58 @@
+{
+  "storeInfo": {
+    "title": "RockMan3DS Store",
+    "author": "PhantaAura",
+    "description": "Official Universal-Updater feed for RockMan3DS (Native Nintendo 3DS port of Mega Man Legends via MegaManLegendsDecomp, MIT). Bring your own legal USA disc.",
+    "url": "https://phantaaura.github.io/RockMan3DS/unistore/rockman3ds.unistore",
+    "file": "rockman3ds.unistore",
+    "version": 3,
+    "revision": 1
+  },
+  "storeContent": [
+    {
+      "info": {
+        "title": "RockMan3DS (HOME Menu .CIA)",
+        "author": "PhantaAura / rickdgray",
+        "version": "v1.1.0",
+        "category": ["Games", "Ports"],
+        "console": ["3DS"],
+        "description": "Native ARM32 3DS port of Mega Man Legends (PS1 USA SLUS-00603). Locked 30fps on Old 3DS & New 3DS, 400x240 widescreen, Stereo 3D, 24-ch ndsp audio, custom Settings/Controls UI, Gyro aim, and Mod Loader. Requires your own disc files in sdmc:/3ds/RockMan3DS/.",
+        "license": "MIT",
+        "icon_index": -1,
+        "releasenotes": "v1.1.0: Native tabbed Settings & Customizable Controls UI, Dark/Dim/Off bottom-screen modes, 3DS Gyroscope Aiming (L2 Look), Universal-Updater UniStore, and upgraded clean-room Home Menu banner + chime."
+      },
+      "Install RockMan3DS.cia": [
+        {
+          "type": "downloadRelease",
+          "repo": "PhantaAura/RockMan3DS",
+          "file": "RockMan3DS.cia",
+          "output": "sdmc:/cias/RockMan3DS.cia",
+          "message": "Downloading RockMan3DS.cia..."
+        },
+        {
+          "type": "installCia",
+          "file": "sdmc:/cias/RockMan3DS.cia",
+          "message": "Installing RockMan3DS to HOME Menu..."
+        },
+        {
+          "type": "deleteFile",
+          "file": "sdmc:/cias/RockMan3DS.cia",
+          "message": "Cleaning up temporary .cia..."
+        }
+      ],
+      "Download RockMan3DS.3dsx": [
+        {
+          "type": "mkdir",
+          "directory": "sdmc:/3ds/RockMan3DS"
+        },
+        {
+          "type": "downloadRelease",
+          "repo": "PhantaAura/RockMan3DS",
+          "file": "RockMan3DS.3dsx",
+          "output": "sdmc:/3ds/RockMan3DS/RockMan3DS.3dsx",
+          "message": "Downloading RockMan3DS.3dsx..."
+        }
+      ]
+    }
+  ]
+}

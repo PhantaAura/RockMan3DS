@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RockMan3DS — Kattelox 3DS Builder</title>
-  <link rel="stylesheet" href="style.css?v=3" />
+  <link rel="stylesheet" href="style.css?v=4" />
 </head>
 <body>
   <div class="wrap">
@@ -143,6 +143,17 @@
         <li>Scan the QR code in <strong>FBI</strong> to install <code>RockMan3DS.cia</code> (or put <code>RockMan3DS.3dsx</code> in <code>sdmc:/3ds/RockMan3DS/</code> for Homebrew Launcher) and launch!</li>
         <li><strong>Drop-In Mod Loader:</strong> Drop any modded disc files in <code>sdmc:/3ds/RockMan3DS/mods/</code> to override base files non-destructively.</li>
       </ol>
+
+      <div style="margin-top:20px;padding-top:16px;border-top:2px dashed #7ba3d4;" class="qr-layout">
+        <div class="qr-box" id="qrUniBox" style="width:196px;height:196px;" aria-label="Universal-Updater UniStore QR Code"></div>
+        <div>
+          <strong style="color:var(--mm-blue-deep);font-size:1.05rem;">Auto-Updates via Universal-Updater (UniStore)</strong>
+          <p style="margin:6px 0 8px;">
+            Open <strong>Universal-Updater</strong> on your 3DS → <em>Settings → Select UniStore → + → Scan QR Code</em> to add the official <strong>RockMan3DS Store</strong> for 1-click future updates!
+          </p>
+          <div class="qr-url" id="uniUrlText"></div>
+        </div>
+      </div>
     </section>
 
     <!-- DIGGER EQUIPMENT / FEATURES -->
@@ -154,9 +165,23 @@
       <div class="features">
         <div class="feat"><strong>100% NATIVE FULL GAME</strong>All 44 overlays (31 stages, Support Car, 12 Special Weapons) compiled natively to ARM32 — locked 30 fps even on Old 3DS.</div>
         <div class="feat"><strong>400×240 WIDESCREEN + 3D</strong>Seamless widescreen gameplay, mirrored ruins title screen, corner-anchored HUD, and real hardware 3D depth slider.</div>
-        <div class="feat"><strong>FLUTTER TACTICAL UI</strong>Hardware PICA200 bottom screen with live segmented Life Gauge, Special Weapon quick-swap, and Data Anywhere save (no remote heal).</div>
-        <div class="feat"><strong>MODERN 3DS CONTROLS</strong>8-Way camera-relative Circle Pad (or classic 1998 tank), C-Stick / CPP camera, 1-tap R2 Lock-On toggle, Fast Text, and Texture Filter.</div>
+        <div class="feat"><strong>NATIVE SETTINGS &amp; DARK UI</strong>Hardware PICA200 bottom screen with tabbed Settings &amp; Controls menu, Cobalt/Dark/Dim/Off themes, and Data Anywhere save.</div>
+        <div class="feat"><strong>CUSTOM CONTROLS + GYRO</strong>8-Way analog or PS1 tank, customizable button presets &amp; shoulder strafe, C-Stick / CPP camera, 3DS Gyro aim (L2 Look), and Fast Text.</div>
       </div>
+    </section>
+
+    <!-- CREDITS & AI DISCLOSURE -->
+    <section class="card">
+      <div class="card-head">
+        <div class="step-num">INFO</div>
+        <h2>Credits &amp; AI Transparency Disclosure</h2>
+      </div>
+      <ul style="margin:0;padding-left:20px;color:var(--ink);font-weight:600;">
+        <li style="margin-bottom:6px;"><strong>Project Lead, Direction &amp; Hardware Testing:</strong> <a href="https://github.com/PhantaAura" target="_blank" rel="noopener">PhantaAura</a> — architecture choices, visual/gameplay QA, bug catches (GTE camera/animation accuracy, widescreen HUD/title, controls), and 3DS/Azahar verification.</li>
+        <li style="margin-bottom:6px;"><strong>Matching PS1 Decompilation (MIT):</strong> <a href="https://github.com/rickdgray/MegaManLegendsDecomp" target="_blank" rel="noopener">rickdgray &amp; MegaManLegendsDecomp contributors</a> — all 7,048 decompiled C functions across <code>ROCK_NEO.EXE</code> and all 44 overlays.</li>
+        <li style="margin-bottom:6px;"><strong>3DS Homebrew Ecosystem:</strong> devkitPro (<code>devkitARM</code>, <code>libctru</code>, <code>citro3d</code>, <code>picasso</code>), <code>bannertool</code>, <code>makerom</code>, Universal-Updater, and FBI.</li>
+        <li><strong>AI Usage Disclosure:</strong> AI coding assistants (Google Antigravity / Gemini, with earlier hand-port exploration assisted by Claude) were used heavily for writing and debugging the 3DS hardware shim layer (<code>citro3d</code> PICA200 renderer, GTE math, <code>ndsp</code> audio/XA/SEQ engine, bottom-screen UI, build scripts, and this browser disc extractor), directed, audited, and tested interactively by the human maintainer. <strong>No AI-generated game art or copyrighted assets</strong> are included — all public release icons, banners, chime audio, and website graphics are 100% clean-room procedural code/CSS/SVG.</li>
+      </ul>
     </section>
 
     <footer>
@@ -168,8 +193,8 @@
     </footer>
   </div>
 
-  <script src="qr.js?v=3"></script>
-  <script src="chd.js?v=3"></script>
-  <script src="app.js?v=3"></script>
+  <script src="qr.js?v=4"></script>
+  <script src="chd.js?v=4"></script>
+  <script src="app.js?v=4"></script>
 </body>
 </html>
