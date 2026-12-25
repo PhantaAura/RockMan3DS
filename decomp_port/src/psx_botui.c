@@ -15,6 +15,7 @@
 #include "pad.h"
 #include "code_8006430C.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 int g_3ds_widescreen     = 1;
@@ -32,6 +33,8 @@ int g_3ds_gyro_aim       = 0;
 int g_3ds_show_log       = 0;
 int g_3ds_data_save_req  = 0;
 int g_3ds_swap_arm_req   = 0;
+int g_3ds_touch_cam_dx   = 0;
+int g_3ds_touch_cam_dy   = 0;
 static int g_show_settings = 0;
 
 static const char *kSettingsPath = "sdmc:/3ds/RockMan3DS/settings.cfg";
@@ -458,7 +461,11 @@ static int can_call_data_now(void) {
             D_80098910.active_0 == 0);
 }
 
-uint16_t psx_botui_handle_touch(int held, int down, int tx, int ty) {
+uint16_t psx_botui_handle_touch(int held, int down, int up, int tx, int ty) {
+    static int s_tstart_x = 0, s_tstart_y = 0;
+    static int s_tprev_x = 0, s_tprev_y = 0;
+    static int s_tbtn_down = -1;
+    static int s_tdragging = 0;
     uint16_t psx = 0;
     g_pressed_btn = -1;
 
@@ -466,14 +473,9 @@ uint16_t psx_botui_handle_touch(int held, int down, int tx, int ty) {
         if (down) g_3ds_show_log = 0;
         return 0;
     }
-    /* Tap anywhere when bottom UI is in Screen-Off mode to wake it cleanly */
-    if (g_3ds_ui_theme == 3) {
-        if (down) { g_3ds_ui_theme = 0; psx_settings_save(); }
-        return 0;
-    }
-    if (!held) return 0;
 
     if (g_show_settings) {
+        if (!held) return 0;
         int sb = hit_rects(kSetBtns, SBTN_COUNT, tx, ty);
         g_pressed_btn = sb;
         if (down) {
@@ -495,67 +497,98 @@ uint16_t psx_botui_handle_touch(int held, int down, int tx, int ty) {
         return 0;
     }
 
-    int b = hit_rects(kBtns, BTN_COUNT, tx, ty);
-    g_pressed_btn = b;
-    switch (b) {
-        case BTN_DATA_SAVE:
-            if (down && can_call_data_now()) {
-                g_3ds_data_save_req = 1;
-                g_save_flash_frames = 30;
-            }
-            break;
-        case BTN_AREA_MAP:
-            psx |= PAD_SELECT;
-            break;
-        case BTN_WIDE:
-            if (down) { g_3ds_widescreen = !g_3ds_widescreen; psx_settings_save(); }
-            break;
-        case BTN_CTRL:
-            if (down) { g_3ds_modern_move = !g_3ds_modern_move; psx_settings_save(); }
-            break;
-        case BTN_L2:
-            psx |= PAD_L2;
-            break;
-        case BTN_R2:
-            if (g_3ds_lockon_toggle && can_call_data_now()) {
-                if (down) g_3ds_lockon_latched = !g_3ds_lockon_latched;
-            } else {
-                psx |= PAD_R2;
-            }
-            break;
-        case BTN_MENU:
-            psx |= PAD_START;
-            break;
-        case BTN_3D:
-            if (down) { g_3ds_stereo_enabled = !g_3ds_stereo_enabled; psx_settings_save(); }
-            break;
-        case BTN_LOG:
-            if (down) g_3ds_show_log = 1;
-            break;
-        case BTN_SET:
-            if (down) g_show_settings = 1;
-            break;
-        case BTN_DIM:
-            if (down) { g_3ds_ui_theme = (g_3ds_ui_theme + 1) & 3; psx_settings_save(); }
-            break;
-        case BTN_SWAP_ARM:
-            if (down && can_call_data_now()) g_3ds_swap_arm_req = 1;
-            break;
-        case BTN_FAST_TXT:
-            if (down) { g_3ds_fast_text = !g_3ds_fast_text; psx_settings_save(); }
-            break;
-        case BTN_LOCK_TGL:
-            if (down) {
-                g_3ds_lockon_toggle = !g_3ds_lockon_toggle;
-                g_3ds_lockon_latched = 0;
+    /* Kingdom Hearts 358/2 Days-style touch camera swipe:
+     * Dragging >= 8px anywhere on the bottom screen smoothly orbits the 3D camera
+     * with ZERO accidental button presses; clean taps fire toggle buttons on release! */
+    if (down) {
+        s_tstart_x = s_tprev_x = tx;
+        s_tstart_y = s_tprev_y = ty;
+        s_tdragging = 0;
+        s_tbtn_down = (g_3ds_ui_theme == 3) ? -1 : hit_rects(kBtns, BTN_COUNT, tx, ty);
+    }
+
+    if (held) {
+        int ddx = tx - s_tprev_x;
+        int ddy = ty - s_tprev_y;
+        int dist = abs(tx - s_tstart_x) + abs(ty - s_tstart_y);
+        if (!s_tdragging && dist >= 8) {
+            s_tdragging = 1;
+            s_tbtn_down = -1;
+        }
+        if (s_tdragging) {
+            g_3ds_touch_cam_dx += ddx;
+            g_3ds_touch_cam_dy += ddy;
+        } else if (g_3ds_ui_theme != 3) {
+            int b = hit_rects(kBtns, BTN_COUNT, tx, ty);
+            g_pressed_btn = b;
+            /* Continuous hold buttons respond immediately while held without dragging */
+            if (b == BTN_AREA_MAP) psx |= PAD_SELECT;
+            else if (b == BTN_L2) psx |= PAD_L2;
+            else if (b == BTN_MENU) psx |= PAD_START;
+            else if (b == BTN_R2 && !(g_3ds_lockon_toggle && can_call_data_now())) psx |= PAD_R2;
+        }
+        s_tprev_x = tx;
+        s_tprev_y = ty;
+    }
+
+    if (up) {
+        if (!s_tdragging) {
+            if (g_3ds_ui_theme == 3) {
+                /* Tap anywhere when bottom UI is in Screen-Off mode to wake it cleanly */
+                g_3ds_ui_theme = 0;
                 psx_settings_save();
+            } else {
+                switch (s_tbtn_down) {
+                    case BTN_DATA_SAVE:
+                        if (can_call_data_now()) {
+                            g_3ds_data_save_req = 1;
+                            g_save_flash_frames = 30;
+                        }
+                        break;
+                    case BTN_WIDE:
+                        g_3ds_widescreen = !g_3ds_widescreen; psx_settings_save();
+                        break;
+                    case BTN_CTRL:
+                        g_3ds_modern_move = !g_3ds_modern_move; psx_settings_save();
+                        break;
+                    case BTN_R2:
+                        if (g_3ds_lockon_toggle && can_call_data_now()) {
+                            g_3ds_lockon_latched = !g_3ds_lockon_latched;
+                        }
+                        break;
+                    case BTN_3D:
+                        g_3ds_stereo_enabled = !g_3ds_stereo_enabled; psx_settings_save();
+                        break;
+                    case BTN_LOG:
+                        g_3ds_show_log = 1;
+                        break;
+                    case BTN_SET:
+                        g_show_settings = 1;
+                        break;
+                    case BTN_DIM:
+                        g_3ds_ui_theme = (g_3ds_ui_theme + 1) & 3; psx_settings_save();
+                        break;
+                    case BTN_SWAP_ARM:
+                        if (can_call_data_now()) g_3ds_swap_arm_req = 1;
+                        break;
+                    case BTN_FAST_TXT:
+                        g_3ds_fast_text = !g_3ds_fast_text; psx_settings_save();
+                        break;
+                    case BTN_LOCK_TGL:
+                        g_3ds_lockon_toggle = !g_3ds_lockon_toggle;
+                        g_3ds_lockon_latched = 0;
+                        psx_settings_save();
+                        break;
+                    case BTN_SMOOTH:
+                        g_3ds_smooth_tex = !g_3ds_smooth_tex; psx_settings_save();
+                        break;
+                    default:
+                        break;
+                }
             }
-            break;
-        case BTN_SMOOTH:
-            if (down) { g_3ds_smooth_tex = !g_3ds_smooth_tex; psx_settings_save(); }
-            break;
-        default:
-            break;
+        }
+        s_tdragging = 0;
+        s_tbtn_down = -1;
     }
     return psx;
 }
@@ -848,9 +881,9 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
         draw_rect(0, 224, 320, 16, 6, 14, 32, 255);
         draw_rect(0, 224, 320, 1, 60, 148, 220, 255);
         const char *legend =
-            (g_3ds_btn_preset == 1) ? "Y:SHT X:SPW A:JMP B:ACT L/R:CAM" :
-            (g_3ds_btn_preset == 2) ? "Y:SHT A:SPW B:JMP X:ACT L/R:CAM" :
-                                      "Y:BUSTER X:SP.WPN B:JUMP A:ACT L/R:CAM";
+            (g_3ds_btn_preset == 1) ? "SWIPE:CAM Y:SHT X:SPW A:JMP B:ACT L+R:CTR" :
+            (g_3ds_btn_preset == 2) ? "SWIPE:CAM Y:SHT A:SPW B:JMP X:ACT L+R:CTR" :
+                                      "SWIPE:CAM Y:SHT X:SPW B:JMP A:ACT L+R:CTR";
         draw_text_centered(160, 228, 1.0f, legend, 148, 206, 245);
         if (g_3ds_ui_theme == 2) draw_rect(0, 0, 320, 240, 0, 0, 0, 145);
     }

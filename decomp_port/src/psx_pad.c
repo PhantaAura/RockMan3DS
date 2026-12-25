@@ -20,6 +20,57 @@
 #endif
 
 extern uint32_t psx_gpu_frame_count(void);
+extern sint32 func_8003A154(sint32 target, sint32 step, sint32 limit);
+
+static int g_cam_cstick_x = 0;
+static int g_cam_lr_turn = 0;
+static int g_cam_recenter = 0;
+
+/* Free-orbit + Kingdom Hearts 358/2 Days touch-swipe camera controller (hooked in Camera_update).
+ * In 8-Way 3D mode: keeps camera yaw steady when running left/right/toward camera, while
+ * bottom-screen touch swipe, C-Stick, and L/R smoothly orbit the camera (L+R re-centers behind Mega Man).
+ * In PS1 Tank mode: preserves exact original PS1 camera follow + optional touch swipe! */
+int32_t psx_camera_orbit_yaw(int32_t cur_ang, int32_t target_ang, int32_t step) {
+    int tdx = g_3ds_touch_cam_dx;
+    g_3ds_touch_cam_dx = 0;
+    if (g_3ds_cstick_inv_x) tdx = -tdx;
+
+    if (!g_3ds_modern_move || (PAD_NOW(Joy1) & PAD_R2)) {
+        if (tdx != 0 && !(PAD_NOW(Joy1) & PAD_R2)) {
+            int turn = tdx * 12;
+            if (turn > 0x120) turn = 0x120;
+            if (turn < -0x120) turn = -0x120;
+            Player_work[0].ang.vy = (sint16)((Player_work[0].ang.vy + turn) & 0xFFF);
+        }
+        return func_8003A154(target_ang, step, 0x200);
+    }
+
+    int32_t ang = cur_ang & 0xFFF;
+    if (g_cam_recenter) {
+        int32_t diff = (((target_ang & 0xFFF) - ang + 0x800) & 0xFFF) - 0x800;
+        const int32_t snap = 0x90;
+        if (diff > snap) diff = snap;
+        else if (diff < -snap) diff = -snap;
+        ang = (ang + diff) & 0xFFF;
+    } else {
+        int32_t delta = 0;
+        /* 1. Kingdom Hearts 358/2 Days bottom-screen touch swipe (1:1 analog feel!) */
+        if (tdx != 0) {
+            int sw = tdx * 15;
+            if (sw > 0x160) sw = 0x160;
+            if (sw < -0x160) sw = -0x160;
+            delta += sw;
+        }
+        /* 2. New 3DS C-Stick / CPP analog camera orbit */
+        if (g_cam_cstick_x > 16 || g_cam_cstick_x < -16) {
+            delta += (g_cam_cstick_x * 3) / 4;
+        }
+        /* 3. L / R shoulder camera orbit (when Shoulder Mode = Turn Cam) */
+        delta += g_cam_lr_turn;
+        ang = (ang + delta) & 0xFFF;
+    }
+    return ang;
+}
 
 static uint8_t *g_pad_buf_a = NULL;
 static long g_pad_len_a = 0;
@@ -86,6 +137,7 @@ void psx_pad_poll(void) {
 
     u32 k = hidKeysHeld();
     u32 kdown = hidKeysDown();
+    u32 kup = hidKeysUp();
     circlePosition cpad = {0, 0};
     circlePosition cstick = {0, 0};
     touchPosition touch = {0, 0};
@@ -118,24 +170,38 @@ void psx_pad_poll(void) {
     if (k & KEY_START)  psx |= PAD_START;
 
     /* Shoulders + New 3DS C-Stick / Old 3DS Circle Pad Pro camera controls + Lock-On Toggle.
-     * Supports customizable Shoulder Mode (Turn vs Strafe) and C-Stick Invert X! */
+     * In 8-Way 3D free gameplay, C-Stick X and L/R (Turn Cam mode) drive the smooth free-orbit camera
+     * directly (and L+R together smoothly re-center behind Mega Man!). */
     int cstk_x = g_3ds_cstick_inv_x ? -cstick.dx : cstick.dx;
-    if (g_3ds_shoulder_mode && in_free_gameplay()) {
-        if (k & KEY_L) psx |= PAD_LEFT;
-        if (k & KEY_R) psx |= PAD_RIGHT;
-    } else {
-        if (k & KEY_L) psx |= PAD_L1;
-        if (k & KEY_R) psx |= PAD_R1;
-    }
-    if (cstk_x < -24) psx |= PAD_L1;
-    if (cstk_x >  24) psx |= PAD_R1;
-    if ((k & KEY_ZL) || cstick.dy > 36) psx |= PAD_L2;
-    if (g_3ds_lockon_toggle && in_free_gameplay()) {
+    int free_gp = in_free_gameplay();
+    g_cam_cstick_x = free_gp ? cstk_x : 0;
+    g_cam_lr_turn = 0;
+    g_cam_recenter = 0;
+
+    if (g_3ds_lockon_toggle && free_gp) {
         if (kdown & KEY_ZR) g_3ds_lockon_latched = !g_3ds_lockon_latched;
         if (g_3ds_lockon_latched || cstick.dy < -36) psx |= PAD_R2;
     } else {
         g_3ds_lockon_latched = 0;
         if ((k & KEY_ZR) || cstick.dy < -36) psx |= PAD_R2;
+    }
+    if ((k & KEY_ZL) || cstick.dy > 36) psx |= PAD_L2;
+
+    if (g_3ds_modern_move && free_gp && !(psx & PAD_R2) && !g_3ds_shoulder_mode) {
+        if ((k & KEY_L) && (k & KEY_R)) {
+            g_cam_recenter = 1;
+        } else {
+            if (k & KEY_L) g_cam_lr_turn = -0x48;
+            if (k & KEY_R) g_cam_lr_turn =  0x48;
+        }
+    } else if (g_3ds_shoulder_mode && free_gp) {
+        if (k & KEY_L) psx |= PAD_LEFT;
+        if (k & KEY_R) psx |= PAD_RIGHT;
+    } else {
+        if (k & KEY_L) psx |= PAD_L1;
+        if (k & KEY_R) psx |= PAD_R1;
+        if (cstk_x < -24) psx |= PAD_L1;
+        if (cstk_x >  24) psx |= PAD_R1;
     }
 
     /* Customizable face button presets (0=3DS Std, 1=Swap A/B, 2=Shooter) */
@@ -184,12 +250,37 @@ void psx_pad_poll(void) {
     if (k & KEY_DRIGHT) psx |= PAD_RIGHT;
     if (k & KEY_DLEFT)  psx |= PAD_LEFT;
 
-    /* Interactive Mega Man Legends Bottom-Screen UI touch handling (before Circle Pad so R2 LOCK applies same frame) */
-    psx |= psx_botui_handle_touch((k & KEY_TOUCH) != 0, (kdown & KEY_TOUCH) != 0, touch.px, touch.py);
-    if (g_3ds_lockon_toggle && in_free_gameplay()) {
+    /* Interactive Mega Man Legends Bottom-Screen UI + KH-style touch-swipe camera handling */
+    psx |= psx_botui_handle_touch((k & KEY_TOUCH) != 0, (kdown & KEY_TOUCH) != 0, (kup & KEY_TOUCH) != 0, touch.px, touch.py);
+    if (g_3ds_lockon_toggle && free_gp) {
         if (g_3ds_lockon_latched) psx |= PAD_R2;
     } else {
         g_3ds_lockon_latched = 0;
+    }
+
+    /* Bottom-screen touch swipe also aims smoothly during L2 First-Person Look! */
+    if (Game_work.routine_0 == 3 && Game_work.routine_1 == 2 &&
+        Scene_work.unk00 == 0 && Moji_flag == 0 &&
+        (Player_work[0].routine_1 == 0xE || (psx & PAD_L2))) {
+        int tdx = g_3ds_touch_cam_dx;
+        int tdy = g_3ds_touch_cam_dy;
+        if (tdx != 0 || tdy != 0) {
+            g_3ds_touch_cam_dx = 0;
+            g_3ds_touch_cam_dy = 0;
+            if (g_3ds_cstick_inv_x) tdx = -tdx;
+            int dyaw = tdx * 12;
+            int dpitch = tdy * 10;
+            if (dyaw > 96) dyaw = 96; else if (dyaw < -96) dyaw = -96;
+            if (dpitch > 64) dpitch = 64; else if (dpitch < -64) dpitch = -64;
+            Player_work[0].ang.vy = (sint16)((Player_work[0].ang.vy + dyaw) & 0xFFF);
+            int np = Player_work[0].val_108 + dpitch;
+            if (np >  0x200) np =  0x200;
+            if (np < -0x200) np = -0x200;
+            Player_work[0].val_108 = (sint16)np;
+        }
+    } else if (!free_gp) {
+        g_3ds_touch_cam_dx = 0;
+        g_3ds_touch_cam_dy = 0;
     }
 
     /* Circle Pad: Smooth Camera-Relative 8-Way / 360 Analog Movement during free gameplay!

@@ -22,6 +22,8 @@ extern int g_3ds_show_log;        /* 0 = Normal UI, 1 = Debug Log */
 extern int g_3ds_data_save_req;   /* Set to 1 when user taps CALL DATA (SAVE) */
 extern int g_3ds_swap_arm_req;    /* Set to 1 when user taps ARM quick-swap */
 extern int g_3ds_fps_x10;         /* Live measured FPS * 10 from psx_gpu.c */
+extern int g_3ds_touch_cam_dx;    /* Accumulated bottom-screen swipe camera delta X */
+extern int g_3ds_touch_cam_dy;    /* Accumulated bottom-screen swipe camera delta Y */
 
 /* Called from main_3ds.c psx_logf() so the optional LOG overlay shows recent lines */
 void psx_botui_push_log(const char *line);
@@ -33,7 +35,7 @@ void psx_settings_load(void);
 void psx_settings_save(void);
 
 /* Process touchscreen input on the 320x240 bottom screen; returns synthesized PS1 pad bits */
-uint16_t psx_botui_handle_touch(int held, int down, int tx, int ty);
+uint16_t psx_botui_handle_touch(int held, int down, int up, int tx, int ty);
 
 /* Render the RockMan3DS Flutter/Data Comm-Link UI onto the 320x240 bottom target */
 void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_count);

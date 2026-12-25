@@ -59,6 +59,8 @@ RE_WIDE_SUBSCRN_LOOP = re.compile(r'for\s*\(\s*y0\s*=\s*0\s*;\s*y0\s*<=\s*4\s*;\
 RE_FAST_TEXT = re.compile(r'if\s*\(\s*!\s*\(\s*wp->flags_0\s*&\s*0x08000000\s*\)\s*&&\s*\(\s*wp->btn_held_B8\s*&\s*0x1000\s*\)\s*&&\s*!\s*\(\s*wp->flags_0\s*&\s*0x40000\s*\)\s*\)\s*\{\s*wp->timer_4\s*=\s*wp->unk_3F\s*>>\s*1\s*;\s*\}')
 # Hit_check_all indexes (&D_80097D00)[kind] across 4 uint8 + 1 sint32 (.sdata on MIPS); GCC reorders/pads them on ARM32
 RE_HIT_KIND_TBL = re.compile(r'\(\s*&\s*D_80097D00\s*\)\s*\[([^\n;]+?>>\s*13)\s*\]')
+# 3DS QoL: Free-orbit camera + KH 358/2 Days touch-swipe camera hook in Camera_update (code_80037FB4.c)
+RE_CAM_ORBIT = re.compile(r'cw->param\[0\]\.ang\s*=\s*func_8003A154\s*\(\s*Player_work\[0\]\.ang\.vy\s*\+\s*0x800\s*,\s*D_80097D28\s*,\s*0x200\s*\)\s*;')
 # Native 400x240 widescreen corner HUD anchoring (Life Gauge, Weapon Gauge, Minimap Radar in code_8005C258.c)
 RE_HUD_LIFE_X = re.compile(r'\bx\s*=\s*8\s*;\s*y\s*=\s*136\s*;')
 RE_HUD_WPN_X  = re.compile(r'\bx\s*=\s*280\s*;\s*y\s*=\s*190\s*;')
@@ -116,6 +118,7 @@ def rewrite_psx_literals(src_text):
         out
     )
     out = RE_HIT_KIND_TBL.sub(r'psx_hit_kind_mask(\1)', out)
+    out = RE_CAM_ORBIT.sub('cw->param[0].ang = psx_camera_orbit_yaw(cw->param[0].ang, Player_work[0].ang.vy + 0x800, D_80097D28);', out)
     out = RE_HUD_LIFE_X.sub('x = g_3ds_widescreen ? -30 : 8; y = 136;', out)
     out = RE_HUD_WPN_X.sub('x = g_3ds_widescreen ? 318 : 280; y = 190;', out)
     out = RE_HUD_MAP_X.sub('D_80098014 = g_3ds_widescreen ? -30 : 8; D_80098018 = 0x60;', out)

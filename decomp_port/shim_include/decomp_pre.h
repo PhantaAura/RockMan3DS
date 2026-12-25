@@ -41,9 +41,10 @@ static __inline__ uint8_t psx_hit_kind_mask(unsigned idx) {
     return kHitKindTbl[idx & 7u];
 }
 
-/* Native 400x240 widescreen + Fast Text QoL toggles */
+/* Native 400x240 widescreen + Fast Text QoL + KH-style free-orbit/touch camera */
 extern int g_3ds_widescreen;
 extern int g_3ds_fast_text;
+int32_t psx_camera_orbit_yaw(int32_t cur_ang, int32_t target_ang, int32_t step);
 static __inline__ int psx_in_wide_x(uint16_t ux) {
     if (g_3ds_widescreen) {
         int sx = (int16_t)ux;
