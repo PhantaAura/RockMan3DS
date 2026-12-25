@@ -35,12 +35,16 @@ void psx_logf(const char *fmt, ...) {
     psx_botui_push_log(buf);
     if (g_log_fp) {
         fprintf(g_log_fp, "%s\n", buf);
-        fflush(g_log_fp);
+        /* Avoid synchronous SD flush stutter during gameplay; only flush boot/errors */
+        if (strncmp(buf, "ERR", 3) == 0 || strncmp(buf, "WARN", 4) == 0 || strncmp(buf, "===", 3) == 0) {
+            fflush(g_log_fp);
+        }
     }
 }
 
 int main(int argc, char **argv) {
     (void)argc; (void)argv;
+    osSetSpeedupEnable(true); /* Enable New 3DS 804 MHz + L2 cache (safe no-op on Old 3DS) */
     gfxInitDefault();
     gfxSet3D(true);
     aptHook(&g_apt_hook, on_apt_hook, NULL);

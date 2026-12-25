@@ -17,9 +17,11 @@ static char g_base_dir[192] = "sdmc:/3ds/RockMan3DS";
 static DiscFileEntry g_files[MAX_DISC_FILES];
 static int g_file_count = 0;
 
-/* Cached open file for fast sequential sector reads */
+/* Cached open file for fast sequential sector reads (64 KB stdio buffer, zero fseek when sequential!) */
 static int g_open_idx = -1;
 static FILE *g_open_fp = NULL;
+static int32_t g_open_next_lba = -1;
+static char g_cd_iobuf[65536];
 
 /* PsyQ libcd emulation state */
 static CdlCB g_sync_cb = NULL;
@@ -112,6 +114,7 @@ static bool read_lba_user_data(int32_t lba, uint8_t *dst2048) {
         if (idx != g_open_idx) {
             if (g_open_fp) { fclose(g_open_fp); g_open_fp = NULL; }
             g_open_idx = idx;
+            g_open_next_lba = -1;
             if (idx >= 0) {
                 char full[384];
                 /* Drop-in mod support: check sdmc:/3ds/RockMan3DS/mods/<rel> first! */
@@ -124,17 +127,21 @@ static bool read_lba_user_data(int32_t lba, uint8_t *dst2048) {
                     g_open_fp = fopen(full, "rb");
                     if (!g_open_fp) {
                         psx_logf("WARN: missing CD file %s (lba=%d)", full, (int)lba);
-                    } else {
-                        psx_logf("CD open: %s (lba=%d, %d B)", g_files[idx].path, (int)lba, (int)g_files[idx].size);
                     }
+                }
+                if (g_open_fp) {
+                    setvbuf(g_open_fp, g_cd_iobuf, _IOFBF, sizeof(g_cd_iobuf));
                 }
             }
         }
     }
     if (!g_open_fp || g_open_idx < 0) return false;
-    long off = (long)(lba - g_files[g_open_idx].lba_start) * 2048L;
-    if (fseek(g_open_fp, off, SEEK_SET) != 0) return false;
+    if (lba != g_open_next_lba) {
+        long off = (long)(lba - g_files[g_open_idx].lba_start) * 2048L;
+        if (fseek(g_open_fp, off, SEEK_SET) != 0) return false;
+    }
     size_t got = fread(dst2048, 1, 2048, g_open_fp);
+    g_open_next_lba = (got == 2048) ? (lba + 1) : -1;
     return got > 0;
 }
 

@@ -411,7 +411,8 @@ static void seq_note_on(int slot_idx, int sub_idx, SeqTrack *t, int vab_id, int 
                      ((float)t->ch_expr[mch] / 127.0f) *
                      ((float)tn->vol / 127.0f) *
                      ((float)(pa->mvol ? pa->mvol : 127) / 127.0f) *
-                     0.55f;
+                     1.20f;
+        if (gain > 1.0f) gain = 1.0f;
 
         float pan = ((float)t->ch_pan[mch] / 127.0f);
         float vl = gain * (1.0f - pan * 0.5f) * t->vol_l;
@@ -533,18 +534,26 @@ static void seq_step_track(int slot_idx, int sub_idx, SeqTrack *t, int vab_id) {
     }
 }
 
-/* --- PS1 CD-XA ADPCM Real-Time Streaming (ndsp channel 23) --- */
-#define XA_RING_SLOTS      4
+/* --- PS1 CD-XA ADPCM Real-Time Streaming (ndsp channel 23, dedicated async thread + 64KB seq buffer) --- */
+#define XA_RING_SLOTS      8
 #define XA_SECTOR_BYTES    2352
+#define XA_READ_SECTORS    28 /* 28 * 2352 = 65,856 bytes per single sequential SD read */
 #define XA_PCM_SAMPLES_MAX (18 * 224) /* 4032 mono samples (2016 stereo frames) per sector */
+
+static LightLock g_xa_lock;
+static int g_xa_lock_inited = 0;
+static Thread g_xa_thread = NULL;
+static volatile int g_xa_thread_run = 0;
 
 static FILE *g_xa_fp = NULL;
 static int32_t g_xa_base_lba = 0;
 static int32_t g_xa_cur_lba = 0;
 static int32_t g_xa_end_lba = 0;
+static int32_t g_xa_played_lba = 0;
 static uint8_t g_xa_file_no = 1;
 static uint8_t g_xa_chan_no = 0;
 static int g_xa_active = 0;
+static int g_xa_paused = 0;
 static int g_xa_stereo = 0;
 static int g_xa_rate = 18900;
 static float g_xa_vol_l = 1.0f;
@@ -552,10 +561,19 @@ static float g_xa_vol_r = 1.0f;
 static int32_t g_xa_prev[2][2];
 static int16_t *g_xa_pcm_ring = NULL;
 static ndspWaveBuf g_xa_bufs[XA_RING_SLOTS];
-static uint8_t g_xa_sec_raw[XA_SECTOR_BYTES];
+static int32_t g_xa_slot_lba[XA_RING_SLOTS];
+static uint8_t g_xa_rbuf[XA_READ_SECTORS * XA_SECTOR_BYTES];
+static int g_xa_rbuf_pos = 0;
+static int g_xa_rbuf_count = 0;
+static u64 g_snd_last_tick = 0;
 
 static const int16_t kXaF0[4] = { 0, 60, 115,  98 };
 static const int16_t kXaF1[4] = { 0,  0, -52, -55 };
+
+static inline int16_t boost_xa_sample(int16_t s) {
+    /* Clean +4.3 dB boost (1.65x) so 18.9 kHz PS1 voices & XA music are loud & clear on 3DS speakers */
+    return clamp16(((int32_t)s * 211) >> 7);
+}
 
 static int decode_xa_sector_adpcm(const uint8_t *sec2352, int16_t *dst_pcm, int *out_stereo, int *out_rate) {
     /* Mode 2 Form 2 subheader at offset 16..19: file, chan, submode, codinginfo */
@@ -595,8 +613,8 @@ static int decode_xa_sector_adpcm(const uint8_t *sec2352, int16_t *dst_pcm, int 
                     int16_t cR = clamp16(vR);
                     g_xa_prev[1][1] = g_xa_prev[1][0]; g_xa_prev[1][0] = cR;
 
-                    dst_pcm[out_frames * 2 + 0] = cL;
-                    dst_pcm[out_frames * 2 + 1] = cR;
+                    dst_pcm[out_frames * 2 + 0] = boost_xa_sample(cL);
+                    dst_pcm[out_frames * 2 + 1] = boost_xa_sample(cR);
                     out_frames++;
                 }
             }
@@ -616,7 +634,7 @@ static int decode_xa_sector_adpcm(const uint8_t *sec2352, int16_t *dst_pcm, int 
                     int32_t v = nib + ((g_xa_prev[0][0] * kXaF0[fl] + g_xa_prev[0][1] * kXaF1[fl] + 32) >> 6);
                     int16_t c = clamp16(v);
                     g_xa_prev[0][1] = g_xa_prev[0][0]; g_xa_prev[0][0] = c;
-                    dst_pcm[out_frames++] = c;
+                    dst_pcm[out_frames++] = boost_xa_sample(c);
                 }
             }
         }
@@ -624,74 +642,61 @@ static int decode_xa_sector_adpcm(const uint8_t *sec2352, int16_t *dst_pcm, int 
     return out_frames;
 }
 
-void psx_xa_stop(void) {
-    g_xa_active = 0;
-    if (g_xa_fp) { fclose(g_xa_fp); g_xa_fp = NULL; }
-    if (g_ndsp_ready) ndspChnWaveBufClear(NDSP_XA_CHN);
-    memset(g_xa_bufs, 0, sizeof(g_xa_bufs));
-}
-
-void psx_xa_set_vol(int left, int right) {
-    g_xa_vol_l = (float)left / 128.0f;
-    g_xa_vol_r = (float)right / 128.0f;
-    if (g_xa_vol_l > 1.0f) g_xa_vol_l = 1.0f;
-    if (g_xa_vol_r > 1.0f) g_xa_vol_r = 1.0f;
-    if (g_ndsp_ready) {
-        float mix[12];
-        memset(mix, 0, sizeof(mix));
-        mix[0] = g_xa_vol_l * g_mvol_l;
-        mix[1] = g_xa_vol_r * g_mvol_r;
-        ndspChnSetMix(NDSP_XA_CHN, mix);
+static const uint8_t *xa_read_next_sector_seq(void) {
+    if (!g_xa_fp || g_xa_cur_lba >= g_xa_end_lba) return NULL;
+    if (g_xa_rbuf_pos >= g_xa_rbuf_count) {
+        int32_t rem = g_xa_end_lba - g_xa_cur_lba;
+        int want = (rem < XA_READ_SECTORS) ? (int)rem : XA_READ_SECTORS;
+        size_t got = fread(g_xa_rbuf, XA_SECTOR_BYTES, (size_t)want, g_xa_fp);
+        if (got == 0) return NULL;
+        g_xa_rbuf_pos = 0;
+        g_xa_rbuf_count = (int)got;
     }
+    const uint8_t *sec = g_xa_rbuf + (size_t)g_xa_rbuf_pos * XA_SECTOR_BYTES;
+    g_xa_rbuf_pos++;
+    g_xa_cur_lba++;
+    return sec;
 }
 
-int psx_xa_start(const char *path, int32_t base_lba, int32_t start_lba, int32_t sectors, uint8_t file_no, uint8_t chan_no) {
-    psx_xa_stop();
-    if (!g_ndsp_ready || !g_xa_pcm_ring || !path) return 0;
-    FILE *f = fopen(path, "rb");
-    if (!f) return 0;
-
-    g_xa_fp = f;
-    g_xa_base_lba = base_lba;
-    g_xa_cur_lba = start_lba;
-    g_xa_end_lba = base_lba + sectors;
-    g_xa_file_no = file_no;
-    g_xa_chan_no = chan_no;
-    memset(g_xa_prev, 0, sizeof(g_xa_prev));
-    g_xa_active = 1;
-    g_xa_stereo = -1;
-    g_xa_rate = 0;
-    return 1;
+static void xa_apply_mix_locked(void) {
+    if (!g_ndsp_ready) return;
+    float mv_l = (g_mvol_l > 0.0f) ? (g_mvol_l < 0.85f ? 0.85f : g_mvol_l) : 0.0f;
+    float mv_r = (g_mvol_r > 0.0f) ? (g_mvol_r < 0.85f ? 0.85f : g_mvol_r) : 0.0f;
+    float mix[12];
+    memset(mix, 0, sizeof(mix));
+    mix[0] = g_xa_vol_l * mv_l;
+    mix[1] = g_xa_vol_r * mv_r;
+    if (mix[0] > 1.0f) mix[0] = 1.0f;
+    if (mix[1] > 1.0f) mix[1] = 1.0f;
+    ndspChnSetMix(NDSP_XA_CHN, mix);
 }
 
-int psx_xa_pump(int32_t *out_lba) {
-    if (!g_xa_active || !g_xa_fp || !g_ndsp_ready) return 0;
+static void xa_fill_ring_locked(void) {
+    if (!g_xa_active || g_xa_paused || !g_xa_fp || !g_ndsp_ready) return;
 
     for (int s = 0; s < XA_RING_SLOTS; s++) {
         if (g_xa_bufs[s].status == NDSP_WBUF_QUEUED || g_xa_bufs[s].status == NDSP_WBUF_PLAYING) {
             continue;
         }
-        /* Scan forward for next matching (file, chan) XA audio sector (up to 32-ch interleave) */
         int found = 0;
         for (int tries = 0; tries < 64 && g_xa_cur_lba < g_xa_end_lba; tries++) {
-            long off = (long)(g_xa_cur_lba - g_xa_base_lba) * (long)XA_SECTOR_BYTES;
-            g_xa_cur_lba++;
-            if (fseek(g_xa_fp, off, SEEK_SET) != 0) break;
-            if (fread(g_xa_sec_raw, 1, XA_SECTOR_BYTES, g_xa_fp) != XA_SECTOR_BYTES) break;
-            uint8_t sf = g_xa_sec_raw[16];
-            uint8_t sc = g_xa_sec_raw[17];
-            uint8_t sm = g_xa_sec_raw[18];
+            int32_t sec_lba = g_xa_cur_lba;
+            const uint8_t *sec = xa_read_next_sector_seq();
+            if (!sec) break;
+            uint8_t sf = sec[16];
+            uint8_t sc = sec[17];
+            uint8_t sm = sec[18];
             if ((sm & 0x04u) && sf == g_xa_file_no && sc == g_xa_chan_no) {
                 int16_t *pcm = g_xa_pcm_ring + s * XA_PCM_SAMPLES_MAX;
                 int st = 0, rt = 18900;
-                int nframes = decode_xa_sector_adpcm(g_xa_sec_raw, pcm, &st, &rt);
+                int nframes = decode_xa_sector_adpcm(sec, pcm, &st, &rt);
                 if (nframes > 0) {
                     if (st != g_xa_stereo || rt != g_xa_rate) {
                         g_xa_stereo = st;
                         g_xa_rate = rt;
                         ndspChnSetFormat(NDSP_XA_CHN, st ? NDSP_FORMAT_STEREO_PCM16 : NDSP_FORMAT_MONO_PCM16);
                         ndspChnSetRate(NDSP_XA_CHN, (float)rt);
-                        psx_xa_set_vol((int)(g_xa_vol_l * 128.0f), (int)(g_xa_vol_r * 128.0f));
+                        xa_apply_mix_locked();
                     }
                     uint32_t bytes = (uint32_t)nframes * (st ? 4u : 2u);
                     DSP_FlushDataCache(pcm, bytes);
@@ -699,6 +704,7 @@ int psx_xa_pump(int32_t *out_lba) {
                     g_xa_bufs[s].data_pcm16 = pcm;
                     g_xa_bufs[s].nsamples = (uint32_t)nframes;
                     g_xa_bufs[s].looping = false;
+                    g_xa_slot_lba[s] = sec_lba;
                     ndspChnWaveBufAdd(NDSP_XA_CHN, &g_xa_bufs[s]);
                     g_stat_xa_secs++;
                     found = 1;
@@ -708,40 +714,148 @@ int psx_xa_pump(int32_t *out_lba) {
         }
         if (!found) break;
     }
+}
 
-    if (out_lba) *out_lba = g_xa_cur_lba;
+static void xa_worker_thread(void *arg) {
+    (void)arg;
+    while (g_xa_thread_run) {
+        LightLock_Lock(&g_xa_lock);
+        int active = g_xa_active && !g_xa_paused;
+        if (active) {
+            xa_fill_ring_locked();
+        }
+        LightLock_Unlock(&g_xa_lock);
+        svcSleepThread(active ? (8LL * 1000LL * 1000LL) : (20LL * 1000LL * 1000LL));
+    }
+}
+
+void psx_xa_stop(void) {
+    if (g_xa_lock_inited) LightLock_Lock(&g_xa_lock);
+    g_xa_active = 0;
+    if (g_xa_fp) { fclose(g_xa_fp); g_xa_fp = NULL; }
+    if (g_ndsp_ready) ndspChnWaveBufClear(NDSP_XA_CHN);
+    memset(g_xa_bufs, 0, sizeof(g_xa_bufs));
+    memset(g_xa_slot_lba, 0, sizeof(g_xa_slot_lba));
+    g_xa_rbuf_pos = 0;
+    g_xa_rbuf_count = 0;
+    if (g_xa_lock_inited) LightLock_Unlock(&g_xa_lock);
+}
+
+void psx_xa_set_vol(int left, int right) {
+    if (g_xa_lock_inited) LightLock_Lock(&g_xa_lock);
+    g_xa_vol_l = (float)left / 128.0f;
+    g_xa_vol_r = (float)right / 128.0f;
+    if (g_xa_vol_l > 1.0f) g_xa_vol_l = 1.0f;
+    if (g_xa_vol_r > 1.0f) g_xa_vol_r = 1.0f;
+    xa_apply_mix_locked();
+    if (g_xa_lock_inited) LightLock_Unlock(&g_xa_lock);
+}
+
+int psx_xa_start(const char *path, int32_t base_lba, int32_t start_lba, int32_t sectors, uint8_t file_no, uint8_t chan_no) {
+    psx_xa_stop();
+    if (!g_ndsp_ready || !g_xa_pcm_ring || !path) return 0;
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    long start_off = (long)(start_lba - base_lba) * (long)XA_SECTOR_BYTES;
+    if (start_off > 0 && fseek(f, start_off, SEEK_SET) != 0) {
+        fclose(f);
+        return 0;
+    }
+
+    if (g_xa_lock_inited) LightLock_Lock(&g_xa_lock);
+    g_xa_fp = f;
+    g_xa_base_lba = base_lba;
+    g_xa_cur_lba = start_lba;
+    g_xa_played_lba = start_lba;
+    g_xa_end_lba = base_lba + sectors;
+    g_xa_file_no = file_no;
+    g_xa_chan_no = chan_no;
+    g_xa_rbuf_pos = 0;
+    g_xa_rbuf_count = 0;
+    memset(g_xa_prev, 0, sizeof(g_xa_prev));
+    g_xa_active = 1;
+    g_xa_stereo = -1;
+    g_xa_rate = 0;
+    /* Prime initial audio buffers immediately so voice/music starts with zero delay */
+    xa_fill_ring_locked();
+    if (g_xa_lock_inited) LightLock_Unlock(&g_xa_lock);
     return 1;
 }
 
-/* Called at 60 Hz from psx_vsync_wait_step() */
+int psx_xa_pump(int32_t *out_lba) {
+    if (!g_xa_active || !g_ndsp_ready) return 0;
+    if (g_xa_lock_inited) LightLock_Lock(&g_xa_lock);
+    if (!g_xa_thread) {
+        xa_fill_ring_locked();
+    }
+    /* Report the EXACT currently-playing audio sector LBA (keeps cutscene lip-sync & timing locked!) */
+    int32_t playing_lba = g_xa_played_lba;
+    int found_playing = 0;
+    int32_t min_queued = 0x7FFFFFFF;
+    for (int s = 0; s < XA_RING_SLOTS; s++) {
+        if (g_xa_bufs[s].status == NDSP_WBUF_PLAYING) {
+            playing_lba = g_xa_slot_lba[s];
+            found_playing = 1;
+            break;
+        }
+        if (g_xa_bufs[s].status == NDSP_WBUF_QUEUED && g_xa_slot_lba[s] < min_queued) {
+            min_queued = g_xa_slot_lba[s];
+        }
+    }
+    if (!found_playing) {
+        if (min_queued != 0x7FFFFFFF) playing_lba = min_queued;
+        else playing_lba = g_xa_cur_lba;
+    }
+    if (playing_lba > g_xa_played_lba) g_xa_played_lba = playing_lba;
+    if (out_lba) *out_lba = g_xa_played_lba;
+    if (g_xa_lock_inited) LightLock_Unlock(&g_xa_lock);
+    return 1;
+}
+
+/* Driven at exact real-time 60 Hz via ARM11 system tick so BGM tempo never slows down */
 void psx_snd_tick_60hz(void) {
     if (!g_ndsp_ready) return;
 
-    /* 1. Release decay on SEQ synth voices */
-    for (int ch = NDSP_SEQ_FIRST; ch < NDSP_SEQ_FIRST + NDSP_SEQ_COUNT; ch++) {
-        if (!g_voices[ch].active) continue;
-        if (!ndspChnIsPlaying(ch)) {
-            g_voices[ch].active = 0;
-            continue;
-        }
-        if (g_voices[ch].released) {
-            float d = (g_voices[ch].rel_decay > 0.1f && g_voices[ch].rel_decay < 0.995f) ? g_voices[ch].rel_decay : 0.82f;
-            g_voices[ch].env *= d;
-            if (g_voices[ch].env < 0.012f) {
-                ndspChnWaveBufClear(ch);
+    const u64 ticks_60 = SYSCLOCK_ARM11 / 60;
+    u64 now = svcGetSystemTick();
+    if (g_snd_last_tick == 0) g_snd_last_tick = now - ticks_60;
+    u64 elapsed = now - g_snd_last_tick;
+    int steps = 0;
+    while (elapsed >= ticks_60 && steps < 4) {
+        elapsed -= ticks_60;
+        g_snd_last_tick += ticks_60;
+        steps++;
+    }
+    if (elapsed >= ticks_60 * 4) g_snd_last_tick = now;
+    if (steps == 0) steps = 1;
+
+    for (int step = 0; step < steps; step++) {
+        /* 1. Release decay on SEQ synth voices */
+        for (int ch = NDSP_SEQ_FIRST; ch < NDSP_SEQ_FIRST + NDSP_SEQ_COUNT; ch++) {
+            if (!g_voices[ch].active) continue;
+            if (!ndspChnIsPlaying(ch)) {
                 g_voices[ch].active = 0;
-            } else {
-                apply_voice_mix(ch);
+                continue;
+            }
+            if (g_voices[ch].released) {
+                float d = (g_voices[ch].rel_decay > 0.1f && g_voices[ch].rel_decay < 0.995f) ? g_voices[ch].rel_decay : 0.82f;
+                g_voices[ch].env *= d;
+                if (g_voices[ch].env < 0.012f) {
+                    ndspChnWaveBufClear(ch);
+                    g_voices[ch].active = 0;
+                } else {
+                    apply_voice_mix(ch);
+                }
             }
         }
-    }
 
-    /* 2. Step active SEQ / SEP tracks */
-    for (int s = 0; s < MAX_SEQ_SLOTS; s++) {
-        if (!g_seqs[s].in_use) continue;
-        for (int sub = 0; sub < g_seqs[s].sub_count; sub++) {
-            if (g_seqs[s].sub[sub].playing) {
-                seq_step_track(s, sub, &g_seqs[s].sub[sub], g_seqs[s].vab_id);
+        /* 2. Step active SEQ / SEP tracks */
+        for (int s = 0; s < MAX_SEQ_SLOTS; s++) {
+            if (!g_seqs[s].in_use) continue;
+            for (int sub = 0; sub < g_seqs[s].sub_count; sub++) {
+                if (g_seqs[s].sub[sub].playing) {
+                    seq_step_track(s, sub, &g_seqs[s].sub[sub], g_seqs[s].vab_id);
+                }
             }
         }
     }
@@ -754,11 +868,17 @@ void SsInit(void) {
     memset(g_voices, 0, sizeof(g_voices));
     memset(g_pcm_cache, 0, sizeof(g_pcm_cache));
 
+    if (!g_xa_lock_inited) {
+        LightLock_Init(&g_xa_lock);
+        g_xa_lock_inited = 1;
+    }
+
     if (!g_ndsp_ready) {
         Result rc = ndspInit();
         if (R_SUCCEEDED(rc)) {
             g_ndsp_ready = 1;
             ndspSetOutputMode(NDSP_OUTPUT_STEREO);
+            ndspSetMasterVol(1.0f);
             for (int ch = 0; ch < 24; ch++) {
                 ndspChnReset(ch);
                 ndspChnSetInterp(ch, NDSP_INTERP_LINEAR);
@@ -770,7 +890,16 @@ void SsInit(void) {
             if (!g_xa_pcm_ring) {
                 g_xa_pcm_ring = (int16_t *)linearAlloc(XA_RING_SLOTS * XA_PCM_SAMPLES_MAX * sizeof(int16_t));
             }
-            psx_logf("ndsp audio initialized (24 hw channels, PCM pool=%s)", g_pcm_pool ? "4MB" : "FAIL");
+            if (!g_xa_thread) {
+                g_xa_thread_run = 1;
+                /* Spawn async XA reader/decoder thread (Core 1 on N3DS, low-priority Core 0 fallback on O3DS) */
+                s32 prio = 0x30;
+                svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
+                g_xa_thread = threadCreate(xa_worker_thread, NULL, 16 * 1024, prio + 2, -1, false);
+            }
+            g_snd_last_tick = svcGetSystemTick();
+            psx_logf("ndsp audio initialized (24 hw ch, 8-slot async XA=%s, PCM=%s)",
+                     g_xa_thread ? "ON" : "SYNC", g_pcm_pool ? "4MB" : "FAIL");
         } else {
             psx_logf("WARN: ndspInit failed (0x%08lX) - running silent (add /3ds/dspfirm.cdc)", (unsigned long)rc);
         }
@@ -779,6 +908,12 @@ void SsInit(void) {
 
 void SsQuit(void) {
     psx_xa_stop();
+    if (g_xa_thread) {
+        g_xa_thread_run = 0;
+        threadJoin(g_xa_thread, U64_MAX);
+        threadFree(g_xa_thread);
+        g_xa_thread = NULL;
+    }
     if (g_ndsp_ready) {
         for (int ch = 0; ch < 24; ch++) ndspChnWaveBufClear(ch);
         ndspExit();
@@ -792,22 +927,32 @@ void SsQuit(void) {
 }
 
 void psx_snd_set_paused(int paused) {
-    if (!g_ndsp_ready) return;
-    for (int ch = 0; ch < 24; ch++) {
-        ndspChnSetPaused(ch, paused ? true : false);
+    if (g_xa_lock_inited) LightLock_Lock(&g_xa_lock);
+    g_xa_paused = paused ? 1 : 0;
+    if (g_ndsp_ready) {
+        for (int ch = 0; ch < 24; ch++) {
+            ndspChnSetPaused(ch, paused ? true : false);
+        }
     }
+    if (!paused) g_snd_last_tick = svcGetSystemTick();
+    if (g_xa_lock_inited) LightLock_Unlock(&g_xa_lock);
 }
 
 void SsStart(void) {}
 void SsSetTableSize(char *table, short s_max, short t_max) { (void)table; (void)s_max; (void)t_max; }
 void SsSetTickMode(long tick_mode) { (void)tick_mode; }
 void SsSetMVol(short voll, short volr) {
-    g_mvol_l = (float)abs(voll) / 127.0f;
-    g_mvol_r = (float)abs(volr) / 127.0f;
+    g_mvol_l = (voll != 0) ? ((float)abs(voll) / 110.0f) : 0.0f;
+    g_mvol_r = (volr != 0) ? ((float)abs(volr) / 110.0f) : 0.0f;
     if (g_mvol_l > 1.0f) g_mvol_l = 1.0f;
     if (g_mvol_r > 1.0f) g_mvol_r = 1.0f;
     for (int ch = 0; ch < 23; ch++) {
         if (g_voices[ch].active) apply_voice_mix(ch);
+    }
+    if (g_xa_lock_inited) {
+        LightLock_Lock(&g_xa_lock);
+        xa_apply_mix_locked();
+        LightLock_Unlock(&g_xa_lock);
     }
 }
 void SsSetRVol(short voll, short volr) { (void)voll; (void)volr; }
@@ -1122,8 +1267,10 @@ void SpuSetKeyOnWithAttr(SpuVoiceAttr *attr) {
     if (!pcm) return;
 
     float rate = 44100.0f * (float)attr->pitch / 4096.0f;
-    float vl = (float)abs(attr->volume.left) / 16384.0f;
-    float vr = (float)abs(attr->volume.right) / 16384.0f;
+    float vl = (float)abs(attr->volume.left) / 7168.0f;
+    float vr = (float)abs(attr->volume.right) / 7168.0f;
+    if (vl > 1.0f) vl = 1.0f;
+    if (vr > 1.0f) vr = 1.0f;
 
     for (int v = 0; v < 24; v++) {
         if (attr->voice & (1u << v)) {

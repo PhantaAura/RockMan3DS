@@ -21,6 +21,7 @@ extern int g_3ds_gyro_aim;        /* 0 = Off, 1 = Gyroscope aim assist during L2
 extern int g_3ds_show_log;        /* 0 = Normal UI, 1 = Debug Log */
 extern int g_3ds_data_save_req;   /* Set to 1 when user taps CALL DATA (SAVE) */
 extern int g_3ds_swap_arm_req;    /* Set to 1 when user taps ARM quick-swap */
+extern int g_3ds_fps_x10;         /* Live measured FPS * 10 from psx_gpu.c */
 
 /* Called from main_3ds.c psx_logf() so the optional LOG overlay shows recent lines */
 void psx_botui_push_log(const char *line);

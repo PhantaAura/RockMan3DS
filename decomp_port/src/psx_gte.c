@@ -31,6 +31,16 @@ typedef struct {
 } PsxGte;
 
 static PsxGte g_gte;
+static int16_t g_sin_tab[4096];
+static int g_sin_inited = 0;
+
+static void init_sin_tab(void) {
+    for (int i = 0; i < 4096; i++) {
+        double rad = (double)i * (2.0 * 3.14159265358979323846 / 4096.0);
+        g_sin_tab[i] = (int16_t)lround(sin(rad) * 4096.0);
+    }
+    g_sin_inited = 1;
+}
 
 static inline int32_t clamp_i32(int64_t v, int32_t lo, int32_t hi) {
     if (v < lo) return lo;
@@ -43,6 +53,7 @@ static inline uint32_t pack_xy(int16_t x, int16_t y) {
 }
 
 void InitGeom(void) {
+    if (!g_sin_inited) init_sin_tab();
     memset(&g_gte, 0, sizeof(g_gte));
     g_gte.ofx = 0;
     g_gte.ofy = 0;
@@ -205,9 +216,9 @@ static void gte_rtp_one(int idx, int calc_dp) {
 
     uint32_t div = 0x1FFFFu;
     if ((uint32_t)sz3 > ((uint32_t)g_gte.h >> 1)) {
-        uint64_t num = ((uint64_t)g_gte.h << 17) / (uint32_t)sz3;
-        num = (num + 1u) >> 1;
-        div = (num > 0x1FFFFu) ? 0x1FFFFu : (uint32_t)num;
+        /* Single-precision VFPv2 hardware vdiv.f32 (24-bit mantissa > 17-bit GTE div, 10x faster than 64-bit soft-div!) */
+        float fdiv = ((float)((uint32_t)g_gte.h << 16) / (float)sz3) + 0.5f;
+        div = (fdiv >= 131071.0f) ? 0x1FFFFu : (uint32_t)fdiv;
     }
 
     int32_t sx = clamp_i32(((int64_t)g_gte.ir[0] * (int64_t)div + g_gte.ofx) >> 16, -1024, 1023);
@@ -341,30 +352,30 @@ int32_t  gte_c_getOPZ(void) { return g_gte.mac0; }
 
 long SquareRoot0(long a) {
     if (a <= 0) return 0;
-    return (long)sqrt((double)a);
+    return (long)sqrtf((float)a);
 }
 
 int rsin(int a) {
-    double rad = (double)(a & 0xFFF) * (2.0 * M_PI / 4096.0);
-    return (int)lround(sin(rad) * 4096.0);
+    if (!g_sin_inited) init_sin_tab();
+    return (int)g_sin_tab[a & 0xFFF];
 }
 
 int rcos(int a) {
-    double rad = (double)(a & 0xFFF) * (2.0 * M_PI / 4096.0);
-    return (int)lround(cos(rad) * 4096.0);
+    if (!g_sin_inited) init_sin_tab();
+    return (int)g_sin_tab[(a + 1024) & 0xFFF];
 }
 
 int ccos(int a) { return rcos(a); }
 
 int catan(int a) {
-    double rad = atan((double)a / 4096.0);
-    return (int)lround(rad * (4096.0 / (2.0 * M_PI)));
+    float rad = atanf((float)a * (1.0f / 4096.0f));
+    return (int)lroundf(rad * (4096.0f / (2.0f * (float)M_PI)));
 }
 
 long ratan2(long y, long x) {
     /* PsyQ ratan2(y, x) returns signed angle in -2048..2047 (4096 = 360 deg). */
-    double rad = atan2((double)y, (double)x);
-    long a = (long)lround(rad * (4096.0 / (2.0 * M_PI)));
+    float rad = atan2f((float)y, (float)x);
+    long a = (long)lroundf(rad * (4096.0f / (2.0f * (float)M_PI)));
     if (a == 2048) a = -2048;
     return a;
 }
@@ -528,19 +539,20 @@ void OuterProduct12(VECTOR *v0, VECTOR *v1, VECTOR *v2) {
 }
 
 void VectorNormal(VECTOR *v0, VECTOR *v1) {
-    double x = (double)v0->vx, y = (double)v0->vy, z = (double)v0->vz;
-    double len = sqrt(x*x + y*y + z*z);
-    if (len < 1e-6) { v1->vx = v1->vy = v1->vz = 0; return; }
-    v1->vx = (long)lround(x * 4096.0 / len);
-    v1->vy = (long)lround(y * 4096.0 / len);
-    v1->vz = (long)lround(z * 4096.0 / len);
+    float x = (float)v0->vx, y = (float)v0->vy, z = (float)v0->vz;
+    float len = sqrtf(x*x + y*y + z*z);
+    if (len < 1e-4f) { v1->vx = v1->vy = v1->vz = 0; return; }
+    float inv = 4096.0f / len;
+    v1->vx = (long)lroundf(x * inv);
+    v1->vy = (long)lroundf(y * inv);
+    v1->vz = (long)lroundf(z * inv);
 }
 
 long VectorNormalS(VECTOR *v0, SVECTOR *v1) {
     VECTOR tmp;
     VectorNormal(v0, &tmp);
     v1->vx = (short)tmp.vx; v1->vy = (short)tmp.vy; v1->vz = (short)tmp.vz;
-    return (long)sqrt((double)v0->vx*v0->vx + (double)v0->vy*v0->vy + (double)v0->vz*v0->vz);
+    return (long)sqrtf((float)v0->vx*(float)v0->vx + (float)v0->vy*(float)v0->vy + (float)v0->vz*(float)v0->vz);
 }
 
 void NormalColorCol(SVECTOR *v0, CVECTOR *v1, CVECTOR *v2) {

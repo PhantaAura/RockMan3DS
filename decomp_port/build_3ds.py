@@ -362,7 +362,7 @@ def main():
     shim_objs = []
     common_shim_flags = [
         "-march=armv6k", "-mtune=mpcore", "-mfloat-abi=hard", "-mtp=soft",
-        "-O2", "-D__3DS__", "-DM2CTX=1",
+        "-O3", "-fno-strict-aliasing", "-D__3DS__", "-DM2CTX=1",
         f"-I{LIBCTRU_INC}",
         f"-I{args.out_dir}",
         f"-I{shim_inc}",

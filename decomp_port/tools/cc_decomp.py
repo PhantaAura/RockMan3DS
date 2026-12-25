@@ -128,7 +128,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--extra-inc", action="append", default=[])
     ap.add_argument("--define", action="append", default=[])
-    ap.add_argument("--opt", default="-O1")
+    ap.add_argument("--opt", default="-O2")
     args = ap.parse_args()
 
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
@@ -136,7 +136,7 @@ def main():
 
     common_flags = [
         "-march=armv6k", "-mtune=mpcore", "-mfloat-abi=hard", "-mtp=soft",
-        args.opt, "-std=gnu89", "-w",
+        args.opt, "-fno-strict-aliasing", "-std=gnu89", "-w",
         "-Wno-implicit-function-declaration", "-Wno-implicit-int", "-Wno-int-conversion",
         "-DM2CTX=1", "-DNON_MATCHING=1", "-D__3DS__", "-DMML_DECOMP_PORT=1",
     ]

@@ -26,6 +26,10 @@ AccessControlInfo:
   ReleaseKernelMajor            : "02"
   ReleaseKernelMinor            : "33"
   MemoryType                    : Application
+  SystemMode                    : 64MB
+  SystemModeExt                 : Legacy
+  CpuSpeed                      : 804MHz
+  EnableL2Cache                 : true
   HandleTableSize               : 512
   IORegisterMapping             :
     - 1ff00000-1ff7ffff

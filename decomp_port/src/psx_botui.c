@@ -674,7 +674,8 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
 
         char hdr_stat[40];
         int pct3d = (int)(slider_3d * 100.0f + 0.5f);
-        snprintf(hdr_stat, sizeof(hdr_stat), "30FPS 3D:%s",
+        snprintf(hdr_stat, sizeof(hdr_stat), "%d.%dFPS 3D:%s",
+                 g_3ds_fps_x10 / 10, g_3ds_fps_x10 % 10,
                  (!g_3ds_stereo_enabled) ? "OFF" : (pct3d > 0 ? "ON" : "0%"));
         draw_text(32, 17, 1.0f, hdr_stat, 128, 226, 255);
 
