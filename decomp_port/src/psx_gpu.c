@@ -1,6 +1,7 @@
 #include <3ds.h>
 #include <citro3d.h>
 #include "psx_mem.h"
+#include "psx_botui.h"
 #include "psyq/libgpu.h"
 #include "psyq/libetc.h"
 #include "psx_vshader_shbin.h"
@@ -27,6 +28,7 @@ typedef struct {
     float x, y;
     float u, v;
     uint8_t r, g, b, a;
+    float depth;
 } PsxVert;
 
 typedef struct {
@@ -67,14 +69,17 @@ static uint32_t g_total_prims = 0;
 static uint32_t g_load_images = 0;
 static uint32_t g_tex_uploads = 0;
 static int g_dump_enabled = 0;
-int g_3ds_widescreen = 1; /* 1 = Native 400x240 widescreen, 0 = 4:3 original */
+static float g_cur_stereo_depth = 0.0f;
 
 /* citro3d PICA200 state */
 static int g_c3d_ready = 0;
 static C3D_RenderTarget *g_top_target = NULL;
+static C3D_RenderTarget *g_top_right  = NULL;
+static C3D_RenderTarget *g_bot_target = NULL;
 static DVLB_s *g_vshader_dvlb = NULL;
 static shaderProgram_s g_shader_prog;
 static int g_u_proj = -1;
+static int g_u_eye  = -1;
 static C3D_Mtx g_proj_mtx;
 static PsxVert *g_vbo = NULL;
 static DrawBatch g_batches[MAX_PSX_BATCHES];
@@ -112,16 +117,21 @@ void psx_gpu_init_3ds(void) {
     }
 
     g_top_target = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
-    if (!g_top_target) {
+    g_top_right  = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+    g_bot_target = C3D_RenderTargetCreate(240, 320, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+    if (!g_top_target || !g_top_right || !g_bot_target) {
         psx_logf("ERROR: C3D_RenderTargetCreate failed!");
         return;
     }
     C3D_RenderTargetSetOutput(g_top_target, GFX_TOP, GFX_LEFT, DISPLAY_TRANSFER_FLAGS);
+    C3D_RenderTargetSetOutput(g_top_right,  GFX_TOP, GFX_RIGHT, DISPLAY_TRANSFER_FLAGS);
+    C3D_RenderTargetSetOutput(g_bot_target, GFX_BOTTOM, GFX_LEFT, DISPLAY_TRANSFER_FLAGS);
 
     g_vshader_dvlb = DVLB_ParseFile((u32 *)psx_vshader_shbin, psx_vshader_shbin_size);
     shaderProgramInit(&g_shader_prog);
     shaderProgramSetVsh(&g_shader_prog, &g_vshader_dvlb->DVLE[0]);
     g_u_proj = shaderInstanceGetUniformLocation(g_shader_prog.vertexShader, "projection");
+    g_u_eye  = shaderInstanceGetUniformLocation(g_shader_prog.vertexShader, "eyeShift");
 
     /* 4:3 (320x240) centered inside 400x240 native 3DS top screen */
     Mtx_OrthoTilt(&g_proj_mtx, -40.0f, 360.0f, 240.0f, 0.0f, -1.0f, 1.0f, true);
@@ -132,13 +142,16 @@ void psx_gpu_init_3ds(void) {
         return;
     }
 
+    psx_botui_init(&g_shader_prog, g_u_proj, g_u_eye);
+
     g_c3d_ready = 1;
-    psx_logf("citro3d PICA200 GPU initialized (400x240 top, %d tex slots, %d VBO verts)",
-             TEX_CACHE_SLOTS, MAX_PSX_VERTS);
+    psx_logf("citro3d PICA200 GPU initialized (400x240 3D top + 320x240 bot UI, %d tex slots)",
+             TEX_CACHE_SLOTS);
 }
 
 void psx_gpu_shutdown_3ds(void) {
     if (!g_c3d_ready) return;
+    psx_botui_shutdown();
     for (int i = 0; i < TEX_CACHE_SLOTS; i++) {
         if (g_tex_cache[i].inited) {
             C3D_TexDelete(&g_tex_cache[i].tex);
@@ -151,6 +164,8 @@ void psx_gpu_shutdown_3ds(void) {
         DVLB_Free(g_vshader_dvlb);
         g_vshader_dvlb = NULL;
     }
+    if (g_bot_target) { C3D_RenderTargetDelete(g_bot_target); g_bot_target = NULL; }
+    if (g_top_right)  { C3D_RenderTargetDelete(g_top_right);  g_top_right  = NULL; }
     if (g_top_target) { C3D_RenderTargetDelete(g_top_target); g_top_target = NULL; }
     C3D_Fini();
     g_c3d_ready = 0;
@@ -572,6 +587,49 @@ static void dump_top_fb_bmp(uint32_t frame) {
     psx_logf("DUMPED PICA200 400x240 %s", path);
 }
 
+static void dump_bot_fb_bmp(uint32_t frame) {
+    const u8 *fb = gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, NULL, NULL);
+    if (!fb) return;
+
+    char path[256];
+    snprintf(path, sizeof(path), "sdmc:/3ds/Legends3DSDecomp/bot_frame_%04u.bmp", (unsigned)frame);
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+
+    int w = 320, h = 240;
+    uint32_t img_sz = (uint32_t)(w * h * 3);
+    uint8_t hdr[54] = {0};
+    hdr[0] = 'B'; hdr[1] = 'M';
+    uint32_t fsz = 54 + img_sz;
+    memcpy(hdr + 2, &fsz, 4);
+    uint32_t off = 54;
+    memcpy(hdr + 10, &off, 4);
+    uint32_t bih = 40;
+    memcpy(hdr + 14, &bih, 4);
+    memcpy(hdr + 18, &w, 4);
+    int neg_h = -h;
+    memcpy(hdr + 22, &neg_h, 4);
+    uint16_t planes = 1, bpp = 24;
+    memcpy(hdr + 26, &planes, 2);
+    memcpy(hdr + 28, &bpp, 2);
+    memcpy(hdr + 34, &img_sz, 4);
+    fwrite(hdr, 1, 54, f);
+
+    uint8_t row[320 * 3];
+    for (int y = 0; y < h; y++) {
+        int ry = 239 - y;
+        for (int x = 0; x < w; x++) {
+            int idx = (x * 240 + ry) * 3;
+            row[x * 3 + 0] = fb[idx + 0];
+            row[x * 3 + 1] = fb[idx + 1];
+            row[x * 3 + 2] = fb[idx + 2];
+        }
+        fwrite(row, 1, sizeof(row), f);
+    }
+    fclose(f);
+    psx_logf("DUMPED PICA200 320x240 %s", path);
+}
+
 /* --- Batch Builder --- */
 static uint32_t g_cur_verts = 0;
 static uint32_t g_cur_batches = 0;
@@ -625,6 +683,7 @@ static inline PsxVert make_v(float x, float y, float u, float v, uint8_t r, uint
     pv.g = g;
     pv.b = b;
     pv.a = 255;
+    pv.depth = g_cur_stereo_depth;
     return pv;
 }
 
@@ -670,12 +729,31 @@ void DrawOTag(u_long *ot) {
     g_clip_y = 0;
     g_clip_w = (g_draw_env.clip.w > 0 && g_draw_env.clip.w <= 320) ? g_draw_env.clip.w : 320;
     g_clip_h = (g_draw_env.clip.h > 0 && g_draw_env.clip.h <= 240) ? g_draw_env.clip.h : 240;
+    g_cur_stereo_depth = 0.0f;
+
+    /* 3D world OT addresses in g_psx_ram: D_800A4D40[2][0x1000] and player OTs D_8009BF88/D_8009AE48 */
+    uintptr_t ot3d_0 = (uintptr_t)(g_psx_ram + 0x0A4D40u);
+    uintptr_t ot3d_1 = (uintptr_t)(g_psx_ram + 0x0A8D40u);
+    uintptr_t ot3d_end = (uintptr_t)(g_psx_ram + 0x0ACD40u);
+    uintptr_t otpl_lo = (uintptr_t)(g_psx_ram + 0x09AE48u);
+    uintptr_t otpl_hi = (uintptr_t)(g_psx_ram + 0x09CF88u);
 
     while (cur != 0x00FFFFFFu && cur != 0 && guard < 16384) {
         guard++;
         const P_TAG *tag = (const P_TAG *)cur;
         uint32_t len = tag->len;
         uint32_t next = tag->addr;
+        if (len == 0) {
+            if (cur >= ot3d_0 && cur < ot3d_end) {
+                uint32_t ot_z = (uint32_t)(((cur >= ot3d_1) ? (cur - ot3d_1) : (cur - ot3d_0)) >> 2);
+                float norm = (float)ot_z / 1600.0f;
+                if (norm > 1.0f) norm = 1.0f;
+                g_cur_stereo_depth = (norm - 0.14f) * 8.5f;
+            } else if (!(cur >= otpl_lo && cur < otpl_hi)) {
+                /* 2D HUD / menus / dialogue buckets stay locked at screen depth 0.0 */
+                g_cur_stereo_depth = 0.0f;
+            }
+        }
         if (len > 0) {
             prims++;
             const uint32_t *words = (const uint32_t *)cur;
@@ -850,106 +928,117 @@ void DrawOTag(u_long *ot) {
                          ((uint32_t)g_draw_env.g0 << 16) |
                          ((uint32_t)g_draw_env.b0 << 8) | 0xFFu;
         }
-        C3D_RenderTargetClear(g_top_target, C3D_CLEAR_ALL, clear_rgba, 0);
-        C3D_FrameDrawOn(g_top_target);
 
-        if (g_disp_mask && g_cur_batches > 0) {
-            C3D_BindProgram(&g_shader_prog);
-            C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_u_proj, &g_proj_mtx);
+        float slider = g_3ds_stereo_enabled ? osGet3DSliderState() : 0.0f;
+        int num_eyes = (slider > 0.01f) ? 2 : 1;
 
-            C3D_AttrInfo *ai = C3D_GetAttrInfo();
-            AttrInfo_Init(ai);
-            AttrInfo_AddLoader(ai, 0, GPU_FLOAT, 2);
-            AttrInfo_AddLoader(ai, 1, GPU_FLOAT, 2);
-            AttrInfo_AddLoader(ai, 2, GPU_UNSIGNED_BYTE, 4);
+        for (int eye = 0; eye < num_eyes; eye++) {
+            C3D_RenderTarget *tgt = (eye == 0) ? g_top_target : g_top_right;
+            float eye_shift = (num_eyes == 1) ? 0.0f : ((eye == 0) ? -slider : slider);
 
-            C3D_BufInfo *bi = C3D_GetBufInfo();
-            BufInfo_Init(bi);
-            BufInfo_Add(bi, g_vbo, sizeof(PsxVert), 3, 0x210);
+            C3D_RenderTargetClear(tgt, C3D_CLEAR_ALL, clear_rgba, 0);
+            C3D_FrameDrawOn(tgt);
 
-            C3D_CullFace(GPU_CULL_NONE);
-            C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+            if (g_disp_mask && g_cur_batches > 0) {
+                C3D_BindProgram(&g_shader_prog);
+                C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_u_proj, &g_proj_mtx);
+                C3D_FVUnifSet(GPU_VERTEX_SHADER, g_u_eye, eye_shift, 0.0f, 0.0f, 0.0f);
 
-            int bound_slot = -2;
-            for (uint32_t i = 0; i < g_cur_batches; i++) {
-                const DrawBatch *b = &g_batches[i];
-                /* Map logical clip rect to physical 240x400 top screen.
-                 * In native widescreen mode, full-width 320px clips expand to all 400px! */
-                int sc_left   = 240 - (b->clip_y + b->clip_h);
-                int sc_right  = 240 - b->clip_y;
-                int sc_bottom, sc_top;
-                if (g_3ds_widescreen) {
-                    if (b->clip_x <= 0 && b->clip_w >= 320) {
-                        sc_bottom = 0;
-                        sc_top = 400;
+                C3D_AttrInfo *ai = C3D_GetAttrInfo();
+                AttrInfo_Init(ai);
+                AttrInfo_AddLoader(ai, 0, GPU_FLOAT, 2);
+                AttrInfo_AddLoader(ai, 1, GPU_FLOAT, 2);
+                AttrInfo_AddLoader(ai, 2, GPU_UNSIGNED_BYTE, 4);
+                AttrInfo_AddLoader(ai, 3, GPU_FLOAT, 1);
+
+                C3D_BufInfo *bi = C3D_GetBufInfo();
+                BufInfo_Init(bi);
+                BufInfo_Add(bi, g_vbo, sizeof(PsxVert), 4, 0x3210);
+
+                C3D_CullFace(GPU_CULL_NONE);
+                C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+
+                int bound_slot = -2;
+                for (uint32_t i = 0; i < g_cur_batches; i++) {
+                    const DrawBatch *b = &g_batches[i];
+                    int sc_left   = 240 - (b->clip_y + b->clip_h);
+                    int sc_right  = 240 - b->clip_y;
+                    int sc_bottom, sc_top;
+                    if (g_3ds_widescreen) {
+                        if (b->clip_x <= 0 && b->clip_w >= 320) {
+                            sc_bottom = 0;
+                            sc_top = 400;
+                        } else {
+                            sc_bottom = 40 + b->clip_x;
+                            sc_top    = 40 + (b->clip_x + b->clip_w);
+                        }
+                        if (sc_bottom < 0) sc_bottom = 0;
+                        if (sc_top > 400) sc_top = 400;
                     } else {
                         sc_bottom = 40 + b->clip_x;
                         sc_top    = 40 + (b->clip_x + b->clip_w);
+                        if (sc_bottom < 40) sc_bottom = 40;
+                        if (sc_top > 360) sc_top = 360;
                     }
-                    if (sc_bottom < 0) sc_bottom = 0;
-                    if (sc_top > 400) sc_top = 400;
-                } else {
-                    sc_bottom = 40 + b->clip_x;
-                    sc_top    = 40 + (b->clip_x + b->clip_w);
-                    if (sc_bottom < 40) sc_bottom = 40;
-                    if (sc_top > 360) sc_top = 360;
-                }
-                if (sc_left < 0) sc_left = 0;
-                if (sc_right > 240) sc_right = 240;
-                if (sc_left >= sc_right || sc_bottom >= sc_top) continue;
-                C3D_SetScissor(GPU_SCISSOR_NORMAL, (u32)sc_left, (u32)sc_bottom, (u32)sc_right, (u32)sc_top);
+                    if (sc_left < 0) sc_left = 0;
+                    if (sc_right > 240) sc_right = 240;
+                    if (sc_left >= sc_right || sc_bottom >= sc_top) continue;
+                    C3D_SetScissor(GPU_SCISSOR_NORMAL, (u32)sc_left, (u32)sc_bottom, (u32)sc_right, (u32)sc_top);
 
-                C3D_TexEnv *env = C3D_GetTexEnv(0);
-                C3D_TexEnvInit(env);
-                if (b->tex_slot >= 0) {
-                    if (bound_slot != b->tex_slot) {
-                        C3D_TexBind(0, &g_tex_cache[b->tex_slot].tex);
-                        bound_slot = b->tex_slot;
-                    }
-                    if (b->raw_tex) {
-                        C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, 0, 0);
+                    C3D_TexEnv *env = C3D_GetTexEnv(0);
+                    C3D_TexEnvInit(env);
+                    if (b->tex_slot >= 0) {
+                        if (bound_slot != b->tex_slot) {
+                            C3D_TexBind(0, &g_tex_cache[b->tex_slot].tex);
+                            bound_slot = b->tex_slot;
+                        }
+                        if (b->raw_tex) {
+                            C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, 0, 0);
+                            C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+                            C3D_TexEnvScale(env, C3D_Both, GPU_TEVSCALE_1);
+                        } else {
+                            C3D_TexEnvSrc(env, C3D_RGB, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+                            C3D_TexEnvFunc(env, C3D_RGB, GPU_MODULATE);
+                            C3D_TexEnvScale(env, C3D_RGB, GPU_TEVSCALE_2);
+                            C3D_TexEnvSrc(env, C3D_Alpha, GPU_TEXTURE0, 0, 0);
+                            C3D_TexEnvFunc(env, C3D_Alpha, GPU_REPLACE);
+                        }
+
+                        if (!b->semi) {
+                            C3D_AlphaTest(true, GPU_GREATER, 0);
+                            set_opaque_blend();
+                            C3D_DrawArrays(GPU_TRIANGLES, (int)b->first_vert, (int)b->vert_count);
+                        } else {
+                            C3D_AlphaTest(true, GPU_GREATER, 128);
+                            set_opaque_blend();
+                            C3D_DrawArrays(GPU_TRIANGLES, (int)b->first_vert, (int)b->vert_count);
+                            C3D_AlphaTest(true, GPU_EQUAL, 128);
+                            apply_abr_blend(b->abr);
+                            C3D_DrawArrays(GPU_TRIANGLES, (int)b->first_vert, (int)b->vert_count);
+                        }
+                    } else {
+                        C3D_TexEnvSrc(env, C3D_Both, GPU_PRIMARY_COLOR, 0, 0);
                         C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
                         C3D_TexEnvScale(env, C3D_Both, GPU_TEVSCALE_1);
-                    } else {
-                        C3D_TexEnvSrc(env, C3D_RGB, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
-                        C3D_TexEnvFunc(env, C3D_RGB, GPU_MODULATE);
-                        C3D_TexEnvScale(env, C3D_RGB, GPU_TEVSCALE_2);
-                        C3D_TexEnvSrc(env, C3D_Alpha, GPU_TEXTURE0, 0, 0);
-                        C3D_TexEnvFunc(env, C3D_Alpha, GPU_REPLACE);
-                    }
-
-                    if (!b->semi) {
-                        C3D_AlphaTest(true, GPU_GREATER, 0);
-                        set_opaque_blend();
-                        C3D_DrawArrays(GPU_TRIANGLES, (int)b->first_vert, (int)b->vert_count);
-                    } else {
-                        /* Pass 1: STP=0 texels (alpha==255) draw opaque */
-                        C3D_AlphaTest(true, GPU_GREATER, 128);
-                        set_opaque_blend();
-                        C3D_DrawArrays(GPU_TRIANGLES, (int)b->first_vert, (int)b->vert_count);
-                        /* Pass 2: STP=1 texels (alpha==128) blend using ABR */
-                        C3D_AlphaTest(true, GPU_EQUAL, 128);
-                        apply_abr_blend(b->abr);
+                        C3D_AlphaTest(false, GPU_ALWAYS, 0);
+                        if (b->semi) apply_abr_blend(b->abr);
+                        else set_opaque_blend();
                         C3D_DrawArrays(GPU_TRIANGLES, (int)b->first_vert, (int)b->vert_count);
                     }
-                } else {
-                    C3D_TexEnvSrc(env, C3D_Both, GPU_PRIMARY_COLOR, 0, 0);
-                    C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
-                    C3D_TexEnvScale(env, C3D_Both, GPU_TEVSCALE_1);
-                    C3D_AlphaTest(false, GPU_ALWAYS, 0);
-                    if (b->semi) apply_abr_blend(b->abr);
-                    else set_opaque_blend();
-                    C3D_DrawArrays(GPU_TRIANGLES, (int)b->first_vert, (int)b->vert_count);
                 }
+                C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
+                set_opaque_blend();
             }
-            C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
-            set_opaque_blend();
         }
+
+        /* Render Mega Man Legends Bottom-Screen Tactical Link UI */
+        psx_botui_draw(g_bot_target, slider, g_frame_count);
 
         C3D_FrameEnd(0);
 
-        if (g_dump_enabled && (g_frame_count == 380 || g_frame_count == 640 || g_frame_count == 800)) {
+        if (g_dump_enabled && (g_frame_count == 640 || g_frame_count == 790 || g_frame_count == 840)) {
             dump_top_fb_bmp(g_frame_count);
+            if (g_frame_count == 640) dump_bot_fb_bmp(g_frame_count);
         }
     }
 

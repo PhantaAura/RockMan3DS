@@ -1,4 +1,5 @@
 #include "psx_mem.h"
+#include "psx_botui.h"
 #include <3ds.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -11,7 +12,6 @@ extern void psx_cd_init_index(const char *base_dir);
 extern void psx_game_main(void);
 
 static FILE *g_log_fp = NULL;
-int g_3ds_show_log = 0; /* 0 = clean 3DS bottom HUD panel, 1 = live debug log */
 
 void psx_logf(const char *fmt, ...) {
     char buf[256];
@@ -20,9 +20,7 @@ void psx_logf(const char *fmt, ...) {
     vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
 
-    if (g_3ds_show_log) {
-        printf("%s\n", buf);
-    }
+    psx_botui_push_log(buf);
     if (g_log_fp) {
         fprintf(g_log_fp, "%s\n", buf);
         fflush(g_log_fp);
@@ -32,7 +30,7 @@ void psx_logf(const char *fmt, ...) {
 int main(int argc, char **argv) {
     (void)argc; (void)argv;
     gfxInitDefault();
-    consoleInit(GFX_BOTTOM, NULL);
+    gfxSet3D(true);
 
     const char *base_dir = "sdmc:/3ds/Legends3DSDecomp";
     char log_path[256];

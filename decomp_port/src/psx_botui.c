@@ -1,0 +1,651 @@
+/* Mega Man Legends 3DS — Hardware PICA200 Bottom-Screen UI ("Flutter Tactical Link").
+ *
+ * Renders at full 320x240 native resolution via citro3d on the 3DS bottom screen:
+ *   - Authentic Capcom Mega Man Legends deep-cobalt metallic panel & bevelled tech buttons
+ *   - Live segmented Mega Man Life Gauge (Player_work[0].life / life_max + Canteen cells)
+ *   - Live Special Weapon badge, Zenny counter, Stage/Location name, FPS & 3D depth indicator
+ *   - Interactive touch buttons: CALL DATA (Save Anywhere, no remote heal), AREA MAP,
+ *     16:9 WIDE / 4:3 toggle, 8-WAY 3D / PS1 TANK controls toggle, L2/R2/MENU/3D, and LOG
+ */
+#include "psx_botui.h"
+#include "psx_mem.h"
+#include "game.h"
+#include "player.h"
+#include "scene.h"
+#include "pad.h"
+#include "code_8006430C.h"
+#include <stdio.h>
+#include <string.h>
+
+int g_3ds_widescreen     = 1;
+int g_3ds_stereo_enabled = 1;
+int g_3ds_modern_move    = 1;
+int g_3ds_show_log       = 0;
+int g_3ds_data_save_req  = 0;
+
+/* Ring buffer for optional bottom-screen debug log overlay */
+#define LOG_RING_LINES 24
+#define LOG_LINE_LEN   42
+static char g_log_ring[LOG_RING_LINES][LOG_LINE_LEN];
+static int  g_log_head = 0;
+
+void psx_botui_push_log(const char *line) {
+    if (!line) return;
+    snprintf(g_log_ring[g_log_head], LOG_LINE_LEN, "%s", line);
+    g_log_head = (g_log_head + 1) % LOG_RING_LINES;
+}
+
+/* Matches PsxVert layout in psx_gpu.c (v0=xy, v1=uv, v2=rgba, v3=depth) */
+typedef struct {
+    float x, y;
+    float u, v;
+    uint8_t r, g, b, a;
+    float depth;
+} BotVert;
+
+#define BOT_MAX_VERTS 16384
+static BotVert *g_bot_vbo = NULL;
+static uint32_t g_bot_verts = 0;
+
+/* Separate untextured & font-textured vertex spans */
+typedef struct {
+    uint32_t first;
+    uint32_t count;
+    int textured;
+} BotSpan;
+
+#define BOT_MAX_SPANS 64
+static BotSpan g_bot_spans[BOT_MAX_SPANS];
+static uint32_t g_bot_span_count = 0;
+
+static shaderProgram_s *g_bot_prog = NULL;
+static int g_bot_u_proj = -1;
+static int g_bot_u_eye  = -1;
+static C3D_Mtx g_bot_proj;
+static C3D_Tex g_font_tex;
+static int g_bot_ready = 0;
+
+/* Touch feedback state */
+static int g_pressed_btn = -1;
+static int g_save_flash_frames = 0;
+
+/* Compact crisp 5x7 uppercase + digit + symbol pixel font (ASCII 32..95, mirrored for lowercase) */
+static const uint8_t kFont5x7[64][7] = {
+    {0x00,0x00,0x00,0x00,0x00,0x00,0x00}, /* ' ' 32 */
+    {0x04,0x04,0x04,0x04,0x04,0x00,0x04}, /* '!' 33 */
+    {0x0A,0x0A,0x0A,0x00,0x00,0x00,0x00}, /* '"' 34 */
+    {0x0A,0x1F,0x0A,0x0A,0x1F,0x0A,0x00}, /* '#' 35 */
+    {0x04,0x0F,0x14,0x0E,0x05,0x1E,0x04}, /* '$' 36 */
+    {0x19,0x19,0x02,0x04,0x08,0x13,0x13}, /* '%' 37 */
+    {0x08,0x14,0x14,0x08,0x15,0x12,0x0D}, /* '&' 38 */
+    {0x04,0x04,0x08,0x00,0x00,0x00,0x00}, /* ''' 39 */
+    {0x02,0x04,0x08,0x08,0x08,0x04,0x02}, /* '(' 40 */
+    {0x08,0x04,0x02,0x02,0x02,0x04,0x08}, /* ')' 41 */
+    {0x04,0x15,0x0E,0x1F,0x0E,0x15,0x04}, /* '*' 42 */
+    {0x00,0x04,0x04,0x1F,0x04,0x04,0x00}, /* '+' 43 */
+    {0x00,0x00,0x00,0x00,0x04,0x04,0x08}, /* ',' 44 */
+    {0x00,0x00,0x00,0x1F,0x00,0x00,0x00}, /* '-' 45 */
+    {0x00,0x00,0x00,0x00,0x00,0x0C,0x0C}, /* '.' 46 */
+    {0x01,0x01,0x02,0x04,0x08,0x10,0x10}, /* '/' 47 */
+    {0x0E,0x11,0x13,0x15,0x19,0x11,0x0E}, /* '0' 48 */
+    {0x04,0x0C,0x04,0x04,0x04,0x04,0x0E}, /* '1' 49 */
+    {0x0E,0x11,0x01,0x06,0x08,0x10,0x1F}, /* '2' 50 */
+    {0x1F,0x02,0x04,0x02,0x01,0x11,0x0E}, /* '3' 51 */
+    {0x02,0x06,0x0A,0x12,0x1F,0x02,0x02}, /* '4' 52 */
+    {0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E}, /* '5' 53 */
+    {0x06,0x08,0x10,0x1E,0x11,0x11,0x0E}, /* '6' 54 */
+    {0x1F,0x01,0x02,0x04,0x08,0x08,0x08}, /* '7' 55 */
+    {0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E}, /* '8' 56 */
+    {0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C}, /* '9' 57 */
+    {0x00,0x0C,0x0C,0x00,0x0C,0x0C,0x00}, /* ':' 58 */
+    {0x00,0x04,0x04,0x00,0x04,0x04,0x08}, /* ';' 59 */
+    {0x02,0x04,0x08,0x10,0x08,0x04,0x02}, /* '<' 60 */
+    {0x00,0x00,0x1F,0x00,0x1F,0x00,0x00}, /* '=' 61 */
+    {0x08,0x04,0x02,0x01,0x02,0x04,0x08}, /* '>' 62 */
+    {0x0E,0x11,0x01,0x02,0x04,0x00,0x04}, /* '?' 63 */
+    {0x0E,0x11,0x17,0x15,0x17,0x10,0x0E}, /* '@' 64 */
+    {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11}, /* 'A' 65 */
+    {0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E}, /* 'B' 66 */
+    {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}, /* 'C' 67 */
+    {0x1C,0x12,0x11,0x11,0x11,0x12,0x1C}, /* 'D' 68 */
+    {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F}, /* 'E' 69 */
+    {0x1F,0x10,0x10,0x1E,0x10,0x10,0x10}, /* 'F' 70 */
+    {0x0E,0x11,0x10,0x17,0x11,0x11,0x0F}, /* 'G' 71 */
+    {0x11,0x11,0x11,0x1F,0x11,0x11,0x11}, /* 'H' 72 */
+    {0x0E,0x04,0x04,0x04,0x04,0x04,0x0E}, /* 'I' 73 */
+    {0x07,0x02,0x02,0x02,0x02,0x12,0x0C}, /* 'J' 74 */
+    {0x11,0x12,0x14,0x18,0x14,0x12,0x11}, /* 'K' 75 */
+    {0x10,0x10,0x10,0x10,0x10,0x10,0x1F}, /* 'L' 76 */
+    {0x11,0x1B,0x15,0x15,0x11,0x11,0x11}, /* 'M' 77 */
+    {0x11,0x19,0x15,0x13,0x11,0x11,0x11}, /* 'N' 78 */
+    {0x0E,0x11,0x11,0x11,0x11,0x11,0x0E}, /* 'O' 79 */
+    {0x1E,0x11,0x11,0x1E,0x10,0x10,0x10}, /* 'P' 80 */
+    {0x0E,0x11,0x11,0x11,0x15,0x12,0x0D}, /* 'Q' 81 */
+    {0x1E,0x11,0x11,0x1E,0x14,0x12,0x11}, /* 'R' 82 */
+    {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E}, /* 'S' 83 */
+    {0x1F,0x04,0x04,0x04,0x04,0x04,0x04}, /* 'T' 84 */
+    {0x11,0x11,0x11,0x11,0x11,0x11,0x0E}, /* 'U' 85 */
+    {0x11,0x11,0x11,0x11,0x11,0x0A,0x04}, /* 'V' 86 */
+    {0x11,0x11,0x11,0x15,0x15,0x1B,0x11}, /* 'W' 87 */
+    {0x11,0x11,0x0A,0x04,0x0A,0x11,0x11}, /* 'X' 88 */
+    {0x11,0x11,0x0A,0x04,0x04,0x04,0x04}, /* 'Y' 89 */
+    {0x1F,0x01,0x02,0x04,0x08,0x10,0x1F}, /* 'Z' 90 */
+    {0x0E,0x08,0x08,0x08,0x08,0x08,0x0E}, /* '[' 91 */
+    {0x10,0x10,0x08,0x04,0x02,0x01,0x01}, /* '\' 92 */
+    {0x0E,0x02,0x02,0x02,0x02,0x02,0x0E}, /* ']' 93 */
+    {0x04,0x0A,0x11,0x00,0x00,0x00,0x00}, /* '^' 94 */
+    {0x00,0x00,0x00,0x00,0x00,0x00,0x1F}, /* '_' 95 */
+};
+
+static uint8_t morton8(int x, int y) {
+    uint8_t m = 0;
+    for (int b = 0; b < 3; b++) {
+        m |= (uint8_t)(((x >> b) & 1) << (b * 2));
+        m |= (uint8_t)(((y >> b) & 1) << (b * 2 + 1));
+    }
+    return m;
+}
+
+static void build_font_texture(void) {
+    /* 128x64 texture = 16x8 grid of 8x8 glyph cells (64 glyphs in top 4 rows) */
+    C3D_TexInit(&g_font_tex, 128, 64, GPU_RGBA8);
+    C3D_TexSetFilter(&g_font_tex, GPU_NEAREST, GPU_NEAREST);
+    C3D_TexSetWrap(&g_font_tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+    uint32_t *dst = (uint32_t *)g_font_tex.data;
+    memset(dst, 0, 128u * 64u * 4u);
+
+    for (int g = 0; g < 64; g++) {
+        int cell_x = (g & 15) * 8;
+        int cell_y = (g >> 4) * 8;
+        for (int row = 0; row < 7; row++) {
+            uint8_t bits = kFont5x7[g][row];
+            for (int col = 0; col < 5; col++) {
+                if (bits & (1u << (4 - col))) {
+                    int px = cell_x + col + 1;
+                    int py = cell_y + row;
+                    uint32_t tile_idx = (uint32_t)(py >> 3) * 16u + (uint32_t)(px >> 3);
+                    dst[tile_idx * 64u + morton8(px & 7, py & 7)] = 0xFFFFFFFFu;
+                }
+            }
+        }
+    }
+    GSPGPU_FlushDataCache(g_font_tex.data, 128u * 64u * 4u);
+}
+
+void psx_botui_init(shaderProgram_s *prog, int u_proj, int u_eye) {
+    g_bot_prog = prog;
+    g_bot_u_proj = u_proj;
+    g_bot_u_eye = u_eye;
+    Mtx_OrthoTilt(&g_bot_proj, 0.0f, 320.0f, 240.0f, 0.0f, -1.0f, 1.0f, true);
+    g_bot_vbo = (BotVert *)linearAlloc(BOT_MAX_VERTS * sizeof(BotVert));
+    if (!g_bot_vbo) return;
+    build_font_texture();
+    g_bot_ready = 1;
+}
+
+void psx_botui_shutdown(void) {
+    if (!g_bot_ready) return;
+    C3D_TexDelete(&g_font_tex);
+    if (g_bot_vbo) { linearFree(g_bot_vbo); g_bot_vbo = NULL; }
+    g_bot_ready = 0;
+}
+
+/* --- Geometry helpers --- */
+static void bot_emit_quad(float x0, float y0, float x1, float y1,
+                          float u0, float v0, float u1, float v1,
+                          uint8_t r0, uint8_t g0, uint8_t b0, uint8_t a0,
+                          uint8_t r1, uint8_t g1, uint8_t b1, uint8_t a1,
+                          int textured) {
+    if (!g_bot_vbo || g_bot_verts + 6 > BOT_MAX_VERTS) return;
+    if (g_bot_span_count == 0 || g_bot_spans[g_bot_span_count - 1].textured != textured) {
+        if (g_bot_span_count >= BOT_MAX_SPANS) return;
+        g_bot_spans[g_bot_span_count].first = g_bot_verts;
+        g_bot_spans[g_bot_span_count].count = 0;
+        g_bot_spans[g_bot_span_count].textured = textured;
+        g_bot_span_count++;
+    }
+    float tv0 = 1.0f - v0;
+    float tv1 = 1.0f - v1;
+    BotVert tl = { x0, y0, u0, tv0, r0, g0, b0, a0, 0.0f };
+    BotVert tr = { x1, y0, u1, tv0, r0, g0, b0, a0, 0.0f };
+    BotVert bl = { x0, y1, u0, tv1, r1, g1, b1, a1, 0.0f };
+    BotVert br = { x1, y1, u1, tv1, r1, g1, b1, a1, 0.0f };
+    g_bot_vbo[g_bot_verts++] = tl;
+    g_bot_vbo[g_bot_verts++] = tr;
+    g_bot_vbo[g_bot_verts++] = bl;
+    g_bot_vbo[g_bot_verts++] = tr;
+    g_bot_vbo[g_bot_verts++] = br;
+    g_bot_vbo[g_bot_verts++] = bl;
+    g_bot_spans[g_bot_span_count - 1].count += 6;
+}
+
+static void draw_rect(float x, float y, float w, float h, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    bot_emit_quad(x, y, x + w, y + h, 0, 0, 0, 0, r, g, b, a, r, g, b, a, 0);
+}
+
+static void draw_grad(float x, float y, float w, float h,
+                      uint8_t r0, uint8_t g0, uint8_t b0,
+                      uint8_t r1, uint8_t g1, uint8_t b1) {
+    bot_emit_quad(x, y, x + w, y + h, 0, 0, 0, 0, r0, g0, b0, 255, r1, g1, b1, 255, 0);
+}
+
+static void draw_bevel_panel(float x, float y, float w, float h,
+                             uint8_t r0, uint8_t g0, uint8_t b0,
+                             uint8_t r1, uint8_t g1, uint8_t b1,
+                             uint8_t br, uint8_t bg, uint8_t bb, int pressed) {
+    /* Outer dark frame */
+    draw_rect(x, y, w, h, 5, 10, 22, 255);
+    /* Inner gradient body */
+    if (pressed) {
+        draw_grad(x + 2, y + 2, w - 4, h - 4, r1, g1, b1, r0, g0, b0);
+    } else {
+        draw_grad(x + 2, y + 2, w - 4, h - 4, r0, g0, b0, r1, g1, b1);
+    }
+    /* Crisp Capcom metallic bevel edges */
+    uint8_t hi_r = pressed ? (br / 3) : br;
+    uint8_t hi_g = pressed ? (bg / 3) : bg;
+    uint8_t hi_b = pressed ? (bb / 3) : bb;
+    uint8_t lo_r = pressed ? br : (br / 3);
+    uint8_t lo_g = pressed ? bg : (bg / 3);
+    uint8_t lo_b = pressed ? bb : (bb / 3);
+    draw_rect(x + 1, y + 1, w - 2, 1.5f, hi_r, hi_g, hi_b, 255);
+    draw_rect(x + 1, y + 1, 1.5f, h - 2, hi_r, hi_g, hi_b, 255);
+    draw_rect(x + 1, y + h - 2.5f, w - 2, 1.5f, lo_r, lo_g, lo_b, 255);
+    draw_rect(x + w - 2.5f, y + 1, 1.5f, h - 2, lo_r, lo_g, lo_b, 255);
+    /* Corner tech rivets */
+    draw_rect(x + 4, y + 4, 2, 2, hi_r, hi_g, hi_b, 200);
+    draw_rect(x + w - 6, y + 4, 2, 2, hi_r, hi_g, hi_b, 200);
+}
+
+static void draw_text_raw(float x, float y, float scale, const char *s, uint8_t r, uint8_t g, uint8_t b) {
+    float cx = x;
+    float cw = 7.0f * scale;
+    float ch = 8.0f * scale;
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c >= 'a' && c <= 'z') c = (unsigned char)(c - 'a' + 'A');
+        if (c < 32 || c > 95) c = '?';
+        int idx = (int)(c - 32);
+        if (idx > 0) {
+            float u0 = (float)((idx & 15) * 8) / 128.0f;
+            float v0 = (float)((idx >> 4) * 8) / 64.0f;
+            float u1 = u0 + 7.0f / 128.0f;
+            float v1 = v0 + 8.0f / 64.0f;
+            bot_emit_quad(cx, y, cx + cw, y + ch, u0, v0, u1, v1, r, g, b, 255, r, g, b, 255, 1);
+        }
+        cx += 6.0f * scale;
+    }
+}
+
+static void draw_text(float x, float y, float scale, const char *s, uint8_t r, uint8_t g, uint8_t b) {
+    draw_text_raw(x + 1.0f, y + 1.0f, scale, s, 4, 8, 18);
+    draw_text_raw(x, y, scale, s, r, g, b);
+}
+
+static void draw_text_centered(float cx, float y, float scale, const char *s, uint8_t r, uint8_t g, uint8_t b) {
+    float w = (float)strlen(s) * 6.0f * scale;
+    draw_text(cx - w * 0.5f, y, scale, s, r, g, b);
+}
+
+/* Friendly location & special weapon names (spoiler-safe!) */
+static const char *stage_display_name(uint8_t st) {
+    switch (st) {
+        case 0:  return "TUTORIAL RUINS";
+        case 1:  return "FLUTTER SKY";
+        case 2:  return "APPLE MARKET";
+        case 3:  return "KATTELOX TOWN";
+        case 4:  return "DOWNTOWN";
+        case 5:  return "CITY HALL";
+        case 6:  return "CARDON FOREST";
+        case 7:  return "DEMO SEQUENCE";
+        case 8:  return "FLUTTER CABIN";
+        case 9:  return "SUPPORT CAR";
+        case 10: return "OLD CITY";
+        case 11: return "UPTOWN";
+        case 12: return "BOAT HOUSE";
+        case 13: return "LAKE JYNNE";
+        default: return "KATTELOX SECTOR";
+    }
+}
+
+static const char *weapon_display_name(int w) {
+    switch (w) {
+        case 0:  return "MEGA BUSTER";
+        case 2:  return "MACHINE BUSTER";
+        case 3:  return "POWERED BUSTER";
+        case 4:  return "DRILL ARM";
+        case 5:  return "GRENADE ARM";
+        case 6:  return "SPREAD BUSTER";
+        case 7:  return "VACUUM ARM";
+        case 8:  return "ACTIVE BUSTER";
+        case 9:  return "BLADE ARM";
+        case 10: return "GRAND GRENADE";
+        case 11: return "SPLASH MINE";
+        case 12: return "SHIELD ARM";
+        case 13: return "SHINING LASER";
+        default: return "SPECIAL WEAPON";
+    }
+}
+
+/* Button layout rectangles (x, y, w, h) on 320x240 bottom screen */
+enum {
+    BTN_DATA_SAVE = 0,
+    BTN_AREA_MAP  = 1,
+    BTN_WIDE      = 2,
+    BTN_CTRL      = 3,
+    BTN_L2        = 4,
+    BTN_R2        = 5,
+    BTN_MENU      = 6,
+    BTN_3D        = 7,
+    BTN_LOG       = 8,
+    BTN_COUNT     = 9
+};
+
+typedef struct { int x, y, w, h; } UiRect;
+static const UiRect kBtns[BTN_COUNT] = {
+    {   8, 102, 148, 36 }, /* BTN_DATA_SAVE */
+    { 164, 102, 148, 36 }, /* BTN_AREA_MAP  */
+    {   8, 144, 148, 34 }, /* BTN_WIDE      */
+    { 164, 144, 148, 34 }, /* BTN_CTRL      */
+    {   8, 184,  72, 34 }, /* BTN_L2        */
+    {  85, 184,  72, 34 }, /* BTN_R2        */
+    { 163, 184,  72, 34 }, /* BTN_MENU      */
+    { 240, 184,  72, 34 }, /* BTN_3D        */
+    { 272,   6,  42, 18 }, /* BTN_LOG       */
+};
+
+static int hit_button(int tx, int ty) {
+    for (int i = 0; i < BTN_COUNT; i++) {
+        if (tx >= kBtns[i].x && tx < kBtns[i].x + kBtns[i].w &&
+            ty >= kBtns[i].y && ty < kBtns[i].y + kBtns[i].h) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static int can_call_data_now(void) {
+    return (Game_work.routine_0 == 3 &&
+            Game_work.routine_1 == 2 &&
+            Scene_work.unk00 == 0 &&
+            D_80098910.active_0 == 0);
+}
+
+uint16_t psx_botui_handle_touch(int held, int down, int tx, int ty) {
+    uint16_t psx = 0;
+    g_pressed_btn = -1;
+
+    if (g_3ds_show_log) {
+        if (down) g_3ds_show_log = 0;
+        return 0;
+    }
+    if (!held) return 0;
+
+    int b = hit_button(tx, ty);
+    g_pressed_btn = b;
+    switch (b) {
+        case BTN_DATA_SAVE:
+            if (down && can_call_data_now()) {
+                g_3ds_data_save_req = 1;
+                g_save_flash_frames = 30;
+            }
+            break;
+        case BTN_AREA_MAP:
+            psx |= PAD_SELECT;
+            break;
+        case BTN_WIDE:
+            if (down) g_3ds_widescreen = !g_3ds_widescreen;
+            break;
+        case BTN_CTRL:
+            if (down) g_3ds_modern_move = !g_3ds_modern_move;
+            break;
+        case BTN_L2:
+            psx |= PAD_L2;
+            break;
+        case BTN_R2:
+            psx |= PAD_R2;
+            break;
+        case BTN_MENU:
+            psx |= PAD_START;
+            break;
+        case BTN_3D:
+            if (down) g_3ds_stereo_enabled = !g_3ds_stereo_enabled;
+            break;
+        case BTN_LOG:
+            if (down) g_3ds_show_log = 1;
+            break;
+        default:
+            break;
+    }
+    return psx;
+}
+
+void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_count) {
+    if (!g_bot_ready || !target) return;
+    if (g_save_flash_frames > 0) g_save_flash_frames--;
+
+    g_bot_verts = 0;
+    g_bot_span_count = 0;
+
+    if (g_3ds_show_log) {
+        /* Dark navy debug log screen */
+        draw_grad(0, 0, 320, 240, 6, 12, 26, 4, 8, 16);
+        draw_rect(0, 0, 320, 20, 14, 42, 92, 255);
+        draw_text(8, 6, 1.0f, "DEBUG LOG  (TAP ANYWHERE TO RETURN)", 120, 235, 255);
+        for (int i = 0; i < LOG_RING_LINES; i++) {
+            int idx = (g_log_head + i) % LOG_RING_LINES;
+            if (g_log_ring[idx][0]) {
+                draw_text_raw(6, 24.0f + (float)i * 8.8f, 1.0f, g_log_ring[idx], 130, 245, 170);
+            }
+        }
+    } else {
+        /* 1. Deep Cobalt Metallic Capcom Ruins/Flutter Background */
+        draw_grad(0, 0, 320, 240, 10, 22, 52, 6, 13, 32);
+        /* Subtle horizontal tech grid lines */
+        for (int y = 32; y < 224; y += 16) {
+            draw_rect(0, (float)y, 320, 1, 18, 42, 88, 90);
+        }
+        for (int x = 16; x < 320; x += 32) {
+            draw_rect((float)x, 30, 1, 194, 18, 42, 88, 60);
+        }
+
+        /* 2. Top Header Banner (Flutter / Data Tactical Link) */
+        draw_grad(0, 0, 320, 30, 22, 68, 148, 12, 36, 86);
+        draw_rect(0, 29, 320, 2, 88, 212, 255, 255);
+        /* Mini Mega Man Blue Crest Emblem */
+        draw_rect(8, 6, 18, 18, 20, 110, 240, 255);
+        draw_rect(10, 8, 14, 14, 72, 186, 255, 255);
+        draw_rect(14, 11, 6, 8, 255, 218, 86, 255);
+
+        char hdr_sub[40];
+        if (Game_work.routine_0 >= 3) {
+            snprintf(hdr_sub, sizeof(hdr_sub), "%s %02u-%02u",
+                     stage_display_name(Game_work.stage_no),
+                     (unsigned)Game_work.stage_no, (unsigned)Game_work.area_no);
+        } else {
+            snprintf(hdr_sub, sizeof(hdr_sub), "MEGA MAN LEGENDS 3DS");
+        }
+        draw_text(32, 5, 1.0f, hdr_sub, 235, 248, 255);
+
+        char hdr_stat[40];
+        int pct3d = (int)(slider_3d * 100.0f + 0.5f);
+        snprintf(hdr_stat, sizeof(hdr_stat), "30FPS  3D:%s",
+                 (!g_3ds_stereo_enabled) ? "OFF" : (pct3d > 0 ? "ON" : "0%"));
+        draw_text(32, 17, 1.0f, hdr_stat, 128, 226, 255);
+
+        /* Compact LOG button in top-right */
+        draw_bevel_panel(272, 6, 42, 18, 22, 52, 102, 12, 28, 64, 96, 200, 255, g_pressed_btn == BTN_LOG);
+        draw_text_centered(293, 11, 1.0f, "LOG", 180, 235, 255);
+
+        /* 3. Live Telemetry Panel (LIFE Gauge + Special Weapon + Zenny) */
+        draw_bevel_panel(8, 36, 304, 60, 14, 30, 68, 9, 18, 44, 76, 178, 245, 0);
+
+        int life = Player_work[0].life;
+        int lmax = Player_work[0].life_max;
+        if (lmax <= 0 || Game_work.routine_0 < 3) { life = 0; lmax = 80; }
+        if (life < 0) life = 0;
+        if (life > lmax) life = lmax;
+
+        draw_text(18, 44, 1.0f, "LIFE", 255, 214, 92);
+        /* Authentic segmented Capcom Mega Man Life Bar */
+        float bx = 54.0f, by = 43.0f, bw = 188.0f, bh = 12.0f;
+        draw_rect(bx - 2, by - 2, bw + 4, bh + 4, 4, 8, 18, 255);
+        draw_rect(bx, by, bw, bh, 22, 32, 56, 255);
+        int segs = lmax >> 4;
+        if (segs < 5) segs = 5;
+        if (segs > 20) segs = 20;
+        float sw = (bw - (float)(segs - 1)) / (float)segs;
+        int full_segs = life >> 4;
+        int low_hp = (life > 0 && life * 4 <= lmax);
+        int pulse = (low_hp && ((frame_count >> 3) & 1));
+        for (int s = 0; s < segs; s++) {
+            float sx = bx + (float)s * (sw + 1.0f);
+            if (s < full_segs) {
+                if (pulse) draw_grad(sx, by + 1, sw, bh - 2, 255, 90, 70, 200, 30, 20);
+                else       draw_grad(sx, by + 1, sw, bh - 2, 255, 224, 96, 240, 128, 32);
+            } else {
+                draw_rect(sx, by + 1, sw, bh - 2, 16, 26, 48, 255);
+            }
+        }
+        char hp_txt[20];
+        snprintf(hp_txt, sizeof(hp_txt), "%d/%d", life, lmax);
+        draw_text(248, 45, 1.0f, hp_txt, 255, 232, 160);
+
+        /* Divider line inside telemetry card */
+        draw_rect(16, 62, 288, 1, 46, 98, 168, 200);
+
+        /* Special Weapon + Zenny */
+        draw_text(18, 69, 1.0f, "ARM:", 120, 210, 255);
+        draw_text(46, 69, 1.0f, weapon_display_name(Player_work[0].weapon_right_no), 230, 245, 255);
+
+        char z_txt[28];
+        snprintf(z_txt, sizeof(z_txt), "Z %ld", (long)Game_work.money);
+        draw_text(196, 69, 1.0f, z_txt, 255, 215, 72);
+
+        char sub_txt[48];
+        snprintf(sub_txt, sizeof(sub_txt), "CANTEEN:%u   SAVES:SD SLOT 1", (unsigned)Game_work.unk07C);
+        draw_text(18, 82, 1.0f, sub_txt, 145, 185, 225);
+
+        /* 4. Primary Action Buttons */
+        int data_ok = can_call_data_now();
+        /* BTN 0: CALL DATA (SAVE ANYWHERE) */
+        if (data_ok) {
+            draw_bevel_panel(8, 102, 148, 36, 158, 106, 20, 96, 58, 10, 255, 216, 96, g_pressed_btn == BTN_DATA_SAVE);
+            draw_rect(15, 114, 6, 12, 255, 235, 110, 255); /* glowing gold LED */
+            draw_text_centered(86, 110, 1.0f, g_save_flash_frames ? "OPENING DATA!" : "CALL DATA (SAVE)", 255, 248, 215);
+            draw_text_centered(86, 123, 1.0f, "NO REMOTE HEAL", 255, 222, 140);
+        } else {
+            draw_bevel_panel(8, 102, 148, 36, 32, 42, 64, 20, 26, 42, 86, 104, 138, 0);
+            draw_rect(15, 114, 6, 12, 90, 105, 135, 255);
+            draw_text_centered(86, 110, 1.0f, "CALL DATA (SAVE)", 140, 155, 180);
+            draw_text_centered(86, 123, 1.0f, "IN-GAME ONLY", 110, 125, 150);
+        }
+
+        /* BTN 1: AREA MAP */
+        draw_bevel_panel(164, 102, 148, 36, 20, 96, 138, 12, 54, 86, 96, 228, 255, g_pressed_btn == BTN_AREA_MAP);
+        draw_rect(171, 114, 6, 12, 92, 245, 255, 255);
+        draw_text_centered(242, 110, 1.0f, "AREA MAP", 235, 252, 255);
+        draw_text_centered(242, 123, 1.0f, "SELECT / CAM", 150, 232, 255);
+
+        /* BTN 2: WIDESCREEN 16:9 / 4:3 */
+        if (g_3ds_widescreen) {
+            draw_bevel_panel(8, 144, 148, 34, 24, 92, 168, 14, 52, 108, 110, 210, 255, g_pressed_btn == BTN_WIDE);
+            draw_rect(15, 156, 6, 10, 82, 255, 160, 255);
+            draw_text_centered(86, 151, 1.0f, "VIEW: 16:9 WIDE", 235, 252, 255);
+            draw_text_centered(86, 163, 1.0f, "400X240 NATIVE", 130, 245, 185);
+        } else {
+            draw_bevel_panel(8, 144, 148, 34, 28, 56, 108, 16, 34, 70, 110, 170, 235, g_pressed_btn == BTN_WIDE);
+            draw_rect(15, 156, 6, 10, 255, 205, 80, 255);
+            draw_text_centered(86, 151, 1.0f, "VIEW: 4:3 ORIG", 235, 245, 255);
+            draw_text_centered(86, 163, 1.0f, "320X240 CLASSIC", 255, 218, 120);
+        }
+
+        /* BTN 3: 8-WAY MODERN / PS1 TANK CONTROLS */
+        if (g_3ds_modern_move) {
+            draw_bevel_panel(164, 144, 148, 34, 24, 92, 168, 14, 52, 108, 110, 210, 255, g_pressed_btn == BTN_CTRL);
+            draw_rect(171, 156, 6, 10, 82, 255, 160, 255);
+            draw_text_centered(242, 151, 1.0f, "CTRL: 8-WAY 3D", 235, 252, 255);
+            draw_text_centered(242, 163, 1.0f, "ANALOG CPAD", 130, 245, 185);
+        } else {
+            draw_bevel_panel(164, 144, 148, 34, 28, 56, 108, 16, 34, 70, 110, 170, 235, g_pressed_btn == BTN_CTRL);
+            draw_rect(171, 156, 6, 10, 255, 205, 80, 255);
+            draw_text_centered(242, 151, 1.0f, "CTRL: PS1 TANK", 235, 245, 255);
+            draw_text_centered(242, 163, 1.0f, "ORIGINAL 1998", 255, 218, 120);
+        }
+
+        /* Row 3: L2 LOOK | R2 CENTER | MENU | 3D TOGGLE */
+        draw_bevel_panel(8,   184, 72, 34, 24, 56, 112, 14, 34, 72, 98, 182, 245, g_pressed_btn == BTN_L2);
+        draw_text_centered(44,  193, 1.0f, "L2 LOOK", 230, 245, 255);
+        draw_text_centered(44,  205, 1.0f, "HOLD", 140, 205, 255);
+
+        draw_bevel_panel(85,  184, 72, 34, 24, 56, 112, 14, 34, 72, 98, 182, 245, g_pressed_btn == BTN_R2);
+        draw_text_centered(121, 193, 1.0f, "R2 CNTR", 230, 245, 255);
+        draw_text_centered(121, 205, 1.0f, "HOLD", 140, 205, 255);
+
+        draw_bevel_panel(163, 184, 72, 34, 34, 68, 132, 18, 40, 84, 120, 204, 255, g_pressed_btn == BTN_MENU);
+        draw_text_centered(199, 193, 1.0f, "MENU", 255, 245, 205);
+        draw_text_centered(199, 205, 1.0f, "START", 170, 220, 255);
+
+        if (g_3ds_stereo_enabled) {
+            draw_bevel_panel(240, 184, 72, 34, 22, 92, 118, 12, 54, 72, 92, 238, 220, g_pressed_btn == BTN_3D);
+            draw_text_centered(276, 193, 1.0f, "3D: ON", 235, 255, 248);
+            char s3d[12];
+            snprintf(s3d, sizeof(s3d), "SLDR %d%%", pct3d);
+            draw_text_centered(276, 205, 1.0f, s3d, 130, 255, 220);
+        } else {
+            draw_bevel_panel(240, 184, 72, 34, 36, 46, 72, 22, 28, 46, 100, 120, 155, g_pressed_btn == BTN_3D);
+            draw_text_centered(276, 193, 1.0f, "3D: OFF", 195, 205, 220);
+            draw_text_centered(276, 205, 1.0f, "2D ONLY", 145, 160, 185);
+        }
+
+        /* 5. Bottom Control Key Strip */
+        draw_rect(0, 224, 320, 16, 6, 14, 32, 255);
+        draw_rect(0, 224, 320, 1, 60, 148, 220, 255);
+        draw_text_centered(160, 228, 1.0f, "Y:BUSTER X:SP.WPN B:JUMP A:ACT L/R/C:CAM", 148, 206, 245);
+    }
+
+    if (g_bot_verts > 0) {
+        GSPGPU_FlushDataCache(g_bot_vbo, g_bot_verts * sizeof(BotVert));
+    }
+
+    C3D_RenderTargetClear(target, C3D_CLEAR_ALL, 0x060D20FFu, 0);
+    C3D_FrameDrawOn(target);
+    C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
+    C3D_CullFace(GPU_CULL_NONE);
+    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_ONE, GPU_ZERO);
+
+    C3D_BindProgram(g_bot_prog);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_bot_u_proj, &g_bot_proj);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, g_bot_u_eye, 0.0f, 0.0f, 0.0f, 0.0f);
+
+    C3D_AttrInfo *ai = C3D_GetAttrInfo();
+    AttrInfo_Init(ai);
+    AttrInfo_AddLoader(ai, 0, GPU_FLOAT, 2);
+    AttrInfo_AddLoader(ai, 1, GPU_FLOAT, 2);
+    AttrInfo_AddLoader(ai, 2, GPU_UNSIGNED_BYTE, 4);
+    AttrInfo_AddLoader(ai, 3, GPU_FLOAT, 1);
+
+    C3D_BufInfo *bi = C3D_GetBufInfo();
+    BufInfo_Init(bi);
+    BufInfo_Add(bi, g_bot_vbo, sizeof(BotVert), 4, 0x3210);
+
+    for (uint32_t i = 0; i < g_bot_span_count; i++) {
+        C3D_TexEnv *env = C3D_GetTexEnv(0);
+        C3D_TexEnvInit(env);
+        if (g_bot_spans[i].textured) {
+            C3D_TexBind(0, &g_font_tex);
+            C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+            C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
+            C3D_TexEnvScale(env, C3D_Both, GPU_TEVSCALE_1);
+            C3D_AlphaTest(true, GPU_GREATER, 0);
+        } else {
+            C3D_TexEnvSrc(env, C3D_Both, GPU_PRIMARY_COLOR, 0, 0);
+            C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+            C3D_TexEnvScale(env, C3D_Both, GPU_TEVSCALE_1);
+            C3D_AlphaTest(false, GPU_ALWAYS, 0);
+        }
+        C3D_DrawArrays(GPU_TRIANGLES, (int)g_bot_spans[i].first, (int)g_bot_spans[i].count);
+    }
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+}

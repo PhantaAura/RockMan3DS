@@ -1,9 +1,11 @@
-; PS1 screen-space batched 2D/3D vertex shader for citro3d PICA200.
+; PS1 screen-space batched 2D/3D vertex shader with hardware stereoscopic 3D parallax.
 ; v0: (x, y) in PS1 screen coordinates (0..320, 0..240)
 ; v1: (u, v) normalized texture coordinates (0..1)
 ; v2: (r, g, b, a) unsigned bytes (0..255), scaled by 1/255 here.
+; v3: (depth) signed stereo disparity in logical pixels (0.0 for 2D HUD/UI).
 
 .fvec projection[4]
+.fvec eyeShift
 
 .constf constants(0.0, 1.0, 0.003921568627, 0.0)
 .alias zeros constants.xxxx
@@ -14,12 +16,15 @@
 .out outclr color
 .out outtex texcoord0
 
-.alias inpos v0
-.alias intex v1
-.alias inclr v2
+.alias inpos   v0
+.alias intex   v1
+.alias inclr   v2
+.alias indepth v3
 
 .proc main
-    mov r0.xy, inpos.xy
+    mul r1.x, eyeShift.x, indepth.x
+    add r0.x, r1.x, inpos.x
+    mov r0.y, inpos.y
     mov r0.z, zeros
     mov r0.w, ones
 
