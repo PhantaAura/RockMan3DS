@@ -12,6 +12,7 @@ extern int g_3ds_modern_move;     /* 1 = Camera-relative 8-way Circle Pad, 0 = P
 extern int g_3ds_fast_text;       /* 1 = Instant non-voiced dialogue reveal, 0 = PS1 speed */
 extern int g_3ds_lockon_toggle;   /* 1 = Tap R to toggle Lock-On, 0 = Hold R (PS1) */
 extern int g_3ds_lockon_latched;  /* Current latched state when g_3ds_lockon_toggle == 1 */
+extern int g_3ds_smooth_tex;      /* 0 = Crisp PS1 nearest, 1 = Smooth bilinear filtering */
 extern int g_3ds_show_log;        /* 0 = RockMan3DS Bottom UI, 1 = Debug Log */
 extern int g_3ds_data_save_req;   /* Set to 1 when user taps CALL DATA (SAVE) */
 extern int g_3ds_swap_arm_req;    /* Set to 1 when user taps ARM quick-swap */
@@ -22,6 +23,8 @@ void psx_botui_push_log(const char *line);
 /* Initialize / shutdown bottom-screen citro3d UI (shares top-screen Picasso shader) */
 void psx_botui_init(shaderProgram_s *prog, int u_proj, int u_eye);
 void psx_botui_shutdown(void);
+void psx_settings_load(void);
+void psx_settings_save(void);
 
 /* Process touchscreen input on the 320x240 bottom screen; returns synthesized PS1 pad bits */
 uint16_t psx_botui_handle_touch(int held, int down, int tx, int ty);

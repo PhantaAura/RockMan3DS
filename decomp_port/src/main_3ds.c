@@ -10,7 +10,18 @@ extern void psx_threads_init_tot(void);
 extern void psx_gpu_init_3ds(void);
 extern void psx_gpu_shutdown_3ds(void);
 extern void psx_cd_init_index(const char *base_dir);
+extern void psx_snd_set_paused(int paused);
 extern void psx_game_main(void);
+
+static aptHookCookie g_apt_hook;
+static void on_apt_hook(APT_HookType hook, void *param) {
+    (void)param;
+    if (hook == APTHOOK_ONSUSPEND || hook == APTHOOK_ONSLEEP) {
+        psx_snd_set_paused(1);
+    } else if (hook == APTHOOK_ONRESTORE || hook == APTHOOK_ONWAKEUP) {
+        psx_snd_set_paused(0);
+    }
+}
 
 static FILE *g_log_fp = NULL;
 
@@ -32,6 +43,7 @@ int main(int argc, char **argv) {
     (void)argc; (void)argv;
     gfxInitDefault();
     gfxSet3D(true);
+    aptHook(&g_apt_hook, on_apt_hook, NULL);
 
     const char *base_dir = "sdmc:/3ds/RockMan3DS";
     char mods_dir[256];
@@ -80,6 +92,7 @@ int main(int argc, char **argv) {
     psx_game_main();
 
     psx_gpu_shutdown_3ds();
+    aptUnhook(&g_apt_hook);
     if (g_log_fp) fclose(g_log_fp);
     gfxExit();
     return 0;

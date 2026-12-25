@@ -26,7 +26,8 @@ A native ARM32 Nintendo 3DS / Old 3DS XL port of *Mega Man Legends* (PlayStation
   - **Data Anywhere:** Tap `CALL DATA (SAVE)` to open Capcom's official save menu from anywhere to SD Memory Card Slot 1 (no remote heal — healing still requires visiting Data).
   - **8-Way / 360° Camera-Relative Analog Controls:** Smooth Circle Pad steering relative to camera yaw (toggleable back to 1998 PS1 Tank Controls anytime) + New 3DS C-Stick / Circle Pad Pro camera.
   - **Quick-Swap Special Weapon:** Tap the `ARM:` readout on the bottom screen to equip/unequip your developed special weapon without pausing.
-  - **Fast Text, Lock-On Toggle, and First-Playthrough Cutscene Skip (`START`).**
+  - **Fast Text, Lock-On Toggle, Smooth Texture Filter (`TEX:CRSP`/`TEX:SMTH`), and First-Playthrough Cutscene Skip (`START`).**
+  - **Persistent Settings & Sleep-Mode Resilience:** All QoL toggles save automatically to `sdmc:/3ds/RockMan3DS/settings.cfg`, and closing the 3DS lid or tapping HOME cleanly pauses/resumes `ndsp` audio.
 - **Built-In Drop-In Mod Support:** Drop modded game files into `sdmc:/3ds/RockMan3DS/mods/` mirroring the disc structure (e.g., `mods/CDDATA/DAT/HEAD01.BIN`, `mods/CDDATA/XA/XA1806E.XA`, or `mods/ROCK_NEO.EXE`). Any file present in `mods/` automatically overrides the base disc file without modifying your original rip!
 
 ---

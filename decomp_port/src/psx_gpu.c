@@ -528,7 +528,8 @@ static int resolve_tex_slot(uint16_t tpage, uint16_t clut) {
         if (!C3D_TexInit(&e->tex, 256, 256, GPU_RGBA8)) {
             return -1;
         }
-        C3D_TexSetFilter(&e->tex, GPU_NEAREST, GPU_NEAREST);
+        GPU_TEXTURE_FILTER_PARAM flt = g_3ds_smooth_tex ? GPU_LINEAR : GPU_NEAREST;
+        C3D_TexSetFilter(&e->tex, flt, flt);
         C3D_TexSetWrap(&e->tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
         e->inited = 1;
     }
@@ -775,16 +776,20 @@ void DrawOTag(u_long *ot) {
                 r.h = (short)(words[4] >> 16);
                 MoveImage(&r, dx, dy);
             } else if (cmd == 0xE3) {
-                int ax0 = (int)(words[1] & 0x3FFu) - base_x;
+                int raw_x0 = (int)(words[1] & 0x3FFu);
+                if (raw_x0 >= 960) raw_x0 -= 1024; /* Support negative widescreen HUD clips (-64..-1) */
+                int ax0 = raw_x0 - base_x;
                 int ay0 = (int)((words[1] >> 10) & 0x1FFu) - base_y;
-                if (ax0 < 0) ax0 = 0;
+                if (ax0 < (g_3ds_widescreen ? -40 : 0)) ax0 = g_3ds_widescreen ? -40 : 0;
                 if (ay0 < 0) ay0 = 0;
                 g_clip_x = (int16_t)ax0;
                 g_clip_y = (int16_t)ay0;
                 if (len >= 2 && ((words[2] >> 24) == 0xE4)) {
-                    int ax1 = (int)(words[2] & 0x3FFu) - base_x + 1;
+                    int raw_x1 = (int)(words[2] & 0x3FFu);
+                    if (raw_x1 >= 960) raw_x1 -= 1024;
+                    int ax1 = raw_x1 - base_x + 1;
                     int ay1 = (int)((words[2] >> 10) & 0x1FFu) - base_y + 1;
-                    if (ax1 > 320) ax1 = 320;
+                    if (ax1 > (g_3ds_widescreen ? 360 : 320)) ax1 = g_3ds_widescreen ? 360 : 320;
                     if (ay1 > 240) ay1 = 240;
                     g_clip_w = (int16_t)(ax1 > ax0 ? ax1 - ax0 : 0);
                     g_clip_h = (int16_t)(ay1 > ay0 ? ay1 - ay0 : 0);
@@ -932,6 +937,16 @@ void DrawOTag(u_long *ot) {
         float slider = g_3ds_stereo_enabled ? osGet3DSliderState() : 0.0f;
         int num_eyes = (slider > 0.01f) ? 2 : 1;
 
+        /* Live update texture filter across cached VRAM pages when TEX:CRSP/SMTH toggles */
+        static int last_smooth_tex = -1;
+        if (last_smooth_tex != g_3ds_smooth_tex) {
+            last_smooth_tex = g_3ds_smooth_tex;
+            GPU_TEXTURE_FILTER_PARAM flt = g_3ds_smooth_tex ? GPU_LINEAR : GPU_NEAREST;
+            for (int i = 0; i < TEX_CACHE_SLOTS; i++) {
+                if (g_tex_cache[i].inited) C3D_TexSetFilter(&g_tex_cache[i].tex, flt, flt);
+            }
+        }
+
         for (int eye = 0; eye < num_eyes; eye++) {
             C3D_RenderTarget *tgt = (eye == 0) ? g_top_target : g_top_right;
             float eye_shift = (num_eyes == 1) ? 0.0f : ((eye == 0) ? -slider : slider);
@@ -1036,7 +1051,7 @@ void DrawOTag(u_long *ot) {
 
         C3D_FrameEnd(0);
 
-        if (g_dump_enabled && (g_frame_count == 640 || g_frame_count == 790 || g_frame_count == 840)) {
+        if (g_dump_enabled && (g_frame_count == 640 || g_frame_count == 750 || g_frame_count == 800)) {
             dump_top_fb_bmp(g_frame_count);
             if (g_frame_count == 640) dump_bot_fb_bmp(g_frame_count);
         }

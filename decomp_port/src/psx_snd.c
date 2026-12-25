@@ -85,6 +85,9 @@ typedef struct {
     int released;
     float vol_l;
     float vol_r;
+    float base_l;
+    float base_r;
+    float rel_decay;
     float env;
     uint32_t age;
 } NdspVoiceState;
@@ -419,6 +422,11 @@ static void seq_note_on(int slot_idx, int sub_idx, SeqTrack *t, int vab_id, int 
         g_voices[ch].seq_sub = sub_idx;
         g_voices[ch].midi_ch = mch;
         g_voices[ch].midi_note = note;
+        g_voices[ch].base_l = gain * (1.0f - pan * 0.5f);
+        g_voices[ch].base_r = gain * (0.5f + pan * 0.5f);
+        /* Derive smooth release decay per 60Hz tick from PS1 ADSR2 release rate (bits 0..4: 0=fast, 31=slow) */
+        int rr = tn->adsr2 & 0x1F;
+        g_voices[ch].rel_decay = (rr <= 6) ? 0.55f : (rr <= 12 ? 0.78f : (rr <= 18 ? 0.90f : 0.96f));
         start_ndsp_voice(ch, pcm, rate, vl, vr);
         g_stat_seq_notes++;
         break; /* Play primary matching tone */
@@ -717,8 +725,9 @@ void psx_snd_tick_60hz(void) {
             continue;
         }
         if (g_voices[ch].released) {
-            g_voices[ch].env *= 0.82f;
-            if (g_voices[ch].env < 0.015f) {
+            float d = (g_voices[ch].rel_decay > 0.1f && g_voices[ch].rel_decay < 0.995f) ? g_voices[ch].rel_decay : 0.82f;
+            g_voices[ch].env *= d;
+            if (g_voices[ch].env < 0.012f) {
                 ndspChnWaveBufClear(ch);
                 g_voices[ch].active = 0;
             } else {
@@ -782,6 +791,13 @@ void SsQuit(void) {
     }
 }
 
+void psx_snd_set_paused(int paused) {
+    if (!g_ndsp_ready) return;
+    for (int ch = 0; ch < 24; ch++) {
+        ndspChnSetPaused(ch, paused ? true : false);
+    }
+}
+
 void SsStart(void) {}
 void SsSetTableSize(char *table, short s_max, short t_max) { (void)table; (void)s_max; (void)t_max; }
 void SsSetTickMode(long tick_mode) { (void)tick_mode; }
@@ -790,6 +806,9 @@ void SsSetMVol(short voll, short volr) {
     g_mvol_r = (float)abs(volr) / 127.0f;
     if (g_mvol_l > 1.0f) g_mvol_l = 1.0f;
     if (g_mvol_r > 1.0f) g_mvol_r = 1.0f;
+    for (int ch = 0; ch < 23; ch++) {
+        if (g_voices[ch].active) apply_voice_mix(ch);
+    }
 }
 void SsSetRVol(short voll, short volr) { (void)voll; (void)volr; }
 char SsSetReservedVoice(char voices) { return voices; }
@@ -859,10 +878,23 @@ void SsSeqClose(short seq_access_num) {
     g_seqs[seq_access_num].in_use = 0;
 }
 
+static void refresh_seq_voice_vols(int slot, int sub, float vl, float vr) {
+    for (int ch = NDSP_SEQ_FIRST; ch < NDSP_SEQ_FIRST + NDSP_SEQ_COUNT; ch++) {
+        if (g_voices[ch].active && g_voices[ch].seq_slot == slot && g_voices[ch].seq_sub == sub) {
+            g_voices[ch].vol_l = g_voices[ch].base_l * vl;
+            g_voices[ch].vol_r = g_voices[ch].base_r * vr;
+            apply_voice_mix(ch);
+        }
+    }
+}
+
 void SsSeqSetVol(short seq_access_num, short voll, short volr) {
     if (seq_access_num < 0 || seq_access_num >= MAX_SEQ_SLOTS) return;
-    g_seqs[seq_access_num].sub[0].vol_l = (float)abs(voll) / 127.0f;
-    g_seqs[seq_access_num].sub[0].vol_r = (float)abs(volr) / 127.0f;
+    float vl = (float)abs(voll) / 127.0f;
+    float vr = (float)abs(volr) / 127.0f;
+    g_seqs[seq_access_num].sub[0].vol_l = vl;
+    g_seqs[seq_access_num].sub[0].vol_r = vr;
+    refresh_seq_voice_vols(seq_access_num, 0, vl, vr);
 }
 
 short SsSepOpen(u_long *addr, short vab_id, short seq_num) {
@@ -928,8 +960,11 @@ void SsSepClose(short sep_access_num) {
 void SsSepSetVol(short sep_access_num, short seq_num, short voll, short volr) {
     if (sep_access_num < 0 || sep_access_num >= MAX_SEQ_SLOTS) return;
     if (seq_num < 0 || seq_num >= g_seqs[sep_access_num].sub_count) return;
-    g_seqs[sep_access_num].sub[seq_num].vol_l = (float)abs(voll) / 127.0f;
-    g_seqs[sep_access_num].sub[seq_num].vol_r = (float)abs(volr) / 127.0f;
+    float vl = (float)abs(voll) / 127.0f;
+    float vr = (float)abs(volr) / 127.0f;
+    g_seqs[sep_access_num].sub[seq_num].vol_l = vl;
+    g_seqs[sep_access_num].sub[seq_num].vol_r = vr;
+    refresh_seq_voice_vols(sep_access_num, seq_num, vl, vr);
 }
 
 short SsIsEos(short access_num, short seq_num) {

@@ -209,6 +209,8 @@ void psx_pad_poll(void) {
         else if (fr >= 735 && fr <= 755) psx |= PAD_UP;
         else if (fr == 765) g_3ds_data_save_req = 1; /* Trigger DATA ANYWHERE right in hallway! */
         else if (fr >= 810 && fr <= 815) psx |= PAD_CROSS; /* Select Memory Card 1 */
+        else if (fr >= 870 && fr <= 875) psx |= PAD_CROSS; /* Select Save Slot 1 */
+        else if (fr >= 910 && fr <= 915) psx |= PAD_CROSS; /* Confirm Save! */
     } else if (g_autopress_mode >= 1) {
         uint32_t fr = psx_gpu_frame_count();
         if (fr >= 155 && fr <= 165) {

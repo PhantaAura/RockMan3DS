@@ -432,9 +432,9 @@ MATRIX *RotMatrix(SVECTOR *r, MATRIX *m) {
     make_rx(r->vx, &rx);
     make_ry(r->vy, &ry);
     make_rz(r->vz, &rz);
-    /* PsyQ RotMatrix = Rz * Ry * Rx */
-    mat_mul(&rz, &ry, &tmp);
-    mat_mul(&tmp, &rx, m);
+    /* Exact Sony PsyQ libgte RotMatrix = Rx * Ry * Rz (verified against Pl_joint_mtx_set / PS1 pose) */
+    mat_mul(&rx, &ry, &tmp);
+    mat_mul(&tmp, &rz, m);
     return m;
 }
 
@@ -443,9 +443,9 @@ MATRIX *RotMatrixYXZ(SVECTOR *r, MATRIX *m) {
     make_rx(r->vx, &rx);
     make_ry(r->vy, &ry);
     make_rz(r->vz, &rz);
-    /* PsyQ RotMatrixYXZ = Rz * Rx * Ry */
-    mat_mul(&rz, &rx, &tmp);
-    mat_mul(&tmp, &ry, m);
+    /* Exact Sony PsyQ libgte RotMatrixYXZ = Ry * Rx * Rz (verified against code_80037FB4 camera) */
+    mat_mul(&ry, &rx, &tmp);
+    mat_mul(&tmp, &rz, m);
     return m;
 }
 

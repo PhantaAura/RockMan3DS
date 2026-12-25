@@ -353,13 +353,29 @@ def main():
             make_default_banner_png(banner_img)
         audio_wav = os.path.join(port_dir, "assets", "banner.wav")
         if not os.path.exists(audio_wav):
-            import struct
-            audio_wav = os.path.join(args.out_dir, "silent_banner.wav")
-            ns = 5512
+            # Original 1.6s retro-synth Home Menu startup chime (bright rising chord sparkle)
+            import math, struct
+            audio_wav = os.path.join(args.out_dir, "chime_banner.wav")
+            sr = 22050
+            ns = int(sr * 1.6)
+            notes = [(0.00, 523.25), (0.11, 659.25), (0.22, 783.99), (0.34, 1046.50)]
+            pcm = bytearray()
+            for i in range(ns):
+                t = i / sr
+                acc = 0.0
+                for t0, freq in notes:
+                    if t >= t0:
+                        dt = t - t0
+                        env = min(1.0, dt / 0.015) * math.exp(-dt * 2.6)
+                        acc += env * (0.65 * math.sin(2.0 * math.pi * freq * dt) +
+                                      0.25 * math.sin(4.0 * math.pi * freq * dt) +
+                                      0.10 * math.sin(6.0 * math.pi * freq * dt))
+                val = max(-32767, min(32767, int(acc * 7500.0)))
+                pcm.extend(struct.pack("<h", val))
             with open(audio_wav, "wb") as wf:
-                wf.write(b"RIFF" + struct.pack("<I", 36 + ns * 2) + b"WAVEfmt " +
-                         struct.pack("<IHHIIHH", 16, 1, 1, 22050, 44100, 2, 16) +
-                         b"data" + struct.pack("<I", ns * 2) + (b"\x00" * (ns * 2)))
+                wf.write(b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt " +
+                         struct.pack("<IHHIIHH", 16, 1, 1, sr, sr * 2, 2, 16) +
+                         b"data" + struct.pack("<I", len(pcm)) + bytes(pcm))
         run_checked(["bannertool", "makebanner", "-i", banner_img, "-a", audio_wav, "-o", banner_bin], "bannertool")
         run_checked([
             "makerom", "-f", "cia", "-target", "t", "-exefslogo",

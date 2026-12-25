@@ -56,6 +56,10 @@ RE_WIDE_MID_GE = re.compile(r'\(uint32\)\(\(\(sint16\)x1 \+ \(sint16\)x2\) >> 1\
 RE_WIDE_TILE_LOOP = re.compile(r'x\s*=\s*-\(sint16\)\(u\s*-\s*\(u\s*/\s*32\)\s*\*\s*32\)\s*;\s*for\s*\(\s*;\s*x\s*<\s*0x140\s*;\s*x\s*\+=\s*0x20\s*\)')
 # 3DS QoL: Fast Text (instant reveal on non-voiced dialogue when g_3ds_fast_text is enabled)
 RE_FAST_TEXT = re.compile(r'if\s*\(\s*!\s*\(\s*wp->flags_0\s*&\s*0x08000000\s*\)\s*&&\s*\(\s*wp->btn_held_B8\s*&\s*0x1000\s*\)\s*&&\s*!\s*\(\s*wp->flags_0\s*&\s*0x40000\s*\)\s*\)\s*\{\s*wp->timer_4\s*=\s*wp->unk_3F\s*>>\s*1\s*;\s*\}')
+# Native 400x240 widescreen corner HUD anchoring (Life Gauge, Weapon Gauge, Minimap Radar in code_8005C258.c)
+RE_HUD_LIFE_X = re.compile(r'\bx\s*=\s*8\s*;\s*y\s*=\s*136\s*;')
+RE_HUD_WPN_X  = re.compile(r'\bx\s*=\s*280\s*;\s*y\s*=\s*190\s*;')
+RE_HUD_MAP_X  = re.compile(r'\bD_80098014\s*=\s*8\s*;\s*D_80098018\s*=\s*0x60\s*;')
 
 
 def rewrite_psx_literals(src_text):
@@ -104,6 +108,9 @@ def rewrite_psx_literals(src_text):
         'else if (!(wp->flags_0 & 0x08000000) && (wp->btn_held_B8 & 0x1000) && !(wp->flags_0 & 0x40000)) { wp->timer_4 = wp->unk_3F >> 1; }',
         out
     )
+    out = RE_HUD_LIFE_X.sub('x = g_3ds_widescreen ? -30 : 8; y = 136;', out)
+    out = RE_HUD_WPN_X.sub('x = g_3ds_widescreen ? 318 : 280; y = 190;', out)
+    out = RE_HUD_MAP_X.sub('D_80098014 = g_3ds_widescreen ? -30 : 8; D_80098018 = 0x60;', out)
     return out
 
 

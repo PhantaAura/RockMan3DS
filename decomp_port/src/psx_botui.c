@@ -23,9 +23,43 @@ int g_3ds_modern_move    = 1;
 int g_3ds_fast_text      = 1;
 int g_3ds_lockon_toggle  = 0;
 int g_3ds_lockon_latched = 0;
+int g_3ds_smooth_tex     = 0;
 int g_3ds_show_log       = 0;
 int g_3ds_data_save_req  = 0;
 int g_3ds_swap_arm_req   = 0;
+
+static const char *kSettingsPath = "sdmc:/3ds/RockMan3DS/settings.cfg";
+
+void psx_settings_load(void) {
+    FILE *f = fopen(kSettingsPath, "r");
+    if (!f) return;
+    char key[32];
+    int val = 0;
+    while (fscanf(f, "%31[^=]=%d\n", key, &val) == 2) {
+        if (strcmp(key, "widescreen") == 0) g_3ds_widescreen = val ? 1 : 0;
+        else if (strcmp(key, "stereo") == 0) g_3ds_stereo_enabled = val ? 1 : 0;
+        else if (strcmp(key, "modern_move") == 0) g_3ds_modern_move = val ? 1 : 0;
+        else if (strcmp(key, "fast_text") == 0) g_3ds_fast_text = val ? 1 : 0;
+        else if (strcmp(key, "lockon_toggle") == 0) g_3ds_lockon_toggle = val ? 1 : 0;
+        else if (strcmp(key, "smooth_tex") == 0) g_3ds_smooth_tex = val ? 1 : 0;
+    }
+    fclose(f);
+    psx_logf("Loaded settings: wide=%d 3d=%d move=%d txt=%d lck=%d tex=%d",
+             g_3ds_widescreen, g_3ds_stereo_enabled, g_3ds_modern_move,
+             g_3ds_fast_text, g_3ds_lockon_toggle, g_3ds_smooth_tex);
+}
+
+void psx_settings_save(void) {
+    FILE *f = fopen(kSettingsPath, "w");
+    if (!f) return;
+    fprintf(f, "widescreen=%d\n", g_3ds_widescreen);
+    fprintf(f, "stereo=%d\n", g_3ds_stereo_enabled);
+    fprintf(f, "modern_move=%d\n", g_3ds_modern_move);
+    fprintf(f, "fast_text=%d\n", g_3ds_fast_text);
+    fprintf(f, "lockon_toggle=%d\n", g_3ds_lockon_toggle);
+    fprintf(f, "smooth_tex=%d\n", g_3ds_smooth_tex);
+    fclose(f);
+}
 
 /* Ring buffer for optional bottom-screen debug log overlay */
 #define LOG_RING_LINES 24
@@ -177,6 +211,7 @@ static void build_font_texture(void) {
 }
 
 void psx_botui_init(shaderProgram_s *prog, int u_proj, int u_eye) {
+    psx_settings_load();
     g_bot_prog = prog;
     g_bot_u_proj = u_proj;
     g_bot_u_eye = u_eye;
@@ -345,7 +380,8 @@ enum {
     BTN_SWAP_ARM  = 9,
     BTN_FAST_TXT  = 10,
     BTN_LOCK_TGL  = 11,
-    BTN_COUNT     = 12
+    BTN_SMOOTH    = 12,
+    BTN_COUNT     = 13
 };
 
 typedef struct { int x, y, w, h; } UiRect;
@@ -360,8 +396,9 @@ static const UiRect kBtns[BTN_COUNT] = {
     { 240, 184,  72, 34 }, /* BTN_3D        */
     { 272,   6,  42, 18 }, /* BTN_LOG       */
     {  14,  63, 178, 15 }, /* BTN_SWAP_ARM  */
-    { 126,  79,  88, 14 }, /* BTN_FAST_TXT  */
-    { 220,  79,  86, 14 }, /* BTN_LOCK_TGL  */
+    {  90,  79,  70, 14 }, /* BTN_FAST_TXT  */
+    { 164,  79,  70, 14 }, /* BTN_LOCK_TGL  */
+    { 238,  79,  68, 14 }, /* BTN_SMOOTH    */
 };
 
 static int hit_button(int tx, int ty) {
@@ -404,10 +441,10 @@ uint16_t psx_botui_handle_touch(int held, int down, int tx, int ty) {
             psx |= PAD_SELECT;
             break;
         case BTN_WIDE:
-            if (down) g_3ds_widescreen = !g_3ds_widescreen;
+            if (down) { g_3ds_widescreen = !g_3ds_widescreen; psx_settings_save(); }
             break;
         case BTN_CTRL:
-            if (down) g_3ds_modern_move = !g_3ds_modern_move;
+            if (down) { g_3ds_modern_move = !g_3ds_modern_move; psx_settings_save(); }
             break;
         case BTN_L2:
             psx |= PAD_L2;
@@ -419,7 +456,7 @@ uint16_t psx_botui_handle_touch(int held, int down, int tx, int ty) {
             psx |= PAD_START;
             break;
         case BTN_3D:
-            if (down) g_3ds_stereo_enabled = !g_3ds_stereo_enabled;
+            if (down) { g_3ds_stereo_enabled = !g_3ds_stereo_enabled; psx_settings_save(); }
             break;
         case BTN_LOG:
             if (down) g_3ds_show_log = 1;
@@ -428,13 +465,17 @@ uint16_t psx_botui_handle_touch(int held, int down, int tx, int ty) {
             if (down && can_call_data_now()) g_3ds_swap_arm_req = 1;
             break;
         case BTN_FAST_TXT:
-            if (down) g_3ds_fast_text = !g_3ds_fast_text;
+            if (down) { g_3ds_fast_text = !g_3ds_fast_text; psx_settings_save(); }
             break;
         case BTN_LOCK_TGL:
             if (down) {
                 g_3ds_lockon_toggle = !g_3ds_lockon_toggle;
                 g_3ds_lockon_latched = 0;
+                psx_settings_save();
             }
+            break;
+        case BTN_SMOOTH:
+            if (down) { g_3ds_smooth_tex = !g_3ds_smooth_tex; psx_settings_save(); }
             break;
         default:
             break;
@@ -546,27 +587,35 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
         snprintf(z_txt, sizeof(z_txt), "Z %ld", (long)Game_work.money);
         draw_text(204, 67, 1.0f, z_txt, 255, 215, 72);
 
-        char sub_txt[24];
-        snprintf(sub_txt, sizeof(sub_txt), "CANTEEN:%u", (unsigned)Game_work.unk07C);
+        char sub_txt[20];
+        snprintf(sub_txt, sizeof(sub_txt), "CNTN:%u", (unsigned)Game_work.unk07C);
         draw_text(18, 82, 1.0f, sub_txt, 145, 185, 225);
 
-        /* Compact QoL Toggle Pills: FAST TEXT & LOCK-ON TOGGLE */
-        draw_bevel_panel(126, 79, 88, 14,
+        /* Compact QoL Toggle Pills: FAST TEXT, LOCK-ON TOGGLE, TEXTURE FILTER */
+        draw_bevel_panel(90, 79, 70, 14,
                          g_3ds_fast_text ? 22 : 24, g_3ds_fast_text ? 90 : 40, g_3ds_fast_text ? 132 : 76,
                          12, 34, 62,
                          g_3ds_fast_text ? 96 : 86, g_3ds_fast_text ? 238 : 138, g_3ds_fast_text ? 210 : 185,
                          g_pressed_btn == BTN_FAST_TXT);
-        draw_text_centered(170, 82, 1.0f, g_3ds_fast_text ? "TXT:FAST" : "TXT:NORM",
+        draw_text_centered(125, 82, 1.0f, g_3ds_fast_text ? "TXT:FAST" : "TXT:NORM",
                            g_3ds_fast_text ? 150 : 195, 255, g_3ds_fast_text ? 215 : 225);
 
-        draw_bevel_panel(220, 79, 86, 14,
+        draw_bevel_panel(164, 79, 70, 14,
                          g_3ds_lockon_toggle ? 22 : 24, g_3ds_lockon_toggle ? 90 : 40, g_3ds_lockon_toggle ? 132 : 76,
                          12, 34, 62,
                          g_3ds_lockon_toggle ? 96 : 86, g_3ds_lockon_toggle ? 238 : 138, g_3ds_lockon_toggle ? 210 : 185,
                          g_pressed_btn == BTN_LOCK_TGL);
-        draw_text_centered(263, 82, 1.0f,
+        draw_text_centered(199, 82, 1.0f,
                            g_3ds_lockon_toggle ? (g_3ds_lockon_latched ? "LCK:ON*" : "LCK:TGL") : "LCK:HLD",
                            g_3ds_lockon_latched ? 255 : 195, g_3ds_lockon_toggle ? 255 : 225, g_3ds_lockon_latched ? 120 : 225);
+
+        draw_bevel_panel(238, 79, 68, 14,
+                         g_3ds_smooth_tex ? 22 : 24, g_3ds_smooth_tex ? 90 : 40, g_3ds_smooth_tex ? 132 : 76,
+                         12, 34, 62,
+                         g_3ds_smooth_tex ? 96 : 86, g_3ds_smooth_tex ? 238 : 138, g_3ds_smooth_tex ? 210 : 185,
+                         g_pressed_btn == BTN_SMOOTH);
+        draw_text_centered(272, 82, 1.0f, g_3ds_smooth_tex ? "TEX:SMTH" : "TEX:CRSP",
+                           g_3ds_smooth_tex ? 150 : 195, 255, g_3ds_smooth_tex ? 215 : 225);
 
         /* 4. Primary Action Buttons */
         int data_ok = can_call_data_now();
