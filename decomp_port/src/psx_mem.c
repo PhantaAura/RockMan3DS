@@ -1,3 +1,4 @@
+#include <3ds.h>
 #include "psx_mem.h"
 #include "game.h"
 #include <stdio.h>
@@ -53,10 +54,12 @@ void *psx_translate_ptr(uint32_t psx_addr) {
 
 static void unported_overlay_stub(void) {
     static int logged = 0;
-    if (logged < 8) {
+    if (logged < 16) {
         logged++;
-        psx_logf("STUB: unported overlay func called (stage=%u area=%u)",
-                 (unsigned)Game_work.stage_no, (unsigned)Game_work.area_no);
+        psx_logf("ERR: unresolved overlay func called (stage=%u area=%u r0=%u r1=%u linearFree=%u KB)",
+                 (unsigned)Game_work.stage_no, (unsigned)Game_work.area_no,
+                 (unsigned)Game_work.routine_0, (unsigned)Game_work.routine_1,
+                 (unsigned)(linearSpaceFree() / 1024u));
     }
 }
 
@@ -192,10 +195,12 @@ static void psx_overlay_bootstrap_trampoline(void) {
     /* 2. Patch ROCK_NEO's dispatch tables for this stage */
     if (stage_no >= 0 && stage_no < 31) {
         void *f_upd = bsearch_reloc(ovl->func_map, ovl->func_map_count, g_orig_88fa8[stage_no]);
+        if (!f_upd) psx_logf("WARN: missing stage %d update func 0x%08X", stage_no, (unsigned)g_orig_88fa8[stage_no]);
         uint32_t w_upd = (uint32_t)(uintptr_t)(f_upd ? f_upd : (void *)&unported_overlay_stub);
         memcpy(g_psx_ram + (0x088FA8u + (uint32_t)stage_no * 4u), &w_upd, 4);
 
         void *f_init = bsearch_reloc(ovl->func_map, ovl->func_map_count, g_orig_89790[stage_no]);
+        if (!f_init) psx_logf("WARN: missing stage %d init func 0x%08X", stage_no, (unsigned)g_orig_89790[stage_no]);
         uint32_t w_init = (uint32_t)(uintptr_t)(f_init ? f_init : (void *)&unported_overlay_stub);
         memcpy(g_psx_ram + (0x089790u + (uint32_t)stage_no * 4u), &w_init, 4);
     }
@@ -211,9 +216,9 @@ static void psx_overlay_bootstrap_trampoline(void) {
         }
     }
 
-    psx_logf("OVL activate %s (stage=%d): fn=%u cvar=%u ram=%u scenes=%u",
-             ovl->name, stage_no, (unsigned)fn_relocs, (unsigned)cvar_relocs,
-             (unsigned)ram_relocs, (unsigned)scene_patched);
+    psx_logf("OVL activate %s (stage=%d area=%u): fn=%u cvar=%u ram=%u scenes=%u linearFree=%u KB",
+             ovl->name, stage_no, (unsigned)Game_work.area_no, (unsigned)fn_relocs, (unsigned)cvar_relocs,
+             (unsigned)ram_relocs, (unsigned)scene_patched, (unsigned)(linearSpaceFree() / 1024u));
 
     /* 3. Call the overlay's real slot-table installer (D_80089714[stage_no]) */
     if (stage_no >= 0 && stage_no < 31) {
@@ -362,14 +367,20 @@ bool psx_mem_load_rock_neo(const char *exe_path, PsxRelocStats *stats_out) {
     uint32_t t_addr = 0, t_size = 0;
     memcpy(&t_addr, hdr + 0x18, 4);
     memcpy(&t_size, hdr + 0x1C, 4);
-    if (t_addr < 0x80010000u || (t_addr & 0x001FFFFFu) + t_size > sizeof(g_psx_ram)) {
-        psx_logf("ERR: invalid EXE load range 0x%08X size 0x%X", t_addr, t_size);
+    uint32_t t_off = t_addr & 0x001FFFFFu;
+    if (t_addr < 0x80010000u || t_addr >= 0x80200000u ||
+        t_size == 0 || t_size > sizeof(g_psx_ram) || t_off > sizeof(g_psx_ram) - t_size) {
+        psx_logf("ERR: invalid EXE load range 0x%08X size 0x%X", (unsigned)t_addr, (unsigned)t_size);
         fclose(f);
         return false;
     }
 
-    size_t got = fread(g_psx_ram + (t_addr & 0x001FFFFFu), 1, t_size, f);
+    size_t got = fread(g_psx_ram + t_off, 1, t_size, f);
     fclose(f);
+    if (got != (size_t)t_size) {
+        psx_logf("ERR: truncated ROCK_NEO.EXE (read %u of %u B)", (unsigned)got, (unsigned)t_size);
+        return false;
+    }
     st.bytes_loaded = (uint32_t)got;
 
     /* Snapshot the original PS1 overlay dispatch tables before relocating */

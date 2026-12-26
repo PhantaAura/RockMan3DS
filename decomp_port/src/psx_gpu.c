@@ -17,6 +17,13 @@ extern void SsQuit(void);
 extern u_long D_800A4D40[2][0x1000];
 extern u_long D_8009BF88[2][0x200];
 extern u_long D_8009AE48[2][0x200];
+extern char __end__[];
+
+static inline int is_valid_ot_ptr(uintptr_t p) {
+    /* Every valid PS1 OT node / primitive lives 4-byte aligned in ELF static RAM or g_psx_ram */
+    uintptr_t hi = (uintptr_t)__end__;
+    return ((p & 3u) == 0u) && (p >= 0x00100000u) && (p + 8u <= hi);
+}
 
 #define DISPLAY_TRANSFER_FLAGS \
     (GX_TRANSFER_FLIP_VERT(0) | GX_TRANSFER_OUT_TILED(0) | GX_TRANSFER_RAW_COPY(0) | \
@@ -95,6 +102,7 @@ static C3D_Mtx g_proj_mtx;
 static PsxVert *g_vbo = NULL;
 static DrawBatch g_batches[MAX_PSX_BATCHES];
 static TexCacheEntry g_tex_cache[TEX_CACHE_SLOTS];
+static int g_tex_slot_cap = TEX_CACHE_SLOTS;
 
 /* Precomputed 8x8 Morton offsets (morton3(x, y)) */
 static uint8_t g_morton8[8][8];
@@ -112,13 +120,14 @@ static void init_morton_table(void) {
     }
 }
 
-void psx_gpu_init_3ds(void) {
+bool psx_gpu_init_3ds(void) {
     memset(g_vram, 0, sizeof(g_vram));
     memset(g_page_gen, 0, sizeof(g_page_gen));
     memset(g_page_last_ymask, 0, sizeof(g_page_last_ymask));
     memset(g_clut_gen, 0, sizeof(g_clut_gen));
     memset(g_tex_cache, 0, sizeof(g_tex_cache));
     memset(g_tex_hash, -1, sizeof(g_tex_hash));
+    g_tex_slot_cap = TEX_CACHE_SLOTS;
     g_last_vblank_tick = svcGetSystemTick();
     g_fps_window_tick = g_last_vblank_tick;
     init_morton_table();
@@ -127,16 +136,16 @@ void psx_gpu_init_3ds(void) {
     if (f) { g_dump_enabled = 1; fclose(f); }
 
     if (!C3D_Init(C3D_DEFAULT_CMDBUF_SIZE)) {
-        psx_logf("ERROR: C3D_Init failed!");
-        return;
+        psx_logf("ERR: C3D_Init failed (linearFree=%u KB)!", (unsigned)(linearSpaceFree() / 1024u));
+        return false;
     }
 
     g_top_target = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
     g_top_right  = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
     g_bot_target = C3D_RenderTargetCreate(240, 320, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
     if (!g_top_target || !g_top_right || !g_bot_target) {
-        psx_logf("ERROR: C3D_RenderTargetCreate failed!");
-        return;
+        psx_logf("ERR: C3D_RenderTargetCreate failed (linearFree=%u KB)!", (unsigned)(linearSpaceFree() / 1024u));
+        return false;
     }
     C3D_RenderTargetSetOutput(g_top_target, GFX_TOP, GFX_LEFT, DISPLAY_TRANSFER_FLAGS);
     C3D_RenderTargetSetOutput(g_top_right,  GFX_TOP, GFX_RIGHT, DISPLAY_TRANSFER_FLAGS);
@@ -153,15 +162,16 @@ void psx_gpu_init_3ds(void) {
 
     g_vbo = (PsxVert *)linearAlloc(MAX_PSX_VERTS * sizeof(PsxVert));
     if (!g_vbo) {
-        psx_logf("ERROR: linearAlloc VBO failed!");
-        return;
+        psx_logf("ERR: linearAlloc VBO failed (linearFree=%u KB)!", (unsigned)(linearSpaceFree() / 1024u));
+        return false;
     }
 
     psx_botui_init(&g_shader_prog, g_u_proj, g_u_eye);
 
     g_c3d_ready = 1;
-    psx_logf("citro3d PICA200 GPU initialized (400x240 3D top + 320x240 bot UI, %d tex slots)",
-             TEX_CACHE_SLOTS);
+    psx_logf("citro3d PICA200 GPU initialized (400x240 3D top + 320x240 bot UI, %d tex slots, linearFree=%u KB)",
+             g_tex_slot_cap, (unsigned)(linearSpaceFree() / 1024u));
+    return true;
 }
 
 void psx_gpu_shutdown_3ds(void) {
@@ -606,7 +616,7 @@ static int resolve_tex_slot(uint16_t tpage, uint16_t clut) {
     int lru_idx = 0;
     uint32_t lru_frame = 0xFFFFFFFFu;
 
-    for (int i = 0; i < TEX_CACHE_SLOTS; i++) {
+    for (int i = 0; i < g_tex_slot_cap; i++) {
         TexCacheEntry *e = &g_tex_cache[i];
         if (e->valid && e->key == key) {
             e->last_frame = g_frame_count;
@@ -615,7 +625,7 @@ static int resolve_tex_slot(uint16_t tpage, uint16_t clut) {
             return i;
         }
         if (!e->valid && free_idx < 0) free_idx = i;
-        if (e->last_frame < lru_frame) {
+        if (e->inited && e->last_frame < lru_frame) {
             lru_frame = e->last_frame;
             lru_idx = i;
         }
@@ -625,12 +635,23 @@ static int resolve_tex_slot(uint16_t tpage, uint16_t clut) {
     TexCacheEntry *e = &g_tex_cache[slot];
     if (!e->inited) {
         if (!C3D_TexInit(&e->tex, 256, 256, GPU_RGBA8)) {
-            return -1;
+            /* Graceful Old 3DS linear RAM pressure fallback: cap cache & recycle LRU slot! */
+            if (slot > 0) {
+                g_tex_slot_cap = slot;
+                psx_logf("WARN: Old 3DS linear RAM cap reached; recycling %d tex slots (linearFree=%u KB)",
+                         g_tex_slot_cap, (unsigned)(linearSpaceFree() / 1024u));
+                slot = lru_idx;
+                e = &g_tex_cache[slot];
+                if (!e->inited) return -1;
+            } else {
+                return -1;
+            }
+        } else {
+            GPU_TEXTURE_FILTER_PARAM flt = g_3ds_smooth_tex ? GPU_LINEAR : GPU_NEAREST;
+            C3D_TexSetFilter(&e->tex, flt, flt);
+            C3D_TexSetWrap(&e->tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+            e->inited = 1;
         }
-        GPU_TEXTURE_FILTER_PARAM flt = g_3ds_smooth_tex ? GPU_LINEAR : GPU_NEAREST;
-        C3D_TexSetFilter(&e->tex, flt, flt);
-        C3D_TexSetWrap(&e->tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
-        e->inited = 1;
     }
     e->key = key;
     e->page_gen = pgen;
@@ -843,9 +864,23 @@ void DrawOTag(u_long *ot) {
 
     while (cur != 0x00FFFFFFu && cur != 0 && guard < 65536) {
         guard++;
+        if (!is_valid_ot_ptr(cur)) {
+            static int bad_ot_logs = 0;
+            if (bad_ot_logs < 8) {
+                bad_ot_logs++;
+                psx_logf("ERR: invalid OT ptr 0x%08X at frame %u guard=%u (aborted OT safely)",
+                         (unsigned)cur, (unsigned)g_frame_count, (unsigned)guard);
+            }
+            break;
+        }
         const P_TAG *tag = (const P_TAG *)cur;
         uint32_t len = tag->len;
         uint32_t next = tag->addr;
+        if (len > 0 && (cur + (len + 1u) * 4u > (uintptr_t)__end__)) {
+            psx_logf("ERR: OT prim len=%u overflows RAM at 0x%08X (skipped)", (unsigned)len, (unsigned)cur);
+            cur = next;
+            continue;
+        }
         if (len == 0) {
             if (cur >= ot3d_0 && cur < ot3d_end) {
                 uint32_t ot_z = (uint32_t)(((cur >= ot3d_1) ? (cur - ot3d_1) : (cur - ot3d_0)) >> 2);

@@ -6,7 +6,7 @@
     "url": "https://phantaaura.github.io/RockMan3DS/unistore/rockman3ds.unistore",
     "file": "rockman3ds.unistore",
     "version": 3,
-    "revision": 1
+    "revision": 2
   },
   "storeContent": [
     {
@@ -16,10 +16,10 @@
         "version": "v1.1.0",
         "category": ["Games", "Ports"],
         "console": ["3DS"],
-        "description": "Native ARM32 3DS port of Mega Man Legends (PS1 USA SLUS-00603). Locked 30fps on Old 3DS & New 3DS, 400x240 widescreen, Stereo 3D, 24-ch ndsp audio, custom Settings/Controls UI, Gyro aim, and Mod Loader. Requires your own disc files in sdmc:/3ds/RockMan3DS/.",
+        "description": "Native ARM32 3DS port of Mega Man Legends (PS1 USA SLUS-00603). N3DS 804MHz+L2 & O3DS support, 400x240 widescreen, real Stereo 3D, 3D Flutter HOME banner, KH-style touch-swipe free-orbit camera, async 24-ch ndsp audio, Settings/Controls UI, Gyro aim, Data Anywhere, and Mod Loader. Requires your own disc files in sdmc:/3ds/RockMan3DS/.",
         "license": "MIT",
         "icon_index": -1,
-        "releasenotes": "v1.1.0: Native tabbed Settings & Customizable Controls UI, Dark/Dim/Off bottom-screen modes, 3DS Gyroscope Aiming (L2 Look), Universal-Updater UniStore, and upgraded clean-room Home Menu banner + chime."
+        "releasenotes": "v1.1.0: 3D Flutter HOME Menu banner (anchored Stereo 3D logo + mic-blow spin), N3DS 804MHz+L2 & GPU/GTE/async-XA overhaul, real Stereo 3D depth, KH 358/2 Days touch-swipe free-orbit camera, collision & Data Anywhere fixes, Settings/Dark/Dim UI, and Gyro aim."
       },
       "Install RockMan3DS.cia": [
         {

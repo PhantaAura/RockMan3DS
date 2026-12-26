@@ -4,7 +4,7 @@ A native ARM32 Nintendo 3DS / Old 3DS XL port of *Mega Man Legends* (PlayStation
 
 > **BYOG (Bring Your Own Game):** This repository contains **zero** copyrighted Capcom code, binaries, models, textures, audio, or disc files. You must supply your own legal copy of *Mega Man Legends (USA)* (`SLUS-00603`) to build and extract game data.
 >
-> **Easy In-Browser Installer & FBI QR Code:** **[https://phantaaura.github.io/RockMan3DS/](https://phantaaura.github.io/RockMan3DS/)** — drop your own legal `.bin` dump in your browser (100% client-side, nothing uploaded) to extract your `3ds/RockMan3DS/` SD folder and scan the FBI QR code to install!
+> **Easy In-Browser Installer & FBI QR Code:** **[https://phantaaura.github.io/RockMan3DS/](https://phantaaura.github.io/RockMan3DS/)** — drop your own legal `.chd` (`cdlz`/`cdzl`/`cdzs` Zstd), `.bin` (Mode2/2352), or `.iso` dump in your browser (100% client-side, nothing uploaded) to extract your `3ds/RockMan3DS/` SD folder and scan the FBI QR code to install!
 
 ---
 
@@ -13,7 +13,7 @@ A native ARM32 Nintendo 3DS / Old 3DS XL port of *Mega Man Legends* (PlayStation
 - **Project Lead, Direction & QA:** [PhantaAura](https://github.com/PhantaAura) — port design, visual/accuracy QA, bug catches, and testing.
 - **Matching PS1 Decompilation:** Built on top of **[MegaManLegendsDecomp](https://github.com/rickdgray/MegaManLegendsDecomp)** by **rickdgray** and contributors (MIT License). All 7,048 functions across `ROCK_NEO.EXE`, all 31 stage overlays (`r3_st00`–`r3_st1e`), `r3_sup`, and all 12 special weapon overlays (`r3_shl02`–`r3_shl0d`) come directly from their extraordinary decompilation work.
 - **3DS Homebrew Toolchain:** [devkitPro](https://devkitpro.org/) (`devkitARM`, `libctru`, `citro3d`, `picasso`, `3dsxtool`, `smdhtool`), `bannertool`, `makerom`, FBI, and Universal-Updater.
-- **AI Transparency Disclosure:** AI coding assistants (Google Antigravity / Gemini, with earlier archived hand-port experiments assisted by Claude) were used heavily to author and debug the 3DS hardware shim layer (`citro3d` PICA200 GPU backend, GTE math, 24-channel `ndsp` audio/XA/SEQ engine, hardware bottom-screen UI, build scripts, and client-side web extractor), under active human direction, review, and live verification. **Zero AI-generated game art or copyrighted Capcom assets** are included — all public release icons, banners, startup jingle audio, and website graphics are clean-room procedural code/CSS/SVG.
+- **AI Transparency Disclosure:** AI coding assistants (Google Antigravity / Gemini, with earlier archived hand-port experiments assisted by Claude) were used heavily to author and debug the 3DS hardware shim layer (`citro3d` PICA200 GPU backend, GTE math, 24-channel `ndsp` audio/XA/SEQ engine, hardware bottom-screen UI, build scripts, and client-side web extractor), under active human direction, review, and real-hardware 3DS verification. **Zero AI-generated game art** is used anywhere, and the **source repository & web builder contain zero copyrighted Capcom files** (all fallback icons/banners, startup jingle audio, and website graphics are clean-room procedural code/CSS/SVG).
 - **Universal-Updater Auto-Updates:** Scan the UniStore QR code at **[https://phantaaura.github.io/RockMan3DS/](https://phantaaura.github.io/RockMan3DS/)** or add `https://phantaaura.github.io/RockMan3DS/unistore/rockman3ds.unistore`.
 - *Mega Man Legends* / *Rockman DASH* is © Capcom. This project is an independent fan preservation/porting effort with no affiliation with Capcom.
 
@@ -21,15 +21,17 @@ A native ARM32 Nintendo 3DS / Old 3DS XL port of *Mega Man Legends* (PlayStation
 
 ## Features
 
-- **100% Native Game Code:** All 44 overlays (31 stages + Support Car/Shop + 12 Special Weapons) + `ROCK_NEO.EXE` compiled natively to 3DS ARM32 (`~5.5 MB` static RAM — Old 3DS & Old 3DS XL friendly!).
-- **Hardware PICA200 GPU (`citro3d`):** Batched rendering, Morton-tiled 48-slot VRAM/CLUT texture cache, exact PS1 STP transparency & ABR blending, and GTE lighting/fog.
-- **Native 400×240 Widescreen** (live toggleable to original 4:3 anytime, with unstretched centered 2D HUD & widened 2D/3D backdrops).
-- **Hardware Stereoscopic 3D:** Real 3DS 3D depth slider support using per-Ordering-Table-depth hardware vertex-shader parallax (with 2D HUD locked cleanly at screen depth).
-- **Real 24-Channel 3DS `ndsp` Audio:** PS1 4-bit SPU ADPCM VAB/VAG SFX, 14-channel `.SEQ`/`.SEP` MIDI BGM synth, and real-time CD-XA ADPCM voice acting & stereo music streaming.
-- **Custom Mega Man Legends Bottom-Screen UI:** Hardware-rendered *Flutter Tactical Link* panel with live segmented Life Gauge, Special Weapon readout, Zenny, Canteen count, location name, and touch shortcuts.
+- **100% Native Game Code:** All 44 overlays (31 stages + Support Car/Shop + 12 Special Weapons) + `ROCK_NEO.EXE` compiled natively to 3DS ARM32 (`-O2`/`-O3`, New 3DS 804 MHz + L2 cache enabled, Old 3DS & Old 3DS XL compatible!).
+- **Hardware PICA200 GPU (`citro3d`):** Batched rendering, Morton-tiled 64-slot O(1)-hashed VRAM/CLUT texture cache with per-16-color CLUT & partial-row dirty tracking, exact PS1 STP transparency & ABR blending, and VFPv2/LUT-accelerated GTE math.
+- **Native 400×240 Widescreen** (live toggleable to original 4:3 anytime, with unstretched corner-anchored 2D HUD & widened 2D/3D backdrops).
+- **Hardware Stereoscopic 3D:** Real 3DS 3D depth slider support using perspective-calibrated per-Ordering-Table-depth hardware vertex-shader parallax (with 2D HUD locked cleanly at screen depth).
+- **3D Interactive HOME Menu Banner:** Custom 3D Flutter airship banner with Stereo 3D anchored logo (reacts when you blow into the 3DS microphone!) and startup chime.
+- **Real 24-Channel 3DS `ndsp` Audio:** PS1 4-bit SPU ADPCM VAB/VAG SFX, 14-channel `.SEQ`/`.SEP` MIDI BGM synth, and a dedicated async background thread with 64 KB sequential reads & 8-slot ring buffer for crisp CD-XA voice acting & stereo music.
+- **Custom Mega Man Legends Bottom-Screen UI:** Hardware-rendered *Flutter Tactical Link* panel with live FPS counter, segmented Life Gauge, Special Weapon readout, Zenny, Canteen count, tabbed Settings & Controls drawer, Cobalt/Dark/Dim/Screen-Off themes, and touch shortcuts.
 - **3DS Quality-of-Life Features (all live-toggleable):**
+  - **Kingdom Hearts 358/2 Days Touch-Swipe & Free-Orbit Camera:** Drag anywhere on the bottom screen (with zero accidental button taps!) to orbit the 3D camera smoothly or aim in L2 First-Person Look; press `L + R` (or Lock-On) to snap the camera behind Mega Man.
+  - **8-Way / 360° Camera-Relative Analog Controls:** Smooth Circle Pad steering relative to free-orbit camera yaw (toggleable back to 1998 PS1 Tank Controls anytime), customizable face button presets & L/R strafe, New 3DS C-Stick / Circle Pad Pro camera, and optional 3DS Gyroscope Aiming (`L2 Look`).
   - **Data Anywhere:** Tap `CALL DATA (SAVE)` to open Capcom's official save menu from anywhere to SD Memory Card Slot 1 (no remote heal — healing still requires visiting Data).
-  - **8-Way / 360° Camera-Relative Analog Controls:** Smooth Circle Pad steering relative to camera yaw (toggleable back to 1998 PS1 Tank Controls anytime) + New 3DS C-Stick / Circle Pad Pro camera.
   - **Quick-Swap Special Weapon:** Tap the `ARM:` readout on the bottom screen to equip/unequip your developed special weapon without pausing.
   - **Fast Text, Lock-On Toggle, Smooth Texture Filter (`TEX:CRSP`/`TEX:SMTH`), and First-Playthrough Cutscene Skip (`START`).**
   - **Persistent Settings & Sleep-Mode Resilience:** All QoL toggles save automatically to `sdmc:/3ds/RockMan3DS/settings.cfg`, and closing the 3DS lid or tapping HOME cleanly pauses/resumes `ndsp` audio.

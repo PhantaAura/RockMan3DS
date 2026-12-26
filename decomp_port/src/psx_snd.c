@@ -1138,16 +1138,32 @@ short SsVabOpenHeadSticky(u_char *addr, short vabid, u_long sbaddr) {
 
     uint32_t vb_size = 0;
     if (addr) {
+        /* Bounds validation when VAB header resides in g_psx_ram (protects against corrupt/mod VABs) */
+        const uint8_t *ram_lo = g_psx_ram;
+        const uint8_t *ram_hi = g_psx_ram + sizeof(g_psx_ram);
+        size_t max_avail = (addr >= ram_lo && addr < ram_hi) ? (size_t)(ram_hi - addr) : (size_t)0x100000u;
+        if (max_avail < 0x20u + 128u * sizeof(ProgAtr) + 256u * 2u) {
+            psx_logf("ERR: VAB header out of bounds (slot=%d avail=%u)", (int)id, (unsigned)max_avail);
+            return -1;
+        }
         memcpy(&vb->hdr, addr, sizeof(VabHdr));
         memcpy(vb->progs, addr + 0x20, 128u * sizeof(ProgAtr));
 
         uint32_t ps = vb->hdr.ps;
         if (ps > 128u) ps = 128u;
+        uint32_t vh_size = 0x20u + 128u * 16u + ps * 16u * 32u + 256u * 2u;
+        if (vh_size > max_avail) {
+            psx_logf("ERR: VAB header truncated (slot=%d ps=%u need=%u avail=%u)",
+                     (int)id, (unsigned)ps, (unsigned)vh_size, (unsigned)max_avail);
+            return -1;
+        }
         const uint8_t *tone_src = addr + 0x20u + 128u * 16u;
         if (ps > 0) {
             vb->tones = (VagAtr *)malloc(ps * 16u * sizeof(VagAtr));
             if (vb->tones) {
                 memcpy(vb->tones, tone_src, ps * 16u * sizeof(VagAtr));
+            } else {
+                psx_logf("ERR: VAB tones malloc failed (slot=%d ps=%u)", (int)id, (unsigned)ps);
             }
             /* Map each program with tones > 0 to its sequential tone table slot */
             int tbl_idx = 0;
@@ -1163,12 +1179,12 @@ short SsVabOpenHeadSticky(u_char *addr, short vabid, u_long sbaddr) {
         for (int v = 0; v < MAX_VAGS_PER_VAB; v++) {
             uint16_t sz8 = (uint16_t)(vag_sz_ptr[v * 2] | ((uint16_t)vag_sz_ptr[v * 2 + 1] << 8));
             uint32_t bytes = (uint32_t)sz8 * 8u;
+            if (cur_off > SPU_RAM_SIZE) cur_off = SPU_RAM_SIZE;
             vb->vag_off[v] = cur_off;
             vb->vag_len[v] = bytes;
             cur_off += bytes;
         }
 
-        uint32_t vh_size = 0x20u + 128u * 16u + ps * 16u * 32u + 256u * 2u;
         if (vb->hdr.fsize > vh_size) {
             vb_size = (uint32_t)(vb->hdr.fsize - vh_size);
         }

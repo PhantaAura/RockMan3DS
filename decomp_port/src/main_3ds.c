@@ -2,12 +2,13 @@
 #include "psx_botui.h"
 #include <3ds.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <stdarg.h>
 #include <string.h>
 #include <sys/stat.h>
 
 extern void psx_threads_init_tot(void);
-extern void psx_gpu_init_3ds(void);
+extern bool psx_gpu_init_3ds(void);
 extern void psx_gpu_shutdown_3ds(void);
 extern void psx_cd_init_index(const char *base_dir);
 extern void psx_snd_set_paused(int paused);
@@ -35,10 +36,32 @@ void psx_logf(const char *fmt, ...) {
     psx_botui_push_log(buf);
     if (g_log_fp) {
         fprintf(g_log_fp, "%s\n", buf);
-        /* Avoid synchronous SD flush stutter during gameplay; only flush boot/errors */
-        if (strncmp(buf, "ERR", 3) == 0 || strncmp(buf, "WARN", 4) == 0 || strncmp(buf, "===", 3) == 0) {
+        /* Flush boot, errors, warnings, stage activations, and saves so crash logs are always complete */
+        if (strncmp(buf, "ERR", 3) == 0 || strncmp(buf, "WARN", 4) == 0 ||
+            strncmp(buf, "===", 3) == 0 || strncmp(buf, "OVL ", 4) == 0 ||
+            strncmp(buf, "MC ", 3) == 0 || strncmp(buf, "DATA ANY", 8) == 0) {
             fflush(g_log_fp);
         }
+    }
+}
+
+static void on_exit_flush_log(void) {
+    if (g_log_fp) {
+        fflush(g_log_fp);
+        fclose(g_log_fp);
+        g_log_fp = NULL;
+    }
+}
+
+static void show_fatal_error_and_wait(const char *msg) {
+    consoleInit(GFX_TOP, NULL);
+    printf("\n\n  RockMan3DS - Startup Error\n\n  %s\n\n  See sdmc:/3ds/RockMan3DS/boot.log\n  Press START to exit.\n", msg);
+    while (aptMainLoop()) {
+        hidScanInput();
+        if (hidKeysDown() & KEY_START) break;
+        gfxFlushBuffers();
+        gfxSwapBuffers();
+        gspWaitForVBlank();
     }
 }
 
@@ -57,8 +80,13 @@ int main(int argc, char **argv) {
     char log_path[256];
     snprintf(log_path, sizeof(log_path), "%s/boot.log", base_dir);
     g_log_fp = fopen(log_path, "w");
+    atexit(on_exit_flush_log);
 
+    bool is_n3ds = false;
+    APT_CheckNew3DS(&is_n3ds);
     psx_logf("=== RockMan3DS (Native 3DS Decomp Port) ===");
+    psx_logf("Model: %s | linearFree=%u KB", is_n3ds ? "New 3DS (804MHz+L2)" : "Old 3DS (268MHz)",
+             (unsigned)(linearSpaceFree() / 1024u));
     psx_logf("g_psx_ram = %p .. %p (24-bit OT safe: %s)",
              (void *)g_psx_ram, (void *)(g_psx_ram + sizeof(g_psx_ram)),
              ((uintptr_t)(g_psx_ram + sizeof(g_psx_ram)) <= 0x00FF0000u) ? "YES" : "NO!");
@@ -76,22 +104,22 @@ int main(int argc, char **argv) {
     }
     PsxRelocStats st;
     if (!psx_mem_load_rock_neo(exe_path, &st)) {
-        psx_logf("Place your ROCK_NEO.EXE at %s", exe_path);
-        psx_logf("Press START to exit.");
-        while (aptMainLoop()) {
-            hidScanInput();
-            if (hidKeysDown() & KEY_START) break;
-            gfxFlushBuffers();
-            gfxSwapBuffers();
-            gspWaitForVBlank();
-        }
-        if (g_log_fp) fclose(g_log_fp);
+        psx_logf("ERR: Place valid USA SLUS-00603 ROCK_NEO.EXE at %s", exe_path);
+        show_fatal_error_and_wait("Missing or corrupt ROCK_NEO.EXE in sdmc:/3ds/RockMan3DS/");
+        aptUnhook(&g_apt_hook);
         gfxExit();
         return 1;
     }
 
     psx_threads_init_tot();
-    psx_gpu_init_3ds();
+    if (!psx_gpu_init_3ds()) {
+        psx_logf("ERR: GPU init failed; aborting cleanly before game entry");
+        show_fatal_error_and_wait("PICA200 GPU / linear RAM initialization failed.");
+        psx_gpu_shutdown_3ds();
+        aptUnhook(&g_apt_hook);
+        gfxExit();
+        return 1;
+    }
     psx_logf("Entering ROCK_NEO.EXE main()...");
     psx_game_main();
 

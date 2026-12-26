@@ -126,7 +126,7 @@ static bool read_lba_user_data(int32_t lba, uint8_t *dst2048) {
                     snprintf(full, sizeof(full), "%s/%s", g_base_dir, g_files[idx].path);
                     g_open_fp = fopen(full, "rb");
                     if (!g_open_fp) {
-                        psx_logf("WARN: missing CD file %s (lba=%d)", full, (int)lba);
+                        psx_logf("ERR: missing CD file %s (lba=%d) - check SD extraction!", full, (int)lba);
                     }
                 }
                 if (g_open_fp) {
@@ -138,9 +138,19 @@ static bool read_lba_user_data(int32_t lba, uint8_t *dst2048) {
     if (!g_open_fp || g_open_idx < 0) return false;
     if (lba != g_open_next_lba) {
         long off = (long)(lba - g_files[g_open_idx].lba_start) * 2048L;
-        if (fseek(g_open_fp, off, SEEK_SET) != 0) return false;
+        if (fseek(g_open_fp, off, SEEK_SET) != 0) {
+            psx_logf("ERR: CD seek failed on %s (lba=%d)", g_files[g_open_idx].path, (int)lba);
+            g_open_next_lba = -1;
+            return false;
+        }
     }
     size_t got = fread(dst2048, 1, 2048, g_open_fp);
+    if (got == 0 && ferror(g_open_fp)) {
+        psx_logf("ERR: CD read error on %s (lba=%d)", g_files[g_open_idx].path, (int)lba);
+        clearerr(g_open_fp);
+        g_open_next_lba = -1;
+        return false;
+    }
     g_open_next_lba = (got == 2048) ? (lba + 1) : -1;
     return got > 0;
 }

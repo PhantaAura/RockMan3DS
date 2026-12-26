@@ -6,6 +6,8 @@
 #include <dirent.h>
 #include <sys/stat.h>
 
+extern int fsync(int fd);
+
 extern void psx_ctx_switch(uint32_t **old_sp_out, uint32_t *new_sp);
 
 #define MAX_PSX_THREADS 8
@@ -246,6 +248,11 @@ struct DIRENTRY *nextfile(struct DIRENTRY *dir) {
     struct dirent *de;
     while ((de = readdir(g_mc_dir)) != NULL) {
         if (de->d_name[0] == '.') continue;
+        size_t nlen = strlen(de->d_name);
+        if (nlen > 4 && (strcmp(de->d_name + nlen - 4, ".tmp") == 0 ||
+                         strcmp(de->d_name + nlen - 4, ".bak") == 0)) {
+            continue;
+        }
         char full[320];
         snprintf(full, sizeof(full), "%s/%s", kSaveDir, de->d_name);
         struct stat st;
@@ -273,7 +280,29 @@ struct DIRENTRY *firstfile(char *name, struct DIRENTRY *dir) {
 }
 
 #define MAX_MC_FDS 8
-static FILE *g_mc_fds[MAX_MC_FDS];
+typedef struct {
+    FILE *fp;
+    int is_write;
+    int write_err;
+    char final_path[320];
+    char tmp_path[336];
+} McHandle;
+static McHandle g_mc_fds[MAX_MC_FDS];
+
+static void mc_copy_file(const char *src, const char *dst) {
+    FILE *in = fopen(src, "rb");
+    if (!in) return;
+    FILE *out = fopen(dst, "wb");
+    if (!out) { fclose(in); return; }
+    uint8_t buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (fwrite(buf, 1, n, out) != n) break;
+    }
+    fflush(out);
+    fclose(out);
+    fclose(in);
+}
 
 long psx_mc_open(char *devname, int flag) {
     char path[320];
@@ -282,45 +311,95 @@ long psx_mc_open(char *devname, int flag) {
 
     int slot = -1;
     for (int i = 0; i < MAX_MC_FDS; i++) {
-        if (!g_mc_fds[i]) { slot = i; break; }
+        if (!g_mc_fds[i].fp) { slot = i; break; }
     }
     if (slot < 0) return -1;
 
+    McHandle *h = &g_mc_fds[slot];
+    memset(h, 0, sizeof(*h));
+    snprintf(h->final_path, sizeof(h->final_path), "%s", path);
+    snprintf(h->tmp_path, sizeof(h->tmp_path), "%s.tmp", path);
+
     FILE *fp = NULL;
-    if (flag & O_CREAT) {
-        fp = fopen(path, "wb");
-    } else if (flag & O_WRONLY) {
-        fp = fopen(path, "r+b");
-        if (!fp) fp = fopen(path, "wb");
+    if ((flag & O_CREAT) || (flag & O_WRONLY)) {
+        h->is_write = 1;
+        if (!(flag & O_CREAT)) {
+            /* Preserve existing file bytes on non-creating O_WRONLY updates */
+            mc_copy_file(h->final_path, h->tmp_path);
+            fp = fopen(h->tmp_path, "r+b");
+            if (!fp) fp = fopen(h->tmp_path, "wb");
+        } else {
+            fp = fopen(h->tmp_path, "wb");
+        }
     } else {
-        fp = fopen(path, "rb");
+        fp = fopen(h->final_path, "rb");
+        if (!fp) {
+            /* Automatic backup recovery if primary save is missing */
+            char bak[336];
+            snprintf(bak, sizeof(bak), "%s.bak", h->final_path);
+            fp = fopen(bak, "rb");
+            if (fp) psx_logf("WARN: recovered save from backup %s", bak);
+        }
     }
     if (!fp) return -1;
-    g_mc_fds[slot] = fp;
-    psx_logf("MC open fd=%d path=%s flag=0x%X", slot + 10, path, flag);
+    h->fp = fp;
+    psx_logf("MC open fd=%d path=%s flag=0x%X (atomic=%d)", slot + 10, path, flag, h->is_write);
     return (long)(slot + 10);
 }
 
 int psx_mc_close(int fd) {
     int slot = fd - 10;
-    if (slot < 0 || slot >= MAX_MC_FDS || !g_mc_fds[slot]) return -1;
-    fclose(g_mc_fds[slot]);
-    g_mc_fds[slot] = NULL;
-    return 0;
+    if (slot < 0 || slot >= MAX_MC_FDS || !g_mc_fds[slot].fp) return -1;
+    McHandle *h = &g_mc_fds[slot];
+    int err = h->write_err;
+    if (h->is_write) {
+        if (fflush(h->fp) != 0) err = 1;
+        int raw_fd = fileno(h->fp);
+        if (raw_fd >= 0) fsync(raw_fd);
+    }
+    if (fclose(h->fp) != 0) err = 1;
+    h->fp = NULL;
+
+    if (h->is_write) {
+        if (err) {
+            remove(h->tmp_path);
+            psx_logf("ERR: atomic save aborted for %s (preserved previous save)", h->final_path);
+            return -1;
+        }
+        /* Rotate existing good save to .bak before atomically replacing with verified .tmp */
+        char bak_path[336];
+        snprintf(bak_path, sizeof(bak_path), "%s.bak", h->final_path);
+        struct stat st;
+        if (stat(h->final_path, &st) == 0) {
+            remove(bak_path);
+            rename(h->final_path, bak_path);
+        }
+        if (rename(h->tmp_path, h->final_path) != 0) {
+            psx_logf("ERR: atomic rename failed for %s", h->final_path);
+            return -1;
+        }
+        psx_logf("MC atomic save committed: %s", h->final_path);
+    }
+    return err ? -1 : 0;
 }
 
 long psx_mc_read(long fd, void *buf, long n) {
     int slot = (int)fd - 10;
-    if (slot < 0 || slot >= MAX_MC_FDS || !g_mc_fds[slot] || !buf || n < 0) return -1;
-    size_t got = fread(buf, 1, (size_t)n, g_mc_fds[slot]);
+    if (slot < 0 || slot >= MAX_MC_FDS || !g_mc_fds[slot].fp || !buf || n < 0) return -1;
+    size_t got = fread(buf, 1, (size_t)n, g_mc_fds[slot].fp);
+    if (got == 0 && ferror(g_mc_fds[slot].fp)) return -1;
     return (long)got;
 }
 
 int psx_mc_write(int fd, char *buf, int n) {
     int slot = fd - 10;
-    if (slot < 0 || slot >= MAX_MC_FDS || !g_mc_fds[slot] || !buf || n < 0) return -1;
-    size_t put = fwrite(buf, 1, (size_t)n, g_mc_fds[slot]);
-    fflush(g_mc_fds[slot]);
+    if (slot < 0 || slot >= MAX_MC_FDS || !g_mc_fds[slot].fp || !buf || n < 0) return -1;
+    size_t put = fwrite(buf, 1, (size_t)n, g_mc_fds[slot].fp);
+    if (put != (size_t)n) {
+        g_mc_fds[slot].write_err = 1;
+        psx_logf("ERR: MC short write (%u/%d) on %s", (unsigned)put, n, g_mc_fds[slot].final_path);
+        return -1;
+    }
     return (int)put;
 }
 
