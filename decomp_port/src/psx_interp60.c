@@ -17,6 +17,10 @@
 #include "psyq/libgpu.h"
 #include "display.h"
 #include "game.h"
+#include "scene.h"
+#include "moji.h"
+#include "code_8006430C.h"
+#include <math.h>
 #include "player.h"
 #include "code_8001F828.h"
 #include "code_80027678.h"
@@ -135,11 +139,29 @@ static inline int pos_near(const SVECTOR *a, const SVECTOR *b, int max_delta) {
 }
 
 static void lerp_mtx3x3(MATRIX *dst, const MATRIX *a, const MATRIX *b) {
-    for (int r = 0; r < 3; r++) {
-        dst->m[r][0] = lerp_i16(a->m[r][0], b->m[r][0]);
-        dst->m[r][1] = lerp_i16(a->m[r][1], b->m[r][1]);
-        dst->m[r][2] = lerp_i16(a->m[r][2], b->m[r][2]);
+    /* Orthonormalize the midpoint basis while retaining each joint's scale.
+     * Leave the current pose intact for degenerate or near-opposite bases. */
+    float m[3][3], scale[3];
+    for (int r=0; r<3; ++r) {
+        float len=0;
+        for (int c=0; c<3; ++c) {
+            m[r][c] = a->m[r][c] + b->m[r][c];
+            len += (float)b->m[r][c]*b->m[r][c];
+        }
+        scale[r] = sqrtf(len);
+        for (int j=0; j<r; ++j) {
+            float dot=0;
+            for (int c=0; c<3; ++c) dot += m[r][c]*m[j][c];
+            for (int c=0; c<3; ++c) m[r][c] -= dot*m[j][c];
+        }
+        len=0;
+        for (int c=0; c<3; ++c) len += m[r][c]*m[r][c];
+        if (len < 64 || scale[r] > 32767) return;
+        float inv=1.0f/sqrtf(len);
+        for (int c=0; c<3; ++c) m[r][c]*=inv;
     }
+    for (int r=0; r<3; ++r)
+        for (int c=0; c<3; ++c) dst->m[r][c] = (sint16)lroundf(m[r][c]*scale[r]);
 }
 
 static void capture_state(InterpState *st) {
@@ -304,13 +326,18 @@ static void restore_entities(const InterpState *b) {
     }
 }
 
+void psx_interp60_reset(void) {
+    g_prev_valid = g_rec_cam_valid = 0;
+}
+
 void psx_interp60_midframe(void) {
     if (!g_3ds_60fps || !g_3ds_is_n3ds) {
-        g_prev_valid = 0;
+        psx_interp60_reset();
         return;
     }
-    if (D_80098824 != 0 || D_80098810 != 0 || Game_work.routine_0 != 3 || g_psx_scratchpad[1] != 2 || !g_rec_cam_valid) {
-        g_prev_valid = 0;
+    if (Scene_work.unk00 || Moji_flag || D_80098910.active_0 || Game_work.routine_1 != 2 ||
+        psx_ui_modal() || D_80098824 != 0 || D_80098810 != 0 || Game_work.routine_0 != 3 || g_psx_scratchpad[1] != 2 || !g_rec_cam_valid) {
+        psx_interp60_reset();
         return;
     }
 
@@ -339,7 +366,14 @@ void psx_interp60_midframe(void) {
         /* Pace strictly to VBlank 1 (16.67 ms midpoint between Full T-1 and Full T) */
         psx_vsync_wait_step();
 
+        if (!g_prev_valid || g_psx_scratchpad[0] > 1) return;
         uint8_t buf = g_psx_scratchpad[0];
+        static uint8_t scratch[sizeof(g_psx_scratchpad)];
+        memcpy(scratch, g_psx_scratchpad, sizeof(scratch));
+        static u_long saved_ot[0x1400];
+        memcpy(saved_ot, D_800A4D40[buf], 0x4000);
+        memcpy(saved_ot+0x1000, D_8009BF88[buf], 0x800);
+        memcpy(saved_ot+0x1200, D_8009AE48[buf], 0x800);
         u_long saved_disp_ot[8];
         memcpy(saved_disp_ot, Disp_env_ptr->ot, sizeof(saved_disp_ot));
         void *saved_prim_ptr = *((void **)(g_psx_scratchpad + 0x0070));
@@ -352,6 +386,7 @@ void psx_interp60_midframe(void) {
         uint8_t saved_scr_cam[0x34];
         memcpy(saved_scr_cam, g_psx_scratchpad + 0x0008, sizeof(saved_scr_cam));
 
+        g_psx_in_interp_frame = 1;
         g_cam_rec_mute = 1;
         apply_midpoint(&g_prev, &g_curr);
 
@@ -362,7 +397,6 @@ void psx_interp60_midframe(void) {
         ((P_TAG *)(D_800A4D40[buf]))->addr = (u_long)(((P_TAG *)(&Disp_env_ptr->ot[4]))->addr);
         ((P_TAG *)(&Disp_env_ptr->ot[4]))->addr = (u_long)(&D_800A4D40[buf][0x1000] - 1);
 
-        g_psx_in_interp_frame = 1;
         DrawOTag(&Disp_env_ptr->ot[7]);
         g_psx_in_interp_frame = 0;
 
@@ -379,9 +413,10 @@ void psx_interp60_midframe(void) {
         D_80098970 = saved_room_cnt;
         D_80098A78 = saved_room_scr;
         memcpy(D_800BBA90, saved_rooms, sizeof(saved_rooms));
-        ClearOTagR(D_800A4D40[buf], 0x1000);
-        ClearOTagR(D_8009BF88[buf], 0x200);
-        ClearOTagR(D_8009AE48[buf], 0x200);
+        memcpy(g_psx_scratchpad, scratch, sizeof(scratch));
+        memcpy(D_800A4D40[buf], saved_ot, 0x4000);
+        memcpy(D_8009BF88[buf], saved_ot+0x1000, 0x800);
+        memcpy(D_8009AE48[buf], saved_ot+0x1200, 0x800);
     }
 
     g_prev = g_curr;

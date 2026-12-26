@@ -32,7 +32,10 @@ extern int g_3ds_touch_cam_dy;    /* Accumulated bottom-screen swipe camera delt
 void psx_botui_push_log(const char *line);
 
 /* Initialize / shutdown bottom-screen citro3d UI (shares top-screen Picasso shader) */
-void psx_botui_init(shaderProgram_s *prog, int u_proj, int u_eye);
+int psx_ui_modal(void);
+int psx_can_save_now(void);
+void psx_ui_restore_light(void);
+bool psx_botui_init(shaderProgram_s *prog, int u_proj, int u_eye);
 void psx_botui_shutdown(void);
 void psx_settings_load(void);
 void psx_settings_save(void);

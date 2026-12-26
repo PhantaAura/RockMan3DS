@@ -52,15 +52,13 @@ void *psx_translate_ptr(uint32_t psx_addr) {
     return (void *)(uintptr_t)psx_addr;
 }
 
-static void unported_overlay_stub(void) {
-    static int logged = 0;
-    if (logged < 16) {
-        logged++;
-        psx_logf("ERR: unresolved overlay func called (stage=%u area=%u r0=%u r1=%u linearFree=%u KB)",
-                 (unsigned)Game_work.stage_no, (unsigned)Game_work.area_no,
-                 (unsigned)Game_work.routine_0, (unsigned)Game_work.routine_1,
-                 (unsigned)(linearSpaceFree() / 1024u));
-    }
+extern void psx_runtime_error(const char *) __attribute__((noreturn));
+
+static void overlay_error(void) {
+    psx_logf("ERR: overlay dispatch stage=%u area=%u r0=%u r1=%u caller=%p",
+             Game_work.stage_no, Game_work.area_no, Game_work.routine_0,
+             Game_work.routine_1, __builtin_return_address(0));
+    psx_runtime_error("Missing stage function. Please retain boot.log and check stage files and mods.");
 }
 
 static const PsxOverlayDesc *find_overlay_for_stage(int stage_no) {
@@ -78,7 +76,7 @@ static PsxShlEntryFn g_active_shl_entry = NULL;
 static void psx_shl_overlay_trampoline(void *wp) {
     if (g_active_shl_entry) {
         g_active_shl_entry(wp);
-    }
+    } else overlay_error();
 }
 
 static void relocate_overlay_data(const PsxOverlayDesc *ovl, uint32_t text_start, uint32_t text_end,
@@ -129,7 +127,7 @@ static void relocate_overlay_data(const PsxOverlayDesc *ovl, uint32_t text_start
 
 static void psx_activate_r3_sup(void) {
     const PsxOverlayDesc *ovl = find_overlay_for_stage(100);
-    if (!ovl) return;
+    if (!ovl) overlay_error();
     uint32_t fn = 0, cvar = 0, ram = 0;
     relocate_overlay_data(ovl, 0x801D8000u, ovl->data_vram_start, &fn, &cvar, &ram);
     psx_logf("OVL activate %s (0x801D8000): fn=%u cvar=%u ram=%u",
@@ -137,16 +135,17 @@ static void psx_activate_r3_sup(void) {
 }
 
 static void psx_activate_r3_shl(uint32_t id_word) {
+    if (id_word < 5 || id_word > 16) overlay_error();
     int key = 100 + (int)id_word;
     const PsxOverlayDesc *ovl = find_overlay_for_stage(key);
     if (!ovl) {
         psx_logf("OVL WARN: unknown special weapon header id=0x%X", (unsigned)id_word);
-        g_active_shl_entry = NULL;
-        return;
+        overlay_error();
     }
     uint32_t fn = 0, cvar = 0, ram = 0;
     relocate_overlay_data(ovl, 0x800D8800u, ovl->data_vram_start, &fn, &cvar, &ram);
     g_active_shl_entry = (PsxShlEntryFn)bsearch_reloc(ovl->func_map, ovl->func_map_count, 0x800D8804u);
+    if (!g_active_shl_entry) overlay_error();
     psx_logf("OVL activate %s (id=0x%X): fn=%u cvar=%u ram=%u entry=%p",
              ovl->name, (unsigned)id_word, (unsigned)fn, (unsigned)cvar, (unsigned)ram,
              (void *)(uintptr_t)g_active_shl_entry);
@@ -155,27 +154,30 @@ static void psx_activate_r3_shl(uint32_t id_word) {
 /* Direct C entrypoints called by ROCK_NEO.EXE game.c into r3_sup (SUPPORT.BIN / SUPPORT2.BIN) */
 void func_801D8130(void) {
     const PsxOverlayDesc *ovl = find_overlay_for_stage(100);
-    if (!ovl) return;
+    if (!ovl) overlay_error();
     typedef void (*SupInitFn)(void);
     SupInitFn fn = (SupInitFn)bsearch_reloc(ovl->func_map, ovl->func_map_count, 0x801D8130u);
-    if (fn) fn();
+    if (!fn) overlay_error();
+    fn();
 }
 
 int func_801D816C(void) {
     const PsxOverlayDesc *ovl = find_overlay_for_stage(100);
-    if (!ovl) return 0;
+    if (!ovl) overlay_error();
     typedef int16_t (*SupUpdFn)(void);
     SupUpdFn fn = (SupUpdFn)bsearch_reloc(ovl->func_map, ovl->func_map_count, 0x801D816Cu);
-    return fn ? (int)fn() : 0;
+    if (!fn) overlay_error();
+    return fn();
 }
 
 /* Direct C entrypoint called by ROCK_NEO.EXE code_800680BC.c into r3_st18 (Stage 0x18) */
 void func_80101D94(void) {
     const PsxOverlayDesc *ovl = find_overlay_for_stage(0x18);
-    if (!ovl) return;
+    if (!ovl) overlay_error();
     typedef void (*St18Fn)(void);
     St18Fn fn = (St18Fn)bsearch_reloc(ovl->func_map, ovl->func_map_count, 0x80101D94u);
-    if (fn) fn();
+    if (!fn) overlay_error();
+    fn();
 }
 
 /* Trampoline installed in D_80089714[0..30].
@@ -184,8 +186,7 @@ static void psx_overlay_bootstrap_trampoline(void) {
     int stage_no = (int)Game_work.stage_no;
     const PsxOverlayDesc *ovl = find_overlay_for_stage(stage_no);
     if (!ovl) {
-        psx_logf("OVL: stage %d loaded, no compiled overlay yet (stubbed)", stage_no);
-        return;
+        overlay_error();
     }
 
     uint32_t fn_relocs = 0, ram_relocs = 0, cvar_relocs = 0;
@@ -196,12 +197,13 @@ static void psx_overlay_bootstrap_trampoline(void) {
     if (stage_no >= 0 && stage_no < 31) {
         void *f_upd = bsearch_reloc(ovl->func_map, ovl->func_map_count, g_orig_88fa8[stage_no]);
         if (!f_upd) psx_logf("WARN: missing stage %d update func 0x%08X", stage_no, (unsigned)g_orig_88fa8[stage_no]);
-        uint32_t w_upd = (uint32_t)(uintptr_t)(f_upd ? f_upd : (void *)&unported_overlay_stub);
+        uint32_t w_upd = (uint32_t)(uintptr_t)(f_upd ? f_upd : (void *)&overlay_error);
         memcpy(g_psx_ram + (0x088FA8u + (uint32_t)stage_no * 4u), &w_upd, 4);
 
         void *f_init = bsearch_reloc(ovl->func_map, ovl->func_map_count, g_orig_89790[stage_no]);
         if (!f_init) psx_logf("WARN: missing stage %d init func 0x%08X", stage_no, (unsigned)g_orig_89790[stage_no]);
-        uint32_t w_init = (uint32_t)(uintptr_t)(f_init ? f_init : (void *)&unported_overlay_stub);
+        if (!f_upd || !f_init) overlay_error();
+        uint32_t w_init = (uint32_t)(uintptr_t)(f_init ? f_init : (void *)&overlay_error);
         memcpy(g_psx_ram + (0x089790u + (uint32_t)stage_no * 4u), &w_init, 4);
     }
 
@@ -210,7 +212,7 @@ static void psx_overlay_bootstrap_trampoline(void) {
         uint32_t orig = g_orig_scene_tbl[i];
         if (orig >= 0x80100000u && orig < 0x80140000u) {
             void *fs = bsearch_reloc(ovl->func_map, ovl->func_map_count, orig);
-            uint32_t nw = (uint32_t)(uintptr_t)(fs ? fs : (void *)&unported_overlay_stub);
+            uint32_t nw = (uint32_t)(uintptr_t)(fs ? fs : (void *)&overlay_error);
             memcpy(g_psx_ram + (0x089024u + i * 4u), &nw, 4);
             if (fs) scene_patched++;
         }
@@ -224,6 +226,7 @@ static void psx_overlay_bootstrap_trampoline(void) {
     if (stage_no >= 0 && stage_no < 31) {
         typedef void (*OvlFn)(void);
         OvlFn real_inst = (OvlFn)bsearch_reloc(ovl->func_map, ovl->func_map_count, g_orig_89714[stage_no]);
+        if (!real_inst) overlay_error();
         if (real_inst) {
             real_inst();
         }
@@ -236,6 +239,10 @@ static uint32_t g_comb_dest = 0;
 static uint32_t g_comb_size = 0;
 
 void psx_comb_data_begin(uint32_t psx_dest, uint32_t size) {
+    if (psx_dest < 0x80010000u || psx_dest >= 0x80200000u || size > 0x80200000u - psx_dest) {
+        psx_logf("ERR: CD data destination=%08lX size=%lu", (unsigned long)psx_dest, (unsigned long)size);
+        psx_runtime_error("Stage data exceeds PS1 memory. Check the disc extraction and any mods.");
+    }
     g_comb_dest = psx_dest;
     g_comb_size = size;
 }
@@ -358,7 +365,7 @@ void psx_comb_data_finish(void) {
         /* Geometry-masked .EBD relocator: first mark all raw MESH.{tri, quad, vtx} byte ranges so
          * packed UV/face/vertex words (like 0x8017A004 in ST06/ST08/ST0F) are NEVER falsely relocated! */
         uint32_t base_off = dest & 0x001FFFFFu;
-        static uint8_t skip_geom[8192]; /* 65536 words = 256 KB max chunk */
+        static uint8_t skip_geom[(0x80200000u-0x8016C000u)/32]; /* one bit per possible word */
         uint32_t total_words = (sz + 3u) >> 2;
         if (total_words > sizeof(skip_geom) * 8u) total_words = sizeof(skip_geom) * 8u;
         memset(skip_geom, 0, (total_words + 7u) >> 3);
@@ -481,7 +488,7 @@ static void relocate_range(uint32_t vram_start, uint32_t vram_end, PsxRelocStats
             if (v >= 0x80089714u && v < 0x80089790u) {
                 nw = (uint32_t)(uintptr_t)&psx_overlay_bootstrap_trampoline;
             } else {
-                nw = (uint32_t)(uintptr_t)&unported_overlay_stub;
+                nw = (uint32_t)(uintptr_t)&overlay_error;
             }
             memcpy(slot, &nw, 4);
             if (st) st->skipped_text++;
@@ -523,7 +530,7 @@ bool psx_mem_load_rock_neo(const char *exe_path, PsxRelocStats *stats_out) {
     memcpy(&t_addr, hdr + 0x18, 4);
     memcpy(&t_size, hdr + 0x1C, 4);
     uint32_t t_off = t_addr & 0x001FFFFFu;
-    if (t_addr < 0x80010000u || t_addr >= 0x80200000u ||
+    if (t_addr != 0x80010000u || t_size != 0xC9000u ||
         t_size == 0 || t_size > sizeof(g_psx_ram) || t_off > sizeof(g_psx_ram) - t_size) {
         psx_logf("ERR: invalid EXE load range 0x%08X size 0x%X", (unsigned)t_addr, (unsigned)t_size);
         fclose(f);
@@ -531,13 +538,29 @@ bool psx_mem_load_rock_neo(const char *exe_path, PsxRelocStats *stats_out) {
     }
 
     size_t got = fread(g_psx_ram + t_off, 1, t_size, f);
+    bool exact = fgetc(f) == EOF && !ferror(f);
     fclose(f);
+    if (!exact) {
+        psx_logf("ERR: unexpected executable length or read failure");
+        return false;
+    }
     if (got != (size_t)t_size) {
         psx_logf("ERR: truncated ROCK_NEO.EXE (read %u of %u B)", (unsigned)got, (unsigned)t_size);
         return false;
     }
     st.bytes_loaded = (uint32_t)got;
 
+    /* Check executable code independently of editable data and dispatch tables. */
+    uint32_t crc = ~0u;
+    for (size_t i=0x114B8; i<0x806C4; ++i) {
+        crc ^= g_psx_ram[i];
+        for (int bit=0; bit<8; ++bit)
+            crc = (crc >> 1) ^ ((crc & 1u) ? 0xEDB88320u : 0);
+    }
+    if (~crc != 0x9472DB0Eu) {
+        psx_logf("ERR: unsupported ROCK_NEO code revision %08lX", (unsigned long)~crc);
+        return false;
+    }
     /* Snapshot the original PS1 overlay dispatch tables before relocating */
     memcpy(g_orig_88fa8,     g_psx_ram + 0x088FA8u, sizeof(g_orig_88fa8));
     memcpy(g_orig_scene_tbl, g_psx_ram + 0x089024u, sizeof(g_orig_scene_tbl));

@@ -142,6 +142,10 @@ static int in_free_gameplay(void) {
             !(Player_work[0].flags_BD & 0x60));
 }
 
+int psx_can_save_now(void) {
+    return !psx_ui_modal() && in_free_gameplay() && Player_work[0].routine_1 <= 1;
+}
+
 void psx_pad_poll(void) {
     hidScanInput();
     if (g_irrst_ready) irrstScanInput();
@@ -176,7 +180,18 @@ void psx_pad_poll(void) {
         }
     }
 
-    uint16_t psx = 0;
+    int modal = psx_ui_modal();
+    /* Interactive Mega Man Legends Bottom-Screen UI + KH-style touch-swipe camera handling */
+    uint16_t ui = psx_botui_handle_touch((k & KEY_TOUCH) != 0, (kdown & KEY_TOUCH) != 0, (kup & KEY_TOUCH) != 0, touch.px, touch.py);
+    if (!g_3ds_gyro_aim && g_gyro_ready && R_SUCCEEDED(HIDUSER_DisableGyroscope()))
+        g_gyro_ready = 0;
+    if (modal || psx_ui_modal()) {
+        g_pad_buf_a[2] = g_pad_buf_a[3] = 0xFF;
+        g_cam_lr_turn = g_cam_recenter = g_cam_cstick_x = 0;
+        g_3ds_touch_cam_dx = g_3ds_touch_cam_dy = g_3ds_lockon_latched = 0;
+        return;
+    }
+    uint16_t psx = ui;
     if (k & KEY_SELECT) psx |= PAD_SELECT;
     if (k & KEY_START)  psx |= PAD_START;
 
@@ -261,8 +276,6 @@ void psx_pad_poll(void) {
     if (k & KEY_DRIGHT) psx |= PAD_RIGHT;
     if (k & KEY_DLEFT)  psx |= PAD_LEFT;
 
-    /* Interactive Mega Man Legends Bottom-Screen UI + KH-style touch-swipe camera handling */
-    psx |= psx_botui_handle_touch((k & KEY_TOUCH) != 0, (kdown & KEY_TOUCH) != 0, (kup & KEY_TOUCH) != 0, touch.px, touch.py);
     if (g_3ds_lockon_toggle && free_gp) {
         if (g_3ds_lockon_latched) psx |= PAD_R2;
     } else {
@@ -289,15 +302,16 @@ void psx_pad_poll(void) {
             if (np < -0x200) np = -0x200;
             Player_work[0].val_108 = (sint16)np;
         }
-    } else if (!free_gp) {
-        g_3ds_touch_cam_dx = 0;
+    } else {
+        if (!free_gp) g_3ds_touch_cam_dx = 0;
         g_3ds_touch_cam_dy = 0;
     }
 
     /* Circle Pad: Smooth Camera-Relative 8-Way / 360 Analog Movement during free gameplay!
      * Disabled while Lock-On (PAD_R2) is active so Mega Man strafes around the locked target. */
     int cpad_mag2 = (int)cpad.dx * (int)cpad.dx + (int)cpad.dy * (int)cpad.dy;
-    if (g_3ds_modern_move && in_free_gameplay() && !(psx & PAD_R2)) {
+    if (g_3ds_modern_move && free_gp && !(psx & (PAD_R2 | PAD_L2)) &&
+        !(g_3ds_shoulder_mode && (k & (KEY_L | KEY_R)))) {
         if (cpad_mag2 > (30 * 30)) {
             int cam_fwd = ((int)D_800A3958.work.ang.vy + 0x800) & 0xFFF;
             /* In player.c (func_80042154), turning RIGHT increases ang.vy (+), LEFT decreases (-). */
@@ -352,8 +366,7 @@ void psx_pad_poll(void) {
     }
     if (g_3ds_data_save_req) {
         g_3ds_data_save_req = 0;
-        if (Game_work.routine_0 == 3 && Game_work.routine_1 == 2 &&
-            Scene_work.unk00 == 0 && D_80098910.active_0 == 0) {
+        if (psx_can_save_now() && !(psx & (PAD_L2 | PAD_R2))) {
             psx_logf("DATA ANYWHERE: opening official Save Screen (stage=%u area=%u, no heal)",
                      (unsigned)Game_work.stage_no, (unsigned)Game_work.area_no);
             func_800665E8();

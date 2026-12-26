@@ -20,9 +20,12 @@ extern void psx_game_main(void);
 
 static aptHookCookie g_apt_hook;
 static int g_apt_hooked = 0;
+extern void psx_interp60_reset(void);
 static void on_apt_hook(APT_HookType hook, void *param) {
     (void)param;
+    psx_interp60_reset();
     if (hook == APTHOOK_ONSUSPEND || hook == APTHOOK_ONSLEEP) {
+        psx_ui_restore_light();
         psx_snd_set_paused(1);
         psx_cd_set_paused(1);
     } else if (hook == APTHOOK_ONRESTORE || hook == APTHOOK_ONWAKEUP) {
@@ -88,6 +91,17 @@ static void show_fatal_error_and_wait(const char *msg) {
     errorDisp(&err);
 }
 
+void psx_runtime_error(const char *reason) {
+    psx_ui_restore_light();
+    psx_logf("ERR: %s", reason);
+    psx_snd_set_paused(1);
+    errorConf err;
+    errorInit(&err, ERROR_TEXT_WORD_WRAP, CFG_LANGUAGE_EN);
+    errorText(&err, reason);
+    errorDisp(&err);
+    psx_app_exit_clean();
+}
+
 int main(int argc, char **argv) {
     (void)argc; (void)argv;
     osSetSpeedupEnable(true); /* Enable New 3DS 804 MHz + L2 cache (safe no-op on Old 3DS) */
@@ -115,7 +129,7 @@ int main(int argc, char **argv) {
 
     bool is_n3ds = false;
     APT_CheckNew3DS(&is_n3ds);
-    psx_logf("=== RockMan3DS (Native 3DS Decomp Port) ===");
+    psx_logf("=== RockMan3DS b304466-fix.2 ===");
     psx_logf("Model: %s | linearFree=%u KB", is_n3ds ? "New 3DS (804MHz+L2)" : "Old 3DS (268MHz)",
              (unsigned)(linearSpaceFree() / 1024u));
     psx_logf("g_psx_ram = %p .. %p (24-bit OT safe: %s)",

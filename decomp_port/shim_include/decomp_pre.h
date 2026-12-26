@@ -20,6 +20,10 @@ void psx_debug_break(void);
 void *psx_translate_ptr(uint32_t psx_addr);
 void psx_comb_data_begin(uint32_t psx_dest, uint32_t size);
 void psx_comb_data_finish(void);
+extern uint8_t psx_bank_header[0x1A20];
+void psx_bank_begin(uint32_t slot, uint32_t length, uint32_t size, int count, uint32_t addr);
+short psx_bank_open(short slot, uint32_t addr);
+short psx_bank_transfer(uint8_t *src, uint32_t length, short id);
 
 /* Untag a 24-bit PS1 pointer (high byte holds flags in map/HED/IDX/STG structs).
  * Works cleanly whether the word was already relocated into g_psx_ram or still holds

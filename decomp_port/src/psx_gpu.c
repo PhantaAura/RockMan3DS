@@ -9,7 +9,6 @@
 #include <string.h>
 #include <stdlib.h>
 
-extern void psx_pad_poll(void);
 extern void psx_cd_tick(void);
 extern void psx_snd_tick_60hz(void);
 extern void psx_snd_get_stats(uint32_t *sfx, uint32_t *seq_notes, uint32_t *xa_secs);
@@ -61,6 +60,7 @@ typedef struct {
     uint32_t page_gen;
     uint32_t clut_gen;
     uint32_t dirty_ymask; /* Accumulated 8px tile-row dirty mask for partial O3DS VRAM decode */
+    uint32_t window;
     uint32_t last_frame;
     uint8_t inited;
     uint8_t valid;
@@ -84,9 +84,22 @@ static DRAWENV g_draw_env;
 static DISPENV g_disp_env;
 static int g_disp_mask = 1;
 static uint16_t g_cur_tpage = 0;
+static uint32_t g_window, g_pass;
+static bool g_target_valid[2];
+static uint32_t texture_window(const RECT *tw) {
+    if (!tw || tw->w <= 0 || tw->h <= 0) return 0;
+    unsigned mx = (-(unsigned)tw->w >> 3) & 31;
+    unsigned my = (-(unsigned)tw->h >> 3) & 31;
+    return mx | (my << 5) | (((tw->x >> 3) & mx) << 10) | (((tw->y >> 3) & my) << 15);
+}
+
+static inline int window_coord(int x, unsigned mask, unsigned offset) {
+    unsigned bits = (mask & 31) << 3;
+    return (x & ~bits) | ((offset << 3) & bits);
+}
 static volatile VSYNC_FUNC g_vsync_cb = NULL;
 static volatile uint32_t g_vsync_ticks = 0;
-static uint32_t g_frame_count = 0;
+static uint32_t g_frame_count = 0, g_mid_count = 0;
 static uint32_t g_total_prims = 0;
 static uint32_t g_load_images = 0;
 static uint32_t g_tex_uploads = 0;
@@ -104,7 +117,10 @@ static int g_u_proj = -1;
 static int g_u_eye  = -1;
 static C3D_Mtx g_proj_mtx;
 static PsxVert *g_vbo = NULL;
-static DrawBatch g_batches[MAX_PSX_BATCHES];
+static uint32_t g_vert_capacity = MAX_PSX_VERTS;
+static DrawBatch g_initial_batches[MAX_PSX_BATCHES];
+static DrawBatch *g_batches = g_initial_batches;
+static uint32_t g_batch_capacity = MAX_PSX_BATCHES;
 static TexCacheEntry g_tex_cache[TEX_CACHE_SLOTS];
 static int g_tex_slot_cap = TEX_CACHE_SLOTS;
 
@@ -125,6 +141,8 @@ static void init_morton_table(void) {
 }
 
 bool psx_gpu_init_3ds(void) {
+    g_vert_capacity = MAX_PSX_VERTS;
+    memset(g_target_valid, 0, sizeof(g_target_valid));
     memset(g_vram, 0, sizeof(g_vram));
     memset(g_page_gen, 0, sizeof(g_page_gen));
     memset(g_clut_gen, 0, sizeof(g_clut_gen));
@@ -143,6 +161,7 @@ bool psx_gpu_init_3ds(void) {
         return false;
     }
 
+    g_c3d_ready = 1; /* Shutdown also owns partial initialization. */
     g_top_target = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, (C3D_DEPTHTYPE)-1);
     g_top_right  = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, (C3D_DEPTHTYPE)-1);
     g_bot_target = C3D_RenderTargetCreate(240, 320, GPU_RB_RGBA8, (C3D_DEPTHTYPE)-1);
@@ -155,8 +174,9 @@ bool psx_gpu_init_3ds(void) {
     C3D_RenderTargetSetOutput(g_bot_target, GFX_BOTTOM, GFX_LEFT, DISPLAY_TRANSFER_FLAGS);
 
     g_vshader_dvlb = DVLB_ParseFile((u32 *)psx_vshader_shbin, psx_vshader_shbin_size);
+    if (!g_vshader_dvlb) return false;
     shaderProgramInit(&g_shader_prog);
-    shaderProgramSetVsh(&g_shader_prog, &g_vshader_dvlb->DVLE[0]);
+    if (R_FAILED(shaderProgramSetVsh(&g_shader_prog, &g_vshader_dvlb->DVLE[0]))) return false;
     g_u_proj = shaderInstanceGetUniformLocation(g_shader_prog.vertexShader, "projection");
     g_u_eye  = shaderInstanceGetUniformLocation(g_shader_prog.vertexShader, "eyeShift");
 
@@ -169,9 +189,7 @@ bool psx_gpu_init_3ds(void) {
         return false;
     }
 
-    psx_botui_init(&g_shader_prog, g_u_proj, g_u_eye);
-
-    g_c3d_ready = 1;
+    if (!psx_botui_init(&g_shader_prog, g_u_proj, g_u_eye)) return false;
     psx_logf("citro3d PICA200 GPU initialized (400x240 3D top + 320x240 bot UI, %d tex slots, linearFree=%u KB)",
              g_tex_slot_cap, (unsigned)(linearSpaceFree() / 1024u));
     return true;
@@ -180,6 +198,9 @@ bool psx_gpu_init_3ds(void) {
 void psx_gpu_shutdown_3ds(void) {
     if (!g_c3d_ready) return;
     psx_botui_shutdown();
+    if (g_batches != g_initial_batches) free(g_batches);
+    g_batches = g_initial_batches;
+    g_batch_capacity = MAX_PSX_BATCHES;
     for (int i = 0; i < TEX_CACHE_SLOTS; i++) {
         if (g_tex_cache[i].inited) {
             C3D_TexDelete(&g_tex_cache[i].tex);
@@ -237,7 +258,6 @@ void VSyncCallback(VSYNC_FUNC func) { g_vsync_cb = func; }
 int VSync(int mode) {
     if (mode == 1) return (int)g_vsync_ticks;
     psx_vsync_wait_step();
-    psx_pad_poll();
     psx_cd_tick();
     return (int)g_vsync_ticks;
 }
@@ -316,6 +336,7 @@ static void mark_vram_rect_dirty(int x0, int y0, int w, int h) {
 }
 
 int ClearImage(RECT *rect, u_char r, u_char g, u_char b) {
+    if (g_psx_in_interp_frame) return 0;
     if (!rect || rect->w <= 0 || rect->h <= 0) return 0;
     uint16_t c = rgb888_to_psx555(r, g, b);
     int x0 = rect->x < 0 ? 0 : rect->x;
@@ -348,6 +369,7 @@ DISPENV *PutDispEnv(DISPENV *env) {
 }
 
 int LoadImage(RECT *recp, u_long *p) {
+    if (g_psx_in_interp_frame) return 0;
     if (!recp || !p || recp->w <= 0 || recp->h <= 0) return 0;
     g_load_images++;
     const uint16_t *src = (const uint16_t *)p;
@@ -419,8 +441,25 @@ int StoreImage(RECT *recp, u_long *p) {
 }
 
 int MoveImage(RECT *rect, int x, int y) {
-    if (!rect || rect->w <= 0 || rect->h <= 0) return 0;
+    if (g_psx_in_interp_frame) return 0;
+    if (!rect || rect->w <= 0 || rect->h <= 0 || rect->w > 1024 || rect->h > 512) return 0;
     int w = rect->w, h = rect->h;
+    /* Read back only copies fully contained in the visible 320x240 page.
+     * Texture-to-texture transfers stay on the shadow VRAM path. */
+    int sx = rect->x - g_disp_env.disp.x;
+    int sy = rect->y - g_disp_env.disp.y;
+    if (g_target_valid[0] && g_disp_mask && g_disp_env.disp.w == 320 && g_disp_env.disp.h == 240 &&
+        sx >= 0 && sy >= 0 && sx+w <= 320 && sy+h <= 240 &&
+        rect->x >= 0 && rect->y >= 0 && rect->x+w <= 1024 && rect->y+h <= 512) {
+        const u8 *fb = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL);
+        if (fb && gfxGetScreenFormat(GFX_TOP) == GSP_BGR8_OES) {
+            for (int row=0; row<h; ++row) for (int col=0; col<w; ++col) {
+                const u8 *pixel = fb+3*((40+sx+col)*240+239-sy-row);
+                g_vram[rect->y+row][rect->x+col] = rgb888_to_psx555(pixel[2],pixel[1],pixel[0]);
+            }
+            mark_vram_rect_dirty(rect->x,rect->y,w,h);
+        }
+    }
     if ((rect->x & 1023) == (x & 1023) && (rect->y & 511) == (y & 511)) return 0;
     int y_rev = (y > rect->y && y < rect->y + h);
     int x_rev = (x > rect->x && x < rect->x + w);
@@ -438,11 +477,11 @@ int MoveImage(RECT *rect, int x, int y) {
 }
 
 void SetDrawMode(DR_MODE *p, int dfe, int dtd, int tpage, RECT *tw) {
-    (void)dfe; (void)dtd; (void)tw;
+    (void)dfe; (void)dtd;
     if (!p) return;
     setlen(p, 2);
     p->code[0] = 0xE1000000u | ((uint32_t)tpage & 0xFFFFu);
-    p->code[1] = 0xE2000000u;
+    p->code[1] = 0xE2000000u | texture_window(tw);
 }
 
 void SetDrawArea(DR_AREA *p, RECT *r) {
@@ -550,7 +589,7 @@ static void decode_vram_page_to_c3d(TexCacheEntry *e, uint16_t tpage, uint16_t c
         uint32_t tile_y_base = (uint32_t)tile_y * 32u * 64u;
         int y_base = tile_y << 3;
         for (int ly = 0; ly < 8; ly++) {
-            int vy = (ty + y_base + ly) & 511;
+            int vy = (ty + window_coord(y_base+ly, e->window >> 5, e->window >> 15)) & 511;
             const uint16_t *vrow = g_vram[vy];
             const uint8_t *mrow = g_morton8[ly];
 
@@ -558,7 +597,7 @@ static void decode_vram_page_to_c3d(TexCacheEntry *e, uint16_t tpage, uint16_t c
                 /* 4-bit: 64 halfwords = 256 texels */
                 for (int tile_x = 0; tile_x < 32; tile_x++) {
                     uint32_t *tdst = dst + tile_y_base + (uint32_t)tile_x * 64u;
-                    int base_hw = tx + tile_x * 2;
+                    int base_hw = tx + (window_coord(tile_x*8, e->window, e->window >> 10) / 4);
                     uint16_t w0 = vrow[base_hw & 1023];
                     uint16_t w1 = vrow[(base_hw + 1) & 1023];
                     tdst[mrow[0]] = pal[w0 & 0xF];
@@ -574,7 +613,7 @@ static void decode_vram_page_to_c3d(TexCacheEntry *e, uint16_t tpage, uint16_t c
                 /* 8-bit: 128 halfwords = 256 texels */
                 for (int tile_x = 0; tile_x < 32; tile_x++) {
                     uint32_t *tdst = dst + tile_y_base + (uint32_t)tile_x * 64u;
-                    int base_hw = tx + tile_x * 4;
+                    int base_hw = tx + (window_coord(tile_x*8, e->window, e->window >> 10) / 2);
                     for (int k = 0; k < 4; k++) {
                         uint16_t w = vrow[(base_hw + k) & 1023];
                         tdst[mrow[k * 2 + 0]] = pal[w & 0xFF];
@@ -585,7 +624,7 @@ static void decode_vram_page_to_c3d(TexCacheEntry *e, uint16_t tpage, uint16_t c
                 /* 15-bit direct */
                 for (int tile_x = 0; tile_x < 32; tile_x++) {
                     uint32_t *tdst = dst + tile_y_base + (uint32_t)tile_x * 64u;
-                    int base_hw = tx + tile_x * 8;
+                    int base_hw = tx + (window_coord(tile_x*8, e->window, e->window >> 10) / 1);
                     for (int k = 0; k < 8; k++) {
                         tdst[mrow[k]] = psx555_to_ctr_abgr(vrow[(base_hw + k) & 1023]);
                     }
@@ -605,11 +644,18 @@ static inline void refresh_tex_if_dirty(TexCacheEntry *e, uint16_t tpage, uint16
     (void)tp;
     if (e->page_gen == pgen && e->clut_gen == cgen) return;
     /* Accumulate-per-entry dirty tile-row mask: works across 4-bit, 8-bit, 15-bit AND multi-write frames! */
-    uint32_t rmask = (e->clut_gen == cgen && e->dirty_ymask != 0u) ? e->dirty_ymask : 0xFFFFFFFFu;
+    uint32_t rmask = (!e->window && e->clut_gen == cgen && e->dirty_ymask != 0u) ? e->dirty_ymask : 0xFFFFFFFFu;
     decode_vram_page_to_c3d(e, tpage, clut, rmask);
     e->page_gen = pgen;
     e->clut_gen = cgen;
     e->dirty_ymask = 0u;
+}
+
+/* A batch retains the exact texels seen at its OT position until both eyes finish.
+ * Pinned entries may be shared only while the source and palette still match. */
+static bool tex_reusable(const TexCacheEntry *e, uint32_t key, uint32_t pg, uint32_t cg) {
+    return e->valid && e->key == key && e->window == g_window &&
+           (e->last_frame != g_pass || (e->page_gen == pg && e->clut_gen == cg));
 }
 
 static int resolve_tex_slot(uint16_t tpage, uint16_t clut) {
@@ -626,33 +672,38 @@ static int resolve_tex_slot(uint16_t tpage, uint16_t clut) {
     int hint = g_tex_hash[h];
     if (hint >= 0) {
         TexCacheEntry *he = &g_tex_cache[hint];
-        if (he->valid && he->key == key) {
-            he->last_frame = g_frame_count;
+        if (tex_reusable(he, key, pgen, cgen)) {
+            he->last_frame = g_pass;
             refresh_tex_if_dirty(he, tpage, clut, tp, pgen, cgen);
             return hint;
         }
     }
 
     int free_idx = -1;
-    int lru_idx = 0;
+    int lru_idx = -1;
     uint32_t lru_frame = 0xFFFFFFFFu;
 
     for (int i = 0; i < g_tex_slot_cap; i++) {
         TexCacheEntry *e = &g_tex_cache[i];
-        if (e->valid && e->key == key) {
-            e->last_frame = g_frame_count;
+        if (tex_reusable(e, key, pgen, cgen)) {
+            e->last_frame = g_pass;
             refresh_tex_if_dirty(e, tpage, clut, tp, pgen, cgen);
             g_tex_hash[h] = (int8_t)i;
             return i;
         }
         if (!e->valid && free_idx < 0) free_idx = i;
-        if (e->inited && e->last_frame < lru_frame) {
+        if (e->inited && e->last_frame != g_pass && e->last_frame < lru_frame) {
             lru_frame = e->last_frame;
             lru_idx = i;
         }
     }
 
     int slot = (free_idx >= 0) ? free_idx : lru_idx;
+    if (slot < 0) {
+        static unsigned warnings;
+        if (warnings++ < 8) psx_logf("WARN: all %d texture slots in use", g_tex_slot_cap);
+        return -1;
+    }
     TexCacheEntry *e = &g_tex_cache[slot];
     if (!e->inited) {
         if ((slot >= 32 && linearSpaceFree() < (4u * 1024u * 1024u)) ||
@@ -662,6 +713,7 @@ static int resolve_tex_slot(uint16_t tpage, uint16_t clut) {
                 g_tex_slot_cap = slot;
                 psx_logf("WARN: Old 3DS linear RAM cap reached; recycling %d tex slots (linearFree=%u KB)",
                          g_tex_slot_cap, (unsigned)(linearSpaceFree() / 1024u));
+                if (lru_idx < 0) return -1;
                 slot = lru_idx;
                 e = &g_tex_cache[slot];
                 if (!e->inited) return -1;
@@ -675,11 +727,12 @@ static int resolve_tex_slot(uint16_t tpage, uint16_t clut) {
             e->inited = 1;
         }
     }
+    e->window = g_window;
     e->key = key;
     e->page_gen = pgen;
     e->clut_gen = cgen;
     e->dirty_ymask = 0u;
-    e->last_frame = g_frame_count;
+    e->last_frame = g_pass;
     e->valid = 1;
     decode_vram_page_to_c3d(e, tpage, clut, 0xFFFFFFFFu);
     g_tex_hash[h] = (int8_t)slot;
@@ -801,10 +854,20 @@ static inline uint32_t min_ot_words_for_cmd(uint8_t cmd) {
 
 static inline void emit_tri(const PsxVert *a, const PsxVert *b, const PsxVert *c,
                             int tex_slot, uint8_t raw_tex, uint8_t semi, uint8_t abr, uint8_t nearest) {
-    if (g_cur_verts + 3 > MAX_PSX_VERTS) {
+    if (g_cur_verts + 3 > g_vert_capacity && g_vert_capacity < MAX_PSX_VERTS * 4u &&
+        linearSpaceFree() > 2u*g_vert_capacity*sizeof(PsxVert) + 1024u*1024u) {
+        PsxVert *larger = linearAlloc(2u*g_vert_capacity*sizeof(PsxVert));
+        if (larger) {
+            memcpy(larger, g_vbo, g_cur_verts*sizeof(PsxVert));
+            linearFree(g_vbo);
+            g_vbo = larger;
+            g_vert_capacity *= 2;
+        }
+    }
+    if (g_cur_verts + 3 > g_vert_capacity) {
         if (g_vbo_overflow_warns < 8) {
             g_vbo_overflow_warns++;
-            psx_logf("WARN: VBO vertex cap reached (%u) at frame %u", (unsigned)MAX_PSX_VERTS, (unsigned)g_frame_count);
+            psx_logf("WARN: VBO vertex cap reached (%u) at frame %u", (unsigned)g_vert_capacity, (unsigned)g_frame_count);
         }
         return;
     }
@@ -827,7 +890,19 @@ static inline void emit_tri(const PsxVert *a, const PsxVert *b, const PsxVert *c
         }
     }
 
-    if (g_cur_batches >= MAX_PSX_BATCHES) return;
+    if (g_cur_batches >= g_batch_capacity && g_batch_capacity < 4u*MAX_PSX_BATCHES) {
+        DrawBatch *larger = malloc(2u*g_batch_capacity*sizeof(*larger));
+        if (larger) {
+            memcpy(larger, g_batches, g_cur_batches*sizeof(*larger));
+            if (g_batches != g_initial_batches) free(g_batches);
+            g_batches = larger;
+            g_batch_capacity *= 2;
+        }
+    }
+    if (g_cur_batches >= g_batch_capacity) {
+        if (g_vbo_overflow_warns++ < 8) psx_logf("WARN: batch capacity reached");
+        return;
+    }
     DrawBatch *nb = &g_batches[g_cur_batches++];
     nb->first_vert = g_cur_verts;
     nb->vert_count = 3;
@@ -896,13 +971,18 @@ void DrawOTag(u_long *ot) {
         C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
     }
 
+    ++g_pass; /* Distinct even for two submissions in one simulation tick. */
+    g_cur_tpage = g_draw_env.tpage;
+    g_window = texture_window(&g_draw_env.tw);
     g_cur_verts = 0;
     g_cur_batches = 0;
     /* Framebuffer-local origin offset (normally (0, 0) since ofs == clip.xy) */
     int base_x = g_draw_env.clip.x;
     int base_y = g_draw_env.clip.y;
-    float ox = (float)(g_draw_env.ofs[0] - base_x);
-    float oy = (float)(g_draw_env.ofs[1] - base_y);
+    /* PS1 draws into the opposite VRAM page. Apply screen offsets in local
+     * coordinates, never as a second 256-line page displacement. */
+    float ox = (float)(g_draw_env.ofs[0] - base_x + g_disp_env.screen.x);
+    float oy = (float)(g_draw_env.ofs[1] - base_y + g_disp_env.screen.y);
     g_clip_x = 0;
     g_clip_y = 0;
     g_clip_w = (g_draw_env.clip.w > 0 && g_draw_env.clip.w <= 320) ? g_draw_env.clip.w : 320;
@@ -966,6 +1046,9 @@ void DrawOTag(u_long *ot) {
 
             if (cmd == 0xE1) {
                 g_cur_tpage = (uint16_t)(words[1] & 0xFFFFu);
+                if (len >= 2 && (words[2] >> 24) == 0xE2) g_window = words[2] & 0xFFFFFu;
+            } else if (cmd == 0xE2) {
+                g_window = words[1] & 0xFFFFFu;
             } else if (cmd == 0x80 && len >= 4) {
                 /* DR_MOVE: VRAM-to-VRAM copy inside OT */
                 RECT r;
@@ -1149,6 +1232,7 @@ void DrawOTag(u_long *ot) {
     }
 
     if (!g_psx_in_interp_frame) g_frame_count++;
+    else ++g_mid_count;
     g_total_prims += prims;
 
     if (g_c3d_ready) {
@@ -1170,7 +1254,9 @@ void DrawOTag(u_long *ot) {
             C3D_RenderTarget *tgt = (eye == 0) ? g_top_target : g_top_right;
             float eye_shift = (num_eyes == 1) ? 0.0f : ((eye == 0) ? -slider : slider);
 
-            C3D_RenderTargetClear(tgt, C3D_CLEAR_COLOR, clear_rgba, 0);
+            if (!g_target_valid[eye] || !g_disp_mask || g_draw_env.isbg)
+                C3D_RenderTargetClear(tgt, C3D_CLEAR_COLOR, clear_rgba, 0);
+            g_target_valid[eye] = true;
             C3D_FrameDrawOn(tgt);
 
             if (g_disp_mask && g_cur_batches > 0) {
@@ -1200,6 +1286,10 @@ void DrawOTag(u_long *ot) {
                 int last_blend_mode = -1; /* 0=opaque, 1..4=abr 0..3 */
                 for (uint32_t i = 0; i < g_cur_batches; i++) {
                     const DrawBatch *b = &g_batches[i];
+                    int height = g_disp_env.disp.h;
+                    int width = g_disp_env.disp.w;
+                    if (height <= 0 || height > 240) height = 240;
+                    if (width <= 0 || width > 320) width = 320;
                     int sc_left   = 240 - (b->clip_y + b->clip_h);
                     int sc_right  = 240 - b->clip_y;
                     int sc_bottom, sc_top;
@@ -1219,6 +1309,8 @@ void DrawOTag(u_long *ot) {
                         if (sc_bottom < 40) sc_bottom = 40;
                         if (sc_top > 360) sc_top = 360;
                     }
+                    if (sc_left < 240-height) sc_left = 240-height;
+                    if (width < 320 && sc_top > 40+width) sc_top = 40+width;
                     if (sc_left < 0) sc_left = 0;
                     if (sc_right > 240) sc_right = 240;
                     if (sc_left >= sc_right || sc_bottom >= sc_top) continue;
@@ -1320,19 +1412,18 @@ void DrawOTag(u_long *ot) {
         return;
     }
 
-    psx_pad_poll();
     psx_cd_tick();
 
     if (g_frame_count <= 3 || (g_frame_count % 300) == 0) {
         uint32_t asfx = 0, aseq = 0, axa = 0;
         psx_snd_get_stats(&asfx, &aseq, &axa);
-        psx_logf("FRAME %u [st=%u ar=%u sc=%u]: %d.%dfps prims=%u batches=%u verts=%u tex_up=%u mem=%uKB snd(sfx=%u seq=%u xa=%u ur=%u)",
+        psx_logf("FRAME %u [st=%u ar=%u sc=%u]: %d.%dfps prims=%u batches=%u verts=%u tex_up=%u mem=%uKB mid=%u snd(sfx=%u seq=%u xa=%u ur=%u)",
                  (unsigned)g_frame_count, (unsigned)Game_work.stage_no, (unsigned)Game_work.area_no,
                  (unsigned)Scene_work.id_01, g_3ds_fps_x10 / 10, g_3ds_fps_x10 % 10,
                  (unsigned)prims, (unsigned)g_cur_batches,
                  (unsigned)g_cur_verts, (unsigned)g_tex_uploads,
                  (unsigned)(linearSpaceFree() / 1024u),
-                 (unsigned)asfx, (unsigned)aseq, (unsigned)axa, (unsigned)psx_snd_get_underruns());
+                 (unsigned)g_mid_count, (unsigned)asfx, (unsigned)aseq, (unsigned)axa, (unsigned)psx_snd_get_underruns());
     }
 
     if (!aptMainLoop()) {

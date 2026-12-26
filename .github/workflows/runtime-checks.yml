@@ -1,0 +1,13 @@
+name: Runtime regression checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test portable portions of the 3DS runtime
+        run: python3 decomp_port/tests/regression.py
+        env:
+          CC: clang

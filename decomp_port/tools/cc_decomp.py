@@ -90,10 +90,28 @@ def rewrite_psx_literals(src_text):
     out = RE_RAM_CAST.sub(repl_ram, out)
     out = RE_TOT_CAST.sub(r'(\1(g_psx_kernel_tot + 0x100))', out)
     out = RE_PRIM_EXPR.sub('(POLY_FT4 *)((uintptr_t)g_psx_ram + 0x1B8000', out)
+    # Stage 19 bank 2 has an extra 512-byte VAG table beyond the PS1 tone slot.
+    if 'Cd_comb_work.u.vab.slot = head->arg[0];' in out:
+        out = out.replace('Cd_comb_work.u.vab.slot = head->arg[0];',
+                          'psx_bank_begin(head->arg[0],head->arg[3],head->size,head->count,head->arg[2]); '
+                          'Cd_comb_work.u.vab.slot = head->arg[0];')
+        out, count = re.subn(r'Cd_comb_work\.u\.vab\.dest = [^;]*head->arg\[0\] \* 0x1820;',
+                             'Cd_comb_work.u.vab.dest = psx_bank_header;', out)
+        assert count == 1
+        out, count = re.subn(r'= SsVabOpenHeadSticky\(\s*[^,]+, Cd_comb_work.u.vab.slot, Cd_comb_work.u.vab.sbaddr\);',
+                             '= psx_bank_open(Cd_comb_work.u.vab.slot, Cd_comb_work.u.vab.sbaddr);', out)
+        assert count == 1
+        out = out.replace('if (SsVabTransBodyPartly(', 'if (psx_bank_transfer(')
     out = RE_CD_DEST.sub('psx_comb_data_begin((uint32_t)head->arg[0], (uint32_t)head->size); Cd_comb_work.u.data.dest = (uint8 *)psx_translate_ptr((uint32_t)head->arg[0]);', out)
-    out = RE_CD_DATA_DONE.sub('if (--Cd_comb_work.count == 0) { psx_comb_data_finish(); Cd_head_state = 0; }', out)
+    out = RE_CD_DATA_DONE.sub('if (--Cd_comb_work.count == 0) { psx_comb_data_finish(); Cd_head_state = 0; }', out, count=1)
     out = RE_BREAK_ASM.sub('psx_debug_break()', out)
     out = RE_MC_CALL.sub(r'psx_mc_\1(', out)
+    # Return SD flush, verification and rename failures to the game's card UI.
+    for op, error in [('write', -1), ('read', 3)]:
+        pattern = rf'if \(psx_mc_{op}\(fd, buf, size\) == -1\)\s*\{{\s*return {error};\s*\}}\s*psx_mc_close\(fd\);'
+        out = re.sub(pattern, f'if (psx_mc_{op}(fd, buf, size) == -1) {{ psx_mc_close(fd); return {error}; }} '
+                              f'if (psx_mc_close(fd) == -1) return {error};', out)
+    out = out.replace('Pad_update(&Joy1);', '{ extern void psx_pad_poll(void); psx_pad_poll(); } Pad_update(&Joy1);')
     out = RE_TAIL_ONE.sub('{ static u_long _psx_dummy_tail = 0; tail = &_psx_dummy_tail; }', out)
     out = RE_VSYNC_SPIN.sub(lambda m: m.group(0)[:-1] + ' extern void psx_vsync_wait_step(void); psx_vsync_wait_step(); }', out)
     out = RE_STAGE_MOUTH_A.sub(r'if (!\1) { static STAGE_MOUTH _zm[2] = {{0, 0}, {0, -1}}; \1 = _zm; } count = \1->count;', out)
@@ -107,6 +125,8 @@ def rewrite_psx_literals(src_text):
     out = RE_UNTAG_OR80.sub(r'psx_untag24((uint32_t)(\1))', out)
     out = RE_HED_IDX_CMP.sub('psx_untag24(Stage_hed_tbl[j].model) == psx_untag24((uint32_t)Stage_idx_tbl[i].ptr)', out)
     out = RE_CUTSCENE_SKIP.sub('if (1)', out)
+    out = re.sub(r'(sint32 func_8001DE84\(void\)\s*\{[^}]*?)(return 1;)',
+                 r'\1{ extern void psx_interp60_reset(void); psx_interp60_reset(); } \2', out)
     out = RE_PRIM_TRI_GUARD.sub('tri = m->tri; n = m->n_tri; if (n == 0 || !tri) return;', out)
     out = RE_PRIM_QUAD_GUARD.sub('quad = m->quad; n = m->n_quad; if (n == 0 || !quad) return;', out)
     out = RE_SHL_CALL.sub('((void (*)(void *))D_80089820[D_800988F8->id])(D_800988F8)', out)

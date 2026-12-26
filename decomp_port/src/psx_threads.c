@@ -2,6 +2,7 @@
 #include "psyq/libapi.h"
 #include "psyq/libsn.h"
 #include <stdio.h>
+#include <errno.h>
 #include <string.h>
 #include <dirent.h>
 #include <sys/stat.h>
@@ -254,6 +255,13 @@ long _card_write(long chan, long block, u_char *buf) {
 void _new_card(void) {}
 
 static DIR *g_mc_dir = NULL;
+/* Consumed by the bottom UI on the main cooperative thread. */
+static int mc_notice;
+int psx_mc_take_notice(void) {
+    int status = mc_notice;
+    mc_notice = 0;
+    return status;
+}
 
 static int mc_make_sd_path(const char *psx_devname, char *out, size_t out_sz) {
     if (!psx_devname) return 0;
@@ -262,10 +270,12 @@ static int mc_make_sd_path(const char *psx_devname, char *out, size_t out_sz) {
     if (colon && strncmp(psx_devname, "bu00", 4) != 0) return 0;
     const char *base = colon ? (colon + 1) : psx_devname;
     while (*base == '/' || *base == '\\') base++;
-    if (!*base) return 0;
+    if (!*base || strlen(base) > 20 || strpbrk(base, "/\\:") || strstr(base, "..")) return 0;
     snprintf(out, out_sz, "%s/%s", kSaveDir, base);
     return 1;
 }
+
+static int mc_verify_save_integrity(const char *path);
 
 struct DIRENTRY *nextfile(struct DIRENTRY *dir) {
     if (!g_mc_dir || !dir) return NULL;
@@ -273,16 +283,20 @@ struct DIRENTRY *nextfile(struct DIRENTRY *dir) {
     while ((de = readdir(g_mc_dir)) != NULL) {
         if (de->d_name[0] == '.') continue;
         size_t nlen = strlen(de->d_name);
-        if (nlen > 4 && (strcmp(de->d_name + nlen - 4, ".tmp") == 0 ||
-                         strcmp(de->d_name + nlen - 4, ".bak") == 0)) {
-            continue;
-        }
+        int backup = nlen > 4 && !strcmp(de->d_name+nlen-4, ".bak");
+        if (nlen > 4 && !strcmp(de->d_name+nlen-4, ".tmp")) continue;
+        size_t len = nlen - (backup ? 4 : 0);
+        if (!len || len >= sizeof(dir->name)) continue;
         char full[320];
-        snprintf(full, sizeof(full), "%s/%s", kSaveDir, de->d_name);
+        snprintf(full, sizeof(full), "%s/%.*s", kSaveDir, (int)len, de->d_name);
+        if (backup) {
+            if (mc_verify_save_integrity(full)) continue;
+            strcat(full, ".bak");
+        }
         struct stat st;
-        if (stat(full, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        if (stat(full, &st) || !S_ISREG(st.st_mode) || !mc_verify_save_integrity(full)) continue;
         memset(dir, 0, sizeof(*dir));
-        strncpy(dir->name, de->d_name, sizeof(dir->name) - 1);
+        memcpy(dir->name, de->d_name, len);
         long sz = (long)st.st_size;
         if (sz < 8192) sz = 8192;
         dir->size = ((sz + 8191) / 8192) * 8192;
@@ -308,32 +322,11 @@ typedef struct {
     FILE *fp;
     int is_write;
     int write_err;
+    int reservation;
     char final_path[320];
     char tmp_path[336];
 } McHandle;
 static McHandle g_mc_fds[MAX_MC_FDS];
-
-static int mc_copy_file(const char *src, const char *dst) {
-    FILE *in = fopen(src, "rb");
-    if (!in) return 0; /* no existing file to copy */
-    FILE *out = fopen(dst, "wb");
-    if (!out) { fclose(in); return -1; }
-    uint8_t buf[4096];
-    size_t n;
-    int err = 0;
-    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
-        if (fwrite(buf, 1, n, out) != n) { err = 1; break; }
-    }
-    if (ferror(in)) err = 1;
-    if (fflush(out) != 0) err = 1;
-    if (fclose(out) != 0) err = 1;
-    fclose(in);
-    if (err) {
-        remove(dst);
-        return -1;
-    }
-    return 1;
-}
 
 /* Exact Mega Man Legends save-file integrity verifier:
  * Checks PS1 memory card 'SC' header (bytes 0..1) and, for full 0x1F00-byte MML saves,
@@ -341,13 +334,14 @@ static int mc_copy_file(const char *src, const char *dst) {
 static int mc_verify_save_integrity(const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) return 0;
-    uint32_t save[0x7C0];
+    /* Cooperative card API: avoid consuming half the 16 KiB fiber stack. */
+    static uint32_t save[0x7C0];
     size_t got = fread(save, 1, sizeof(save), f);
-    fclose(f);
-    if (got < 128u) return 0;
+    int good = got == sizeof(save) && !ferror(f);
+    if (fclose(f) || !good) return 0;
     const uint8_t *b = (const uint8_t *)save;
     if (b[0] != 'S' || b[1] != 'C') return 0;
-    if (got < sizeof(save)) return 1; /* Non-MML / header-only PS1 MC file with valid SC magic */
+
 
     static const struct { uint32_t lo, hi, seed_idx; uint32_t x0, x1, x2; int inv0; } kBlks[6] = {
         { 0x000u, 0x05Cu, 0x05Cu, 0x00000000u, 0xE1E1E1E1u, 0x57575757u, 0 },
@@ -408,18 +402,13 @@ long psx_mc_open(char *devname, int flag) {
     FILE *fp = NULL;
     if ((flag & O_CREAT) || (flag & O_WRONLY)) {
         h->is_write = 1;
-        if (!(flag & O_CREAT)) {
-            /* Preserve existing file bytes on non-creating O_WRONLY updates */
-            int cprc = mc_copy_file(h->final_path, h->tmp_path);
-            if (cprc < 0) {
-                psx_logf("ERR: MC pre-copy to .tmp failed (SD full?) for %s", h->final_path);
-                return -1;
-            }
-            fp = fopen(h->tmp_path, "r+b");
-            if (!fp) fp = fopen(h->tmp_path, "wb");
-        } else {
-            fp = fopen(h->tmp_path, "wb");
-        }
+        /* The card writer creates/closes, then reopens to write the full image.
+         * Never promote an empty reservation or pre-fill a short write with stale bytes. */
+        for (int i=0; i<MAX_MC_FDS; i++)
+            if (g_mc_fds[i].fp && g_mc_fds[i].is_write &&
+                !strcmp(g_mc_fds[i].final_path, path)) return -1;
+        h->reservation = (flag & O_CREAT) != 0;
+        fp = fopen(h->tmp_path, "wb");
     } else {
         if (mc_verify_save_integrity(h->final_path)) {
             fp = fopen(h->final_path, "rb");
@@ -430,13 +419,26 @@ long psx_mc_open(char *devname, int flag) {
             snprintf(bak, sizeof(bak), "%s.bak", h->final_path);
             if (mc_verify_save_integrity(bak)) {
                 fp = fopen(bak, "rb");
-                if (fp) psx_logf("WARN: primary save invalid/corrupt; recovered checksum-verified backup %s", bak);
+                if (fp) {
+                    if (!mc_notice) mc_notice = 1;
+                    psx_logf("WARN: recovered checksum-verified backup %s", bak);
+                } else {
+                    mc_notice = 2;
+                    psx_logf("ERR: backup could not be reopened %s", bak);
+                }
             } else {
-                fp = fopen(h->final_path, "rb");
+                struct stat st;
+                if (!stat(h->final_path, &st) || errno != ENOENT || !stat(bak, &st) || errno != ENOENT) {
+                    mc_notice = 2;
+                    psx_logf("ERR: no verified save or backup for %s", h->final_path);
+                }
             }
         }
     }
-    if (!fp) return -1;
+    if (!fp) {
+        if (h->is_write) mc_notice = 3;
+        return -1;
+    }
     h->fp = fp;
     psx_logf("MC open fd=%d path=%s flag=0x%X (atomic=%d)", slot + 10, path, flag, h->is_write);
     return (long)(slot + 10);
@@ -450,18 +452,22 @@ int psx_mc_close(int fd) {
     if (h->is_write) {
         if (fflush(h->fp) != 0) err = 1;
         int raw_fd = fileno(h->fp);
-        if (raw_fd >= 0 && fsync(raw_fd) != 0) err = 1;
+        if (raw_fd < 0 || (fsync(raw_fd) && errno != ENOSYS && errno != ENOTSUP)) err = 1;
     }
     if (fclose(h->fp) != 0) err = 1;
     h->fp = NULL;
 
     if (h->is_write) {
         struct stat st_tmp;
-        if (!err && (stat(h->tmp_path, &st_tmp) != 0 || st_tmp.st_size <= 0)) {
-            psx_logf("ERR: atomic save .tmp empty/missing for %s", h->final_path);
+        if (!err && h->reservation && !stat(h->tmp_path, &st_tmp) && !st_tmp.st_size)
+            return remove(h->tmp_path);
+        if (!err && (stat(h->tmp_path, &st_tmp) || st_tmp.st_size != 0x1F00 ||
+                     !mc_verify_save_integrity(h->tmp_path))) {
+            psx_logf("ERR: atomic save .tmp length or checksum failed for %s", h->final_path);
             err = 1;
         }
         if (err) {
+            mc_notice = 3;
             remove(h->tmp_path);
             psx_logf("ERR: atomic save aborted for %s (preserved previous save)", h->final_path);
             return -1;
@@ -471,19 +477,23 @@ int psx_mc_close(int fd) {
         char bak_path[336];
         snprintf(bak_path, sizeof(bak_path), "%s.bak", h->final_path);
         struct stat st_old;
-        int moved_old = 0;
-        if (stat(h->final_path, &st_old) == 0) {
-            if (mc_verify_save_integrity(h->final_path)) {
-                remove(bak_path);
-                if (rename(h->final_path, bak_path) == 0) moved_old = 1;
-            } else {
-                remove(h->final_path);
-            }
+        char previous[336];
+        int moved_old = stat(h->final_path, &st_old) == 0;
+        if (!moved_old && errno != ENOENT) goto failed;
+        if (moved_old) {
+            if (mc_verify_save_integrity(h->final_path))
+                strcpy(previous, bak_path);
+            else
+                snprintf(previous, sizeof(previous), "%s.bad", h->final_path);
+            if (remove(previous) && errno != ENOENT) goto failed;
+            if (rename(h->final_path, previous)) goto failed;
         }
-        if (rename(h->tmp_path, h->final_path) != 0) {
-            psx_logf("ERR: atomic rename failed for %s (restoring backup)", h->final_path);
-            if (moved_old) rename(bak_path, h->final_path);
-            remove(h->tmp_path);
+        if (rename(h->tmp_path, h->final_path)) {
+            if (moved_old && rename(previous, h->final_path))
+                psx_logf("ERR: rollback failed, previous file at %s", previous);
+failed:
+            mc_notice = 3;
+            psx_logf("ERR: save commit failed for %s errno=%d", h->final_path, errno);
             return -1;
         }
         psx_logf("MC atomic save committed: %s (%ld B)", h->final_path, (long)st_tmp.st_size);
@@ -495,7 +505,7 @@ long psx_mc_read(long fd, void *buf, long n) {
     int slot = (int)fd - 10;
     if (slot < 0 || slot >= MAX_MC_FDS || !g_mc_fds[slot].fp || !buf || n < 0) return -1;
     size_t got = fread(buf, 1, (size_t)n, g_mc_fds[slot].fp);
-    if (got == 0 && ferror(g_mc_fds[slot].fp)) return -1;
+    if (got != (size_t)n || ferror(g_mc_fds[slot].fp)) return -1;
     return (long)got;
 }
 

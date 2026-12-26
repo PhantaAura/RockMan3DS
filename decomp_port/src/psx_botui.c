@@ -17,6 +17,8 @@
 #include "game.h"
 #include "player.h"
 #include "scene.h"
+#include "moji.h"
+#include <sys/stat.h>
 #include "pad.h"
 #include "code_8006430C.h"
 #include <stdio.h>
@@ -58,6 +60,7 @@ void psx_settings_load(void) {
     g_3ds_60fps = g_3ds_is_n3ds ? 1 : 0; /* New 3DS defaults to silky 60 FPS; Old 3DS locks to 30 FPS */
 
     FILE *f = fopen(kSettingsPath, "r");
+    if (!f) f = fopen("sdmc:/3ds/RockMan3DS/settings.cfg.bak", "r");
     if (!f) return;
     char key[32];
     int val = 0;
@@ -84,8 +87,10 @@ void psx_settings_load(void) {
 }
 
 void psx_settings_save(void) {
-    FILE *f = fopen(kSettingsPath, "w");
-    if (!f) return;
+    const char *tmp = "sdmc:/3ds/RockMan3DS/settings.cfg.tmp";
+    const char *bak = "sdmc:/3ds/RockMan3DS/settings.cfg.bak";
+    FILE *f = fopen(tmp, "w");
+    if (!f) { psx_logf("ERR: cannot write settings"); return; }
     fprintf(f, "widescreen=%d\n", g_3ds_widescreen);
     fprintf(f, "stereo=%d\n", g_3ds_stereo_enabled);
     fprintf(f, "fps60=%d\n", g_3ds_60fps);
@@ -99,7 +104,19 @@ void psx_settings_save(void) {
     fprintf(f, "shoulder_mode=%d\n", g_3ds_shoulder_mode);
     fprintf(f, "cstick_inv_x=%d\n", g_3ds_cstick_inv_x);
     fprintf(f, "gyro_aim=%d\n", g_3ds_gyro_aim);
-    fclose(f);
+    int failed = ferror(f) || fflush(f);
+    if (fclose(f)) failed = 1;
+    struct stat st;
+    int rotate = !stat(kSettingsPath, &st);
+    if (!failed && rotate) {
+        remove(bak);
+        failed = rename(kSettingsPath, bak);
+    }
+    if (!failed && rename(tmp, kSettingsPath)) {
+        if (rotate) rename(bak, kSettingsPath);
+        failed = 1;
+    }
+    if (failed) psx_logf("ERR: settings commit failed");
 }
 
 /* Ring buffer for optional Debug Log viewer (accessible inside Options) */
@@ -133,7 +150,7 @@ typedef struct {
     int tex_mode;
 } BotSpan;
 
-#define BOT_MAX_SPANS 256
+#define BOT_MAX_SPANS (BOT_MAX_VERTS / 6)
 static BotSpan g_bot_spans[BOT_MAX_SPANS];
 static uint32_t g_bot_span_count = 0;
 
@@ -143,8 +160,7 @@ static int g_bot_u_eye  = -1;
 static C3D_Mtx g_bot_proj;
 
 /* Native Nintendo 3DS system font (BCFNT) sheets + fallback 5x7 bitmap texture */
-#define MAX_SYSFONT_SHEETS 16
-static C3D_Tex g_sysfont_sheets[MAX_SYSFONT_SHEETS];
+static C3D_Tex *g_sysfont_sheets;
 static int g_sysfont_num_sheets = 0;
 static int g_sysfont_ready = 0;
 static C3D_Tex g_font_tex;
@@ -213,7 +229,10 @@ static bool init_system_font(void) {
     }
     TGLP_s *tglp = fontGetGlyphInfo(NULL);
     if (!tglp || tglp->nSheets == 0 || !tglp->sheetData) return false;
-    int n = (tglp->nSheets > MAX_SYSFONT_SHEETS) ? MAX_SYSFONT_SHEETS : (int)tglp->nSheets;
+    int n = tglp->nSheets;
+    if (!tglp->nRows || !tglp->nLines || !tglp->sheetSize || !tglp->sheetWidth || !tglp->sheetHeight) return false;
+    g_sysfont_sheets = calloc(n, sizeof(*g_sysfont_sheets));
+    if (!g_sysfont_sheets) return false;
     for (int i = 0; i < n; i++) {
         C3D_Tex *tex = &g_sysfont_sheets[i];
         memset(tex, 0, sizeof(*tex));
@@ -261,7 +280,22 @@ static bool build_fallback_font_texture(void) {
     return true;
 }
 
-void psx_botui_init(shaderProgram_s *prog, int u_proj, int u_eye) {
+static bool lcd_ready, backlight_off;
+static void bottom_power(bool off) {
+    if (off == backlight_off || !lcd_ready) return;
+    Result rc = off ? GSPLCD_PowerOffBacklight(GSPLCD_SCREEN_BOTTOM)
+                    : GSPLCD_PowerOnBacklight(GSPLCD_SCREEN_BOTTOM);
+    if (R_SUCCEEDED(rc)) backlight_off = off;
+    else if (off) {
+        psx_logf("WARN: bottom backlight control unavailable");
+        gspLcdExit();
+        lcd_ready = false;
+    }
+}
+
+void psx_ui_restore_light(void) { bottom_power(false); }
+
+bool psx_botui_init(shaderProgram_s *prog, int u_proj, int u_eye) {
     psx_settings_load();
     g_bot_prog = prog;
     g_bot_u_proj = u_proj;
@@ -271,24 +305,29 @@ void psx_botui_init(shaderProgram_s *prog, int u_proj, int u_eye) {
     if (!g_bot_vbo) {
         psx_logf("ERR: bottom-screen VBO linearAlloc failed (linearFree=%u KB)",
                  (unsigned)(linearSpaceFree() / 1024u));
-        return;
+        return false;
     }
-    if (!init_system_font()) {
-        if (!build_fallback_font_texture()) {
-            linearFree(g_bot_vbo);
-            g_bot_vbo = NULL;
-            return;
-        }
+    if (!build_fallback_font_texture()) {
+        linearFree(g_bot_vbo);
+        g_bot_vbo = NULL;
+        return false;
     }
+    init_system_font();
+    lcd_ready = R_SUCCEEDED(gspLcdInit());
     g_bot_ready = 1;
+    return true;
 }
 
 void psx_botui_shutdown(void) {
     if (!g_bot_ready) return;
+    psx_ui_restore_light();
+    if (lcd_ready) { gspLcdExit(); lcd_ready = false; }
     if (g_fallback_font_ready) {
         C3D_TexDelete(&g_font_tex);
         g_fallback_font_ready = 0;
     }
+    free(g_sysfont_sheets); /* Sheet pixels belong to the system. */
+    g_sysfont_sheets = NULL;
     g_sysfont_ready = 0;
     g_sysfont_num_sheets = 0;
     if (g_bot_vbo) { linearFree(g_bot_vbo); g_bot_vbo = NULL; }
@@ -354,67 +393,63 @@ static void draw_bevel_panel(float x, float y, float w, float h,
     draw_rect(x + w - 2.5f, y + 1, 1.5f, h - 2, lo_r, lo_g, lo_b, 255);
 }
 
-static float measure_text(float scale, const char *s) {
-    if (!s) return 0.0f;
-    if (g_sysfont_ready) {
-        float w = 0.0f;
-        const uint8_t *p = (const uint8_t *)s;
-        while (*p) {
-            uint32_t cp = 0;
-            ssize_t units = decode_utf8(&cp, p);
-            if (units <= 0) { p++; continue; }
-            p += units;
-            int gidx = fontGlyphIndexFromCodePoint(NULL, cp);
+/* Use the same UTF-8 decoder, glyph choice and advance for both passes. */
+static float layout_text(float x, float y, float scale, const char *s, bool draw,
+                         uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    const uint8_t *p = (const uint8_t *)s;
+    float cx = x;
+    while (p && *p) {
+        uint32_t cp;
+        ssize_t n = decode_utf8(&cp, p);
+        if (n <= 0) { cp = '?'; n = 1; }
+        p += n;
+        if (g_sysfont_ready) {
+            int idx = fontGlyphIndexFromCodePoint(NULL, cp);
+            TGLP_s *info = fontGetGlyphInfo(NULL);
+            int sheet = idx < 0 ? -1 : idx / info->nRows / info->nLines;
+            bool ok = sheet >= 0 && sheet < g_sysfont_num_sheets &&
+                      idx != fontGetInfo(NULL)->alterCharIndex && g_sysfont_sheets[sheet].data;
             fontGlyphPos_s gp;
-            fontCalcGlyphPos(&gp, NULL, gidx, 0, scale, scale);
-            w += gp.xAdvance;
+            if (ok) {
+                fontCalcGlyphPos(&gp, NULL, idx, GLYPH_POS_CALC_VTXCOORD, scale, scale);
+                ok = gp.sheetIndex == sheet && gp.xAdvance > 0 &&
+                     (cp == 32 || gp.vtxcoord.right > gp.vtxcoord.left);
+            }
+            static uint8_t logged[128];
+            if (draw && cp < 128 && !logged[cp]) {
+                logged[cp] = 1;
+                psx_logf("FONT U+%04X glyph=%d sheet=%d fallback=%d", (unsigned)cp, idx, sheet, !ok);
+            }
+            if (ok) {
+                if (draw && cp > 32)
+                    bot_emit_quad_raw(cx + gp.vtxcoord.left, y + gp.vtxcoord.top,
+                                      cx + gp.vtxcoord.right, y + gp.vtxcoord.bottom,
+                                      gp.texcoord.left, gp.texcoord.top, gp.texcoord.right, gp.texcoord.bottom,
+                                      r,g,b,a,r,g,b,a,sheet);
+                cx += gp.xAdvance;
+                continue;
+            }
         }
-        return w;
+        if (cp >= 'a' && cp <= 'z') cp -= 'a' - 'A';
+        if (cp < 32 || cp > 95) cp = '?';
+        int idx = cp - 32;
+        float unit = scale * 2.0f;
+        if (draw && idx) {
+            float u = (idx & 15) / 16.0f, v = 1.0f - (idx >> 4) / 8.0f;
+            bot_emit_quad_raw(cx,y,cx+7*unit,y+8*unit,u,v,u+7.0f/128,v-0.125f,
+                              r,g,b,a,r,g,b,a,-2);
+        }
+        cx += 6*unit;
     }
-    float fsc = scale * 2.0f;
-    return (float)strlen(s) * 6.0f * fsc;
+    return cx - x;
+}
+
+static float measure_text(float scale, const char *s) {
+    return layout_text(0,0,scale,s,false,0,0,0,0);
 }
 
 static void draw_text_raw(float x, float y, float scale, const char *s, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
-    if (!s) return;
-    if (g_sysfont_ready) {
-        float cx = x;
-        const uint8_t *p = (const uint8_t *)s;
-        while (*p) {
-            uint32_t cp = 0;
-            ssize_t units = decode_utf8(&cp, p);
-            if (units <= 0) { p++; continue; }
-            p += units;
-            int gidx = fontGlyphIndexFromCodePoint(NULL, cp);
-            fontGlyphPos_s gp;
-            fontCalcGlyphPos(&gp, NULL, gidx, GLYPH_POS_CALC_VTXCOORD, scale, scale);
-            if (cp > 32 && gp.sheetIndex >= 0 && gp.sheetIndex < g_sysfont_num_sheets) {
-                bot_emit_quad_raw(cx + gp.vtxcoord.left,  y + gp.vtxcoord.top,
-                                  cx + gp.vtxcoord.right, y + gp.vtxcoord.bottom,
-                                  gp.texcoord.left,  gp.texcoord.top,
-                                  gp.texcoord.right, gp.texcoord.bottom,
-                                  r, g, b, a, r, g, b, a, gp.sheetIndex);
-            }
-            cx += gp.xAdvance;
-        }
-        return;
-    }
-    float fsc = scale * 2.0f;
-    float cx = x, cw = 7.0f * fsc, ch = 8.0f * fsc;
-    for (; *s; s++) {
-        unsigned char c = (unsigned char)*s;
-        if (c >= 'a' && c <= 'z') c = (unsigned char)(c - 'a' + 'A');
-        if (c < 32 || c > 95) c = '?';
-        int idx = (int)(c - 32);
-        if (idx > 0) {
-            float u0 = (float)((idx & 15) * 8) / 128.0f;
-            float v0 = 1.0f - (float)((idx >> 4) * 8) / 64.0f;
-            float u1 = u0 + 7.0f / 128.0f;
-            float v1 = v0 - 8.0f / 64.0f;
-            bot_emit_quad_raw(cx, y, cx + cw, y + ch, u0, v0, u1, v1, r, g, b, a, r, g, b, a, -2);
-        }
-        cx += 6.0f * fsc;
-    }
+    layout_text(x,y,scale,s,true,r,g,b,a);
 }
 
 static void draw_text(float x, float y, float scale, const char *s, uint8_t r, uint8_t g, uint8_t b) {
@@ -467,17 +502,20 @@ static const char *weapon_display_name(int w) {
     }
 }
 
+int psx_ui_modal(void) { return g_show_settings || g_3ds_show_log; }
+
 static int can_call_data_now(void) {
     return (Game_work.routine_0 == 3 &&
             Game_work.routine_1 == 2 &&
-            Scene_work.unk00 == 0 &&
+            Scene_work.unk00 == 0 && Moji_flag == 0 &&
             D_80098910.active_0 == 0);
 }
 
 static int current_ui_mode(void) {
     /* 0 = Title/Front-end, 1 = Cutscene, 2 = Active Gameplay */
-    if (Game_work.routine_0 < 3) return 0;
+    if (Game_work.routine_0 != 3) return Game_work.routine_0 < 3 ? 0 : 3;
     if (Scene_work.unk00 != 0) return 1;
+    if (Game_work.routine_1 != 2 || Moji_flag || D_80098910.active_0) return Moji_flag ? 4 : 3;
     return 2;
 }
 
@@ -544,9 +582,10 @@ uint16_t psx_botui_handle_touch(int held, int down, int up, int tx, int ty) {
     static int s_tstart_x = 0, s_tstart_y = 0;
     static int s_tprev_x = 0, s_tprev_y = 0;
     static int s_tbtn_down = -1;
-    static int s_tdragging = 0;
+    static int s_tdragging = 0, origin = -1, held_ticks = 0;
     uint16_t psx = 0;
     g_pressed_btn = -1;
+    if (psx_ui_modal()) origin = -1;
 
     if (g_3ds_show_log) {
         if (down) g_3ds_show_log = 0;
@@ -590,6 +629,8 @@ uint16_t psx_botui_handle_touch(int held, int down, int up, int tx, int ty) {
 
     int mode = current_ui_mode();
     if (down) {
+        origin = mode;
+        held_ticks = 0;
         s_tstart_x = s_tprev_x = tx;
         s_tstart_y = s_tprev_y = ty;
         s_tdragging = 0;
@@ -602,29 +643,35 @@ uint16_t psx_botui_handle_touch(int held, int down, int up, int tx, int ty) {
         }
     }
 
+    if (origin != mode) {
+        origin = s_tbtn_down = -1;
+        s_tdragging = 0;
+        return 0;
+    }
     if (held) {
+        if (held_ticks < 2) ++held_ticks;
         int ddx = tx - s_tprev_x;
         int ddy = ty - s_tprev_y;
         int dist = abs(tx - s_tstart_x) + abs(ty - s_tstart_y);
-        if (mode == 2 && !s_tdragging && dist >= 8) {
+        if (!s_tdragging && dist >= 8) {
             s_tdragging = 1;
             s_tbtn_down = -1;
         }
-        if (s_tdragging) {
+        if (s_tdragging && mode == 2) {
             g_3ds_touch_cam_dx += ddx;
             g_3ds_touch_cam_dy += ddy;
         } else if (g_3ds_ui_theme != 3) {
             if (mode == 2) {
                 int b = hit_rects(kGameBtns, GB_COUNT, tx, ty);
+                if (b != s_tbtn_down) b = -1;
                 g_pressed_btn = b;
-                if (b == GB_MAP) psx |= PAD_SELECT;
-                else if (b == GB_L2) psx |= PAD_L2;
-                else if (b == GB_MENU) psx |= PAD_START;
-                else if (b == GB_R2 && !(g_3ds_lockon_toggle && can_call_data_now())) psx |= PAD_R2;
+                if (held_ticks >= 2 && b == GB_L2) psx |= PAD_L2;
+                else if (held_ticks >= 2 && b == GB_R2 && !(g_3ds_lockon_toggle && can_call_data_now())) psx |= PAD_R2;
             } else {
                 int b = hit_rects(kTitleBtns, (mode == 1) ? 3 : 2, tx, ty);
+                if (b != s_tbtn_down) b = -1;
                 g_pressed_btn = b;
-                if (mode == 1 && b == TB_SKIP) psx |= PAD_START;
+
             }
         }
         s_tprev_x = tx;
@@ -632,19 +679,24 @@ uint16_t psx_botui_handle_touch(int held, int down, int up, int tx, int ty) {
     }
 
     if (up) {
+        origin = -1;
         if (!s_tdragging) {
             if (g_3ds_ui_theme == 3) {
                 g_3ds_ui_theme = 0;
                 psx_settings_save();
             } else if (mode == 2) {
                 switch (s_tbtn_down) {
+                    case GB_L2: if (held_ticks < 2) psx |= PAD_L2; break;
+                    case GB_MAP: psx |= PAD_SELECT; break;
+                    case GB_MENU: psx |= PAD_START; break;
                     case GB_DATA:
-                        if (can_call_data_now()) {
+                        if (can_call_data_now() && psx_can_save_now()) {
                             g_3ds_data_save_req = 1;
                             g_save_flash_frames = 30;
                         }
                         break;
                     case GB_R2:
+                        if (held_ticks < 2 && !g_3ds_lockon_toggle) psx |= PAD_R2;
                         if (g_3ds_lockon_toggle && can_call_data_now()) {
                             g_3ds_lockon_latched = !g_3ds_lockon_latched;
                         }
@@ -662,7 +714,8 @@ uint16_t psx_botui_handle_touch(int held, int down, int up, int tx, int ty) {
                     default: break;
                 }
             } else {
-                if (s_tbtn_down == TB_OPT) g_show_settings = 1;
+                if (mode == 1 && s_tbtn_down == TB_SKIP) psx |= PAD_START;
+                else if (s_tbtn_down == TB_OPT) g_show_settings = 1;
                 else if (s_tbtn_down == TB_DIM) { g_3ds_ui_theme = (g_3ds_ui_theme + 1) & 3; psx_settings_save(); }
             }
         }
@@ -672,8 +725,17 @@ uint16_t psx_botui_handle_touch(int held, int down, int up, int tx, int ty) {
     return psx;
 }
 
+extern int psx_mc_take_notice(void);
+static int save_status, notice_frames;
+
 static void draw_bottom_alert_or_hint(int dsp_ready, const char *hint) {
-    if (!dsp_ready) {
+    if (save_status) {
+        const char *msg = save_status == 1 ? "Recovered verified backup" :
+                          save_status == 2 ? "Save unreadable. Check boot.log" :
+                                             "Save failed. Check SD space";
+        draw_rect(0, 220, 320, 20, 115, 39, 14, 255);
+        draw_text_centered(160, 223, 0.42f, msg, 255, 245, 184);
+    } else if (!dsp_ready) {
         draw_rect(0, 220, 320, 20, 140, 38, 12, 255);
         draw_rect(0, 220, 320, 1, 255, 198, 72, 255);
         draw_text_centered(160, 223, 0.42f, "No Audio — Dump DSP Firmware in Rosalina", 255, 242, 165);
@@ -686,10 +748,14 @@ static void draw_bottom_alert_or_hint(int dsp_ready, const char *hint) {
 
 void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_count) {
     if (!g_bot_ready || !target) return;
+    bottom_power(g_3ds_ui_theme == 3 && !psx_ui_modal());
+    int notice = psx_mc_take_notice();
+    if (notice) { save_status = notice; notice_frames = 150; }
+    else if (notice_frames > 0 && !--notice_frames) save_status = 0;
     if (g_save_flash_frames > 0) g_save_flash_frames--;
 
     typedef struct {
-        int mode, show_log, show_settings, set_tab, ui_theme, pressed_btn, save_flash, log_head;
+        int notice, mode, show_log, show_settings, set_tab, ui_theme, pressed_btn, save_flash, log_head;
         int wide, stereo, fps60, show_fps, modern, fast_txt, lck_tgl, lck_lat, smooth, btn_p, shldr, cinv, gyro;
         int pct3d, fps_x10, dsp_ready, data_ok, pulse;
         int stage_no, area_no, life, life_max, wpn, arm_avail, cntn;
@@ -711,6 +777,7 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
     BotUiSnap snap;
     memset(&snap, 0, sizeof(snap));
     snap.mode          = mode;
+    snap.notice = save_status;
     snap.show_log      = g_3ds_show_log;
     snap.show_settings = g_show_settings;
     snap.set_tab       = g_settings_tab;
@@ -734,7 +801,7 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
     snap.pct3d         = g_show_settings ? pct3d : 0;
     snap.fps_x10       = g_3ds_show_fps ? g_3ds_fps_x10 : 0;
     snap.dsp_ready     = dsp_ready;
-    snap.data_ok       = can_call_data_now();
+    snap.data_ok       = psx_can_save_now();
     snap.pulse         = pulse_s;
     snap.stage_no      = Game_work.stage_no;
     snap.area_no       = Game_work.area_no;
@@ -768,7 +835,7 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
                 draw_text_raw(6, 25.0f + (float)i * 9.5f, 0.34f, g_log_ring[idx], 138, 244, 178, 255);
             }
         }
-    } else if (g_3ds_ui_theme == 3) {
+    } else if (g_3ds_ui_theme == 3 && !g_show_settings) {
         draw_rect(0, 0, 320, 240, 2, 4, 8, 255);
         draw_text_centered(160, 112, 0.44f, "Tap Screen to Wake Display", 48, 66, 92);
     } else if (g_show_settings) {
@@ -878,7 +945,7 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
         }
         draw_bottom_alert_or_hint(dsp_ready, "Settings save automatically to SD card");
         if (g_3ds_ui_theme == 2) draw_rect(0, 0, 320, 240, 0, 0, 0, 140);
-    } else if (mode == 0 || mode == 1) {
+    } else if (mode != 2) {
         /* Clean Nintendo-Native Title Screen or Cutscene Bottom Screen */
         draw_grad(0, 0, 320, 240, dark ? 10 : 10, dark ? 14 : 24, dark ? 22 : 58, dark ? 5 : 6, dark ? 7 : 13, dark ? 12 : 34);
         for (int y = 32; y < 220; y += 20) draw_rect(0, (float)y, 320, 1, dark ? 22 : 18, dark ? 28 : 44, dark ? 44 : 92, 65);
@@ -896,7 +963,11 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
             draw_text(248, 8, 0.42f, fpsb, 142, 234, 255);
         }
 
-        if (mode == 0) {
+        if (mode >= 3) {
+            draw_bevel_panel(24, 46, 272, 62, 14, 30, 68, 9, 18, 44, 78, 178, 245, 0);
+            draw_text_centered(160, 56, 0.48f, mode == 4 ? "Dialogue" : "Menu", 142, 232, 255);
+            draw_text_centered(160, 78, 0.42f, "Use the controls on the top screen", 240, 248, 255);
+        } else if (mode == 0) {
             draw_bevel_panel(24, 48, 272, 102, 16, 36, 82, 10, 22, 52, 86, 192, 252, 0);
             draw_text_centered(160, 62, 0.58f, "Mega Man Legends", 255, 236, 140);
             draw_text_centered(160, 86, 0.44f, "Flutter Tactical Link · Nintendo 3DS", 150, 228, 255);
@@ -916,7 +987,7 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
         draw_bevel_panel(164, 166, 110, 34, 24, 56, 112, 14, 32, 70, 96, 196, 255, g_pressed_btn == TB_DIM);
         draw_text_centered(219, 175, 0.46f, g_3ds_ui_theme == 0 ? "Dim Screen" : (g_3ds_ui_theme == 1 ? "Theme: Dark" : "Theme: Dim"), 215, 242, 255);
 
-        draw_bottom_alert_or_hint(dsp_ready, g_3ds_60fps ? "60 FPS Mode Active (New 3DS)" : "Native 3DS Edition");
+        draw_bottom_alert_or_hint(dsp_ready, g_3ds_60fps ? "Adaptive 60 FPS enabled" : "Native 3DS Edition");
         if (g_3ds_ui_theme == 2) draw_rect(0, 0, 320, 240, 0, 0, 0, 145);
     } else {
         /* Active Gameplay — Clean Capcom In-World Touch HUD */
@@ -995,7 +1066,7 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
         draw_text(210, 89, 0.36f, c_txt, 152, 202, 238);
 
         /* 3. Primary In-World Capcom Touch Buttons */
-        int data_ok = can_call_data_now();
+        int data_ok = psx_can_save_now();
         if (data_ok) {
             draw_bevel_panel(10, 114, 146, 44, 166, 112, 22, 102, 62, 12, 255, 220, 102, g_pressed_btn == GB_DATA);
             draw_rect(17, 126, 5, 20, 255, 238, 120, 255);
