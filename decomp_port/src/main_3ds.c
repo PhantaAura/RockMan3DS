@@ -77,15 +77,15 @@ void psx_app_exit_clean(void) {
 }
 
 static void show_fatal_error_and_wait(const char *msg) {
-    consoleInit(GFX_TOP, NULL);
-    printf("\n\n  RockMan3DS - Startup Error\n\n  %s\n\n  See sdmc:/3ds/RockMan3DS/boot.log\n  Press START to exit.\n", msg);
-    while (aptMainLoop()) {
-        hidScanInput();
-        if (hidKeysDown() & KEY_START) break;
-        gfxFlushBuffers();
-        gfxSwapBuffers();
-        gspWaitForVBlank();
-    }
+    /* Use Nintendo 3DS's official native system Error Applet dialog */
+    char full[512];
+    snprintf(full, sizeof(full),
+             "RockMan3DS\n\n%s\n\nUse the RockMan3DS Web Builder to extract your legal USA (SLUS-00603) disc files into sdmc:/3ds/RockMan3DS/.\n\nSee sdmc:/3ds/RockMan3DS/boot.log for details.",
+             msg);
+    errorConf err;
+    errorInit(&err, ERROR_TEXT_WORD_WRAP, CFG_LANGUAGE_EN);
+    errorText(&err, full);
+    errorDisp(&err);
 }
 
 int main(int argc, char **argv) {

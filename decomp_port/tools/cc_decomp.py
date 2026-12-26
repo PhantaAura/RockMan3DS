@@ -69,6 +69,9 @@ RE_CAM_ORBIT = re.compile(r'cw->param\[0\]\.ang\s*=\s*func_8003A154\s*\(\s*Playe
 RE_HUD_LIFE_X = re.compile(r'\bx\s*=\s*8\s*;\s*y\s*=\s*136\s*;')
 RE_HUD_WPN_X  = re.compile(r'\bx\s*=\s*280\s*;\s*y\s*=\s*190\s*;')
 RE_HUD_MAP_X  = re.compile(r'\bD_80098014\s*=\s*8\s*;\s*D_80098018\s*=\s*0x60\s*;')
+# New 3DS 60 FPS interpolated mid-frame render hook inside game.c:game_frame_exec() & code_80037FB4.c
+RE_INTERP60_HOOK = re.compile(r'\bfunc_8005DCB4\s*\(\s*\)\s*;\s*Map_draw\s*\(\s*\)\s*;')
+RE_INTERP60_CAM  = re.compile(r'\bD_80098678\s*=\s*\*pos\s*;')
 
 
 def rewrite_psx_literals(src_text):
@@ -135,6 +138,8 @@ def rewrite_psx_literals(src_text):
     out = RE_HUD_LIFE_X.sub('x = g_3ds_widescreen ? -30 : 8; y = 136;', out)
     out = RE_HUD_WPN_X.sub('x = g_3ds_widescreen ? 318 : 280; y = 190;', out)
     out = RE_HUD_MAP_X.sub('D_80098014 = g_3ds_widescreen ? -30 : 8; D_80098018 = 0x60;', out)
+    out = RE_INTERP60_HOOK.sub('func_8005DCB4(); { extern void psx_interp60_midframe(void); psx_interp60_midframe(); } Map_draw();', out)
+    out = RE_INTERP60_CAM.sub('{ extern void psx_interp60_record_cam(const void *pos, int dist, int ang_y, int ang_x); psx_interp60_record_cam(pos, dist, ang_y, ang_x); } D_80098678 = *pos;', out)
     return out
 
 

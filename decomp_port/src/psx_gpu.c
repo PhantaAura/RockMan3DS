@@ -78,6 +78,7 @@ static u64 g_last_vblank_tick = 0;
 static u64 g_fps_window_tick = 0;
 static uint32_t g_fps_window_frames = 0;
 int g_3ds_fps_x10 = 300;
+int g_psx_in_interp_frame = 0;
 
 static DRAWENV g_draw_env;
 static DISPENV g_disp_env;
@@ -1147,7 +1148,7 @@ void DrawOTag(u_long *ot) {
         cur = next;
     }
 
-    g_frame_count++;
+    if (!g_psx_in_interp_frame) g_frame_count++;
     g_total_prims += prims;
 
     if (g_c3d_ready) {
@@ -1291,12 +1292,14 @@ void DrawOTag(u_long *ot) {
             }
         }
 
-        /* Render Mega Man Legends Bottom-Screen Tactical Link UI */
-        psx_botui_draw(g_bot_target, slider, g_frame_count);
+        /* Render Mega Man Legends Bottom-Screen Tactical Link UI (skip on interpolated 60Hz mid-frames) */
+        if (!g_psx_in_interp_frame) {
+            psx_botui_draw(g_bot_target, slider, g_frame_count);
+        }
 
         C3D_FrameEnd(0);
 
-        if (g_dump_enabled && (g_frame_count == 260 || g_frame_count == 640 || g_frame_count == 750 || g_frame_count == 800)) {
+        if (!g_psx_in_interp_frame && g_dump_enabled && (g_frame_count == 260 || g_frame_count == 640 || g_frame_count == 750 || g_frame_count == 800)) {
             dump_top_fb_bmp(g_frame_count);
             if (g_frame_count == 640) dump_bot_fb_bmp(g_frame_count);
         }
@@ -1311,6 +1314,10 @@ void DrawOTag(u_long *ot) {
         if (g_3ds_fps_x10 > 600) g_3ds_fps_x10 = 600;
         g_fps_window_frames = 0;
         g_fps_window_tick = now_fps;
+    }
+
+    if (g_psx_in_interp_frame) {
+        return;
     }
 
     psx_pad_poll();

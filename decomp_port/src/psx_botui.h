@@ -5,7 +5,7 @@
 #include <citro3d.h>
 #include <stdint.h>
 
-/* Shared QoL & customizable controls state flags (persisted in settings.cfg) */
+/* Shared QoL, performance & customizable controls flags (persisted in settings.cfg) */
 extern int g_3ds_widescreen;      /* 1 = Native 400x240 widescreen, 0 = 4:3 original */
 extern int g_3ds_stereo_enabled;  /* 1 = Follow 3DS 3D depth slider, 0 = Force 2D */
 extern int g_3ds_modern_move;     /* 1 = Camera-relative 8-way Circle Pad, 0 = PS1 Tank */
@@ -15,17 +15,20 @@ extern int g_3ds_lockon_latched;  /* Current latched state when g_3ds_lockon_tog
 extern int g_3ds_smooth_tex;      /* 0 = Crisp PS1 nearest, 1 = Smooth bilinear filtering */
 extern int g_3ds_ui_theme;        /* 0 = Cobalt, 1 = Dark Mode, 2 = Dimmed, 3 = Screen Off */
 extern int g_3ds_btn_preset;      /* 0 = 3DS Std, 1 = Swap A/B, 2 = Shooter */
-extern int g_3ds_shoulder_mode;   /* 0 = L/R Turn Camera, 1 = L/R Strafe */
-extern int g_3ds_cstick_inv_x;    /* 0 = Normal C-Stick X, 1 = Invert C-Stick X */
-extern int g_3ds_gyro_aim;        /* 0 = Off, 1 = Gyroscope aim assist during L2 First-Person Look */
+extern int g_3ds_shoulder_mode;   /* 0 = L/R Orbit Camera, 1 = L/R Strafe */
+extern int g_3ds_cstick_inv_x;    /* 0 = Normal C-Stick/Swipe X, 1 = Invert X */
+extern int g_3ds_gyro_aim;        /* 0 = Off, 1 = Gyroscope aim assist during L2 Look */
+extern int g_3ds_60fps;           /* 1 = Interpolated 60 FPS (New 3DS), 0 = Original 30 FPS */
+extern int g_3ds_show_fps;        /* 0 = Clean native header (default), 1 = Show FPS pill */
+extern int g_3ds_is_n3ds;         /* 1 = New 3DS / New 2DS XL (804 MHz), 0 = Old 3DS */
 extern int g_3ds_show_log;        /* 0 = Normal UI, 1 = Debug Log */
-extern int g_3ds_data_save_req;   /* Set to 1 when user taps CALL DATA (SAVE) */
-extern int g_3ds_swap_arm_req;    /* Set to 1 when user taps ARM quick-swap */
+extern int g_3ds_data_save_req;   /* Set to 1 when user taps Call Data (Save Anywhere) */
+extern int g_3ds_swap_arm_req;    /* Set to 1 when user taps Equipped Arm quick-swap */
 extern int g_3ds_fps_x10;         /* Live measured FPS * 10 from psx_gpu.c */
 extern int g_3ds_touch_cam_dx;    /* Accumulated bottom-screen swipe camera delta X */
 extern int g_3ds_touch_cam_dy;    /* Accumulated bottom-screen swipe camera delta Y */
 
-/* Called from main_3ds.c psx_logf() so the optional LOG overlay shows recent lines */
+/* Called from main_3ds.c psx_logf() so the optional Debug Log viewer shows recent lines */
 void psx_botui_push_log(const char *line);
 
 /* Initialize / shutdown bottom-screen citro3d UI (shares top-screen Picasso shader) */
@@ -37,7 +40,7 @@ void psx_settings_save(void);
 /* Process touchscreen input on the 320x240 bottom screen; returns synthesized PS1 pad bits */
 uint16_t psx_botui_handle_touch(int held, int down, int up, int tx, int ty);
 
-/* Render the RockMan3DS Flutter/Data Comm-Link UI onto the 320x240 bottom target */
+/* Render the RockMan3DS Flutter Tactical Link UI onto the 320x240 bottom target */
 void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_count);
 void psx_botui_invalidate(void);
 
