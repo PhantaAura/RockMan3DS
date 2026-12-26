@@ -32,7 +32,7 @@ static inline int is_valid_ot_ptr(uintptr_t p) {
 
 #define MAX_PSX_VERTS   32768
 #define MAX_PSX_BATCHES 4096
-#define TEX_CACHE_SLOTS 64
+#define TEX_CACHE_SLOTS 96
 #define TEX_HASH_SIZE   256
 
 typedef struct {
@@ -634,7 +634,8 @@ static int resolve_tex_slot(uint16_t tpage, uint16_t clut) {
     int slot = (free_idx >= 0) ? free_idx : lru_idx;
     TexCacheEntry *e = &g_tex_cache[slot];
     if (!e->inited) {
-        if (!C3D_TexInit(&e->tex, 256, 256, GPU_RGBA8)) {
+        if ((slot >= 32 && linearSpaceFree() < (2u * 1024u * 1024u)) ||
+            !C3D_TexInit(&e->tex, 256, 256, GPU_RGBA8)) {
             /* Graceful Old 3DS linear RAM pressure fallback: cap cache & recycle LRU slot! */
             if (slot > 0) {
                 g_tex_slot_cap = slot;

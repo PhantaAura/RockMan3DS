@@ -258,22 +258,68 @@ void psx_comb_data_finish(void) {
         psx_activate_r3_shl(id_word);
         return;
     }
-    /* Skip stage executable overlays (activated by bootstrap trampoline) and message text files */
-    if (dest == 0x80100000u || dest == 0x80153000u) {
+    /* Skip stage executable overlays (activated by bootstrap trampoline) and message text files (.MSG) */
+    if (dest == 0x80100000u || dest == 0x80153000u || dest == 0x801E4000u) {
         return;
     }
 
     uint32_t end = dest + (sz & ~3u);
     if (end > 0x80200000u) end = 0x80200000u;
     uint32_t relocs = 0;
-    for (uint32_t v = dest; v + 4 <= end; v += 4) {
-        uint8_t *slot = g_psx_ram + (v & 0x001FFFFFu);
-        uint32_t w;
-        memcpy(&w, slot, 4);
-        if (w >= 0x800D8000u && w < 0x80200000u) {
-            uint32_t nw = (uint32_t)(uintptr_t)(g_psx_ram + (w & 0x001FFFFFu));
-            memcpy(slot, &nw, 4);
-            relocs++;
+
+    if (dest == 0x80164000u) {
+        /* .MDT (Stage_map_tbl): uint32 count, then count x STAGE_MAP (8 B each, sint16* cells at +4).
+         * Everything after 4 + count*8 is raw 16-bit map tile IDs -- never relocate tile data! */
+        uint32_t count = 0;
+        memcpy(&count, g_psx_ram + 0x164000u, 4);
+        if (count <= 64u && (4u + count * 8u) <= sz) {
+            for (uint32_t i = 0; i < count; i++) {
+                uint8_t *slot = g_psx_ram + (0x164000u + 8u + i * 8u);
+                uint32_t w;
+                memcpy(&w, slot, 4);
+                if (w >= dest && w < dest + sz) {
+                    uint32_t nw = (uint32_t)(uintptr_t)(g_psx_ram + (w & 0x001FFFFFu));
+                    memcpy(slot, &nw, 4);
+                    relocs++;
+                }
+            }
+        }
+    } else if (dest == 0x8015C000u) {
+        /* .IDX (Stage_idx_tbl): 12-byte IDX_ENT entries with 4-byte aligned STG_MODEL* at +8 */
+        for (uint32_t off = 8u; off + 4u <= (end - dest); off += 12u) {
+            uint8_t *slot = g_psx_ram + (0x15C000u + off);
+            uint32_t w;
+            memcpy(&w, slot, 4);
+            if ((w & 3u) == 0u && w >= 0x80194000u && w < 0x80200000u) {
+                uint32_t nw = (uint32_t)(uintptr_t)(g_psx_ram + (w & 0x001FFFFFu));
+                memcpy(slot, &nw, 4);
+                relocs++;
+            }
+        }
+    } else if (dest == 0x8013A000u || dest == 0x80139F00u) {
+        /* .HED / .HD2: 8-byte entries (id at +0, STG_MODEL* at +4). Never touch +0 IDs. */
+        for (uint32_t off = 4u; off + 4u <= (end - dest); off += 8u) {
+            uint8_t *slot = g_psx_ram + ((dest & 0x001FFFFFu) + off);
+            uint32_t w;
+            memcpy(&w, slot, 4);
+            if ((w & 3u) == 0u && w >= 0x80194000u && w < 0x80200000u) {
+                uint32_t nw = (uint32_t)(uintptr_t)(g_psx_ram + (w & 0x001FFFFFu));
+                memcpy(slot, &nw, 4);
+                relocs++;
+            }
+        }
+    } else {
+        /* Self-contained .STG / .EBD / .PBD chunks: all real pointers are 4-byte aligned and
+         * point strictly within [dest, dest + sz), preventing false vertex/UV/keyframe hits. */
+        for (uint32_t v = dest; v + 4 <= end; v += 4) {
+            uint8_t *slot = g_psx_ram + (v & 0x001FFFFFu);
+            uint32_t w;
+            memcpy(&w, slot, 4);
+            if ((w & 3u) == 0u && w >= dest && w < dest + sz) {
+                uint32_t nw = (uint32_t)(uintptr_t)(g_psx_ram + (w & 0x001FFFFFu));
+                memcpy(slot, &nw, 4);
+                relocs++;
+            }
         }
     }
     if (relocs > 0) {

@@ -6,7 +6,7 @@
     "url": "https://phantaaura.github.io/RockMan3DS/unistore/rockman3ds.unistore",
     "file": "rockman3ds.unistore",
     "version": 3,
-    "revision": 2
+    "revision": 3
   },
   "storeContent": [
     {
@@ -19,7 +19,7 @@
         "description": "Native ARM32 3DS port of Mega Man Legends (PS1 USA SLUS-00603). N3DS 804MHz+L2 & O3DS support, 400x240 widescreen, real Stereo 3D, 3D Flutter HOME banner, KH-style touch-swipe free-orbit camera, async 24-ch ndsp audio, Settings/Controls UI, Gyro aim, Data Anywhere, and Mod Loader. Requires your own disc files in sdmc:/3ds/RockMan3DS/.",
         "license": "MIT",
         "icon_index": -1,
-        "releasenotes": "v1.1.0: 3D Flutter HOME Menu banner (anchored Stereo 3D logo + mic-blow spin), N3DS 804MHz+L2 & GPU/GTE/async-XA overhaul, real Stereo 3D depth, KH 358/2 Days touch-swipe free-orbit camera, collision & Data Anywhere fixes, Settings/Dark/Dim UI, and Gyro aim."
+        "releasenotes": "v1.1.0: Fixed post-Flutter cutscene/stage map crash (structural pointer reloc), atomic crash-safe saves, 96-slot GPU texture cache, KH3D-framed 3D Flutter HOME banner, N3DS 804MHz+L2 & async-XA overhaul, real Stereo 3D, KH touch-swipe camera, collision/tempo/Data Anywhere fixes."
       },
       "Install RockMan3DS.cia": [
         {
