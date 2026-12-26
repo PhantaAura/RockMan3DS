@@ -49,7 +49,7 @@ typedef struct {
     uint8_t raw_tex;
     uint8_t semi;
     uint8_t abr;
-    uint8_t _pad;
+    uint8_t nearest;
     int16_t clip_x, clip_y, clip_w, clip_h;
 } DrawBatch;
 
@@ -759,7 +759,7 @@ static uint32_t g_cur_batches = 0;
 static int16_t g_clip_x = 0, g_clip_y = 0, g_clip_w = 320, g_clip_h = 240;
 
 static inline void emit_tri(const PsxVert *a, const PsxVert *b, const PsxVert *c,
-                            int tex_slot, uint8_t raw_tex, uint8_t semi, uint8_t abr) {
+                            int tex_slot, uint8_t raw_tex, uint8_t semi, uint8_t abr, uint8_t nearest) {
     if (g_cur_verts + 3 > MAX_PSX_VERTS) return;
 
     if (g_cur_batches > 0) {
@@ -767,6 +767,7 @@ static inline void emit_tri(const PsxVert *a, const PsxVert *b, const PsxVert *c
         if (prev->tex_slot == tex_slot &&
             prev->raw_tex == raw_tex &&
             prev->semi == semi &&
+            prev->nearest == nearest &&
             (!semi || prev->abr == abr) &&
             prev->clip_x == g_clip_x && prev->clip_y == g_clip_y &&
             prev->clip_w == g_clip_w && prev->clip_h == g_clip_h &&
@@ -787,6 +788,7 @@ static inline void emit_tri(const PsxVert *a, const PsxVert *b, const PsxVert *c
     nb->raw_tex = raw_tex;
     nb->semi = semi;
     nb->abr = abr;
+    nb->nearest = nearest;
     nb->clip_x = g_clip_x;
     nb->clip_y = g_clip_y;
     nb->clip_w = g_clip_w;
@@ -841,6 +843,12 @@ void DrawOTag(u_long *ot) {
     uint32_t guard = 0;
     uintptr_t cur = (uintptr_t)ot & 0x00FFFFFFu;
 
+    /* Wait for PICA200 to finish rendering the previous frame BEFORE mutating g_vbo or
+     * decoding into g_tex_cache[slot].tex.data (eliminates real-3DS CPU/GPU race streaks!). */
+    if (g_c3d_ready) {
+        C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+    }
+
     g_cur_verts = 0;
     g_cur_batches = 0;
     /* Framebuffer-local origin offset (normally (0, 0) since ofs == clip.xy) */
@@ -883,6 +891,7 @@ void DrawOTag(u_long *ot) {
             continue;
         }
         if (len == 0) {
+            g_cur_tpage &= 0x7FFFu; /* Never leak wx<=10 skybox stretch flag across OT buckets */
             if (cur >= ot3d_0 && cur < ot3d_end) {
                 uint32_t ot_z = (uint32_t)(((cur >= ot3d_1) ? (cur - ot3d_1) : (cur - ot3d_0)) >> 2);
                 /* Perspective-calibrated 3DS stereo depth:
@@ -948,8 +957,8 @@ void DrawOTag(u_long *ot) {
                 PsxVert v2 = make_v(x0,     y0 + h, 0, 0, t->r0, t->g0, t->b0);
                 PsxVert v3 = make_v(x0 + w, y0 + h, 0, 0, t->r0, t->g0, t->b0);
                 uint8_t abr = (uint8_t)((g_cur_tpage >> 5) & 3);
-                emit_tri(&v0, &v1, &v2, -1, 0, semi, abr);
-                emit_tri(&v1, &v3, &v2, -1, 0, semi, abr);
+                emit_tri(&v0, &v1, &v2, -1, 0, semi, abr, 0);
+                emit_tri(&v1, &v3, &v2, -1, 0, semi, abr, 0);
             } else if (base == 0x64 || base == 0x74 || base == 0x7C) {
                 const SPRT *s = (const SPRT *)cur;
                 float w = (base == 0x64) ? (float)s->w : (base == 0x74 ? 8.0f : 16.0f);
@@ -957,22 +966,29 @@ void DrawOTag(u_long *ot) {
                 int slot = resolve_tex_slot(g_cur_tpage, s->clut);
                 if (slot >= 0) {
                     float x0 = (float)s->x0 + ox, y0 = (float)s->y0 + oy;
-                    float u0 = (float)s->u0 / 256.0f, v0_t = (float)s->v0 / 256.0f;
-                    float u1 = ((float)s->u0 + w) / 256.0f, v1_t = ((float)s->v0 + h) / 256.0f;
-                    PsxVert p0 = make_v(x0,     y0,     u0, v0_t, s->r0, s->g0, s->b0);
-                    PsxVert p1 = make_v(x0 + w, y0,     u1, v0_t, s->r0, s->g0, s->b0);
-                    PsxVert p2 = make_v(x0,     y0 + h, u0, v1_t, s->r0, s->g0, s->b0);
-                    PsxVert p3 = make_v(x0 + w, y0 + h, u1, v1_t, s->r0, s->g0, s->b0);
+                    float dw = w;
+                    if (g_3ds_widescreen && (g_cur_tpage & 0x8000u) && base == 0x64 && w == 32.0f && h == 32.0f) {
+                        x0 = -40.0f + x0 * 1.25f;
+                        dw = w * 1.25f;
+                    }
+                    float u0 = ((float)s->u0 + 0.02f) / 256.0f, v0_t = ((float)s->v0 + 0.02f) / 256.0f;
+                    float u1 = ((float)s->u0 + w - 0.02f) / 256.0f, v1_t = ((float)s->v0 + h - 0.02f) / 256.0f;
+                    PsxVert p0 = make_v(x0,      y0,     u0, v0_t, s->r0, s->g0, s->b0);
+                    PsxVert p1 = make_v(x0 + dw, y0,     u1, v0_t, s->r0, s->g0, s->b0);
+                    PsxVert p2 = make_v(x0,      y0 + h, u0, v1_t, s->r0, s->g0, s->b0);
+                    PsxVert p3 = make_v(x0 + dw, y0 + h, u1, v1_t, s->r0, s->g0, s->b0);
                     uint8_t abr = (uint8_t)((g_cur_tpage >> 5) & 3);
-                    emit_tri(&p0, &p1, &p2, slot, raw, semi, abr);
-                    emit_tri(&p1, &p3, &p2, slot, raw, semi, abr);
+                    /* SPRT tiles (skybox/ocean 32x32 grids, fonts, HUD) use GPU_NEAREST to prevent
+                     * adjacent black VRAM texels from bleeding across tile seams on PICA200. */
+                    emit_tri(&p0, &p1, &p2, slot, raw, semi, abr, 1);
+                    emit_tri(&p1, &p3, &p2, slot, raw, semi, abr, 1);
                 }
             } else if (base == 0x20) {
                 const POLY_F4 *q = (const POLY_F4 *)cur;
                 PsxVert v0 = make_v(q->x0 + ox, q->y0 + oy, 0, 0, q->r0, q->g0, q->b0);
                 PsxVert v1 = make_v(q->x1 + ox, q->y1 + oy, 0, 0, q->r0, q->g0, q->b0);
                 PsxVert v2 = make_v(q->x2 + ox, q->y2 + oy, 0, 0, q->r0, q->g0, q->b0);
-                emit_tri(&v0, &v1, &v2, -1, 0, semi, (uint8_t)((g_cur_tpage >> 5) & 3));
+                emit_tri(&v0, &v1, &v2, -1, 0, semi, (uint8_t)((g_cur_tpage >> 5) & 3), 0);
             } else if (base == 0x28) {
                 const POLY_F4 *q = (const POLY_F4 *)cur;
                 float x0 = q->x0 + ox, x1 = q->x1 + ox, x2 = q->x2 + ox, x3 = q->x3 + ox;
@@ -985,14 +1001,14 @@ void DrawOTag(u_long *ot) {
                 PsxVert v2 = make_v(x2, q->y2 + oy, 0, 0, q->r0, q->g0, q->b0);
                 PsxVert v3 = make_v(x3, q->y3 + oy, 0, 0, q->r0, q->g0, q->b0);
                 uint8_t abr = (uint8_t)((g_cur_tpage >> 5) & 3);
-                emit_tri(&v0, &v1, &v2, -1, 0, semi, abr);
-                emit_tri(&v1, &v3, &v2, -1, 0, semi, abr);
+                emit_tri(&v0, &v1, &v2, -1, 0, semi, abr, 0);
+                emit_tri(&v1, &v3, &v2, -1, 0, semi, abr, 0);
             } else if (base == 0x30) {
                 const POLY_G3 *q = (const POLY_G3 *)cur;
                 PsxVert v0 = make_v(q->x0 + ox, q->y0 + oy, 0, 0, q->r0, q->g0, q->b0);
                 PsxVert v1 = make_v(q->x1 + ox, q->y1 + oy, 0, 0, q->r1, q->g1, q->b1);
                 PsxVert v2 = make_v(q->x2 + ox, q->y2 + oy, 0, 0, q->r2, q->g2, q->b2);
-                emit_tri(&v0, &v1, &v2, -1, 0, semi, (uint8_t)((g_cur_tpage >> 5) & 3));
+                emit_tri(&v0, &v1, &v2, -1, 0, semi, (uint8_t)((g_cur_tpage >> 5) & 3), 0);
             } else if (base == 0x38) {
                 const POLY_G4 *q = (const POLY_G4 *)cur;
                 float x0 = q->x0 + ox, x1 = q->x1 + ox, x2 = q->x2 + ox, x3 = q->x3 + ox;
@@ -1005,8 +1021,8 @@ void DrawOTag(u_long *ot) {
                 PsxVert v2 = make_v(x2, q->y2 + oy, 0, 0, q->r2, q->g2, q->b2);
                 PsxVert v3 = make_v(x3, q->y3 + oy, 0, 0, q->r3, q->g3, q->b3);
                 uint8_t abr = (uint8_t)((g_cur_tpage >> 5) & 3);
-                emit_tri(&v0, &v1, &v2, -1, 0, semi, abr);
-                emit_tri(&v1, &v3, &v2, -1, 0, semi, abr);
+                emit_tri(&v0, &v1, &v2, -1, 0, semi, abr, 0);
+                emit_tri(&v1, &v3, &v2, -1, 0, semi, abr, 0);
             } else if (base == 0x24) {
                 const POLY_FT3 *q = (const POLY_FT3 *)cur;
                 g_cur_tpage = q->tpage;
@@ -1015,7 +1031,7 @@ void DrawOTag(u_long *ot) {
                     PsxVert v0 = make_v(q->x0 + ox, q->y0 + oy, (q->u0 + 0.5f) / 256.f, (q->v0 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
                     PsxVert v1 = make_v(q->x1 + ox, q->y1 + oy, (q->u1 + 0.5f) / 256.f, (q->v1 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
                     PsxVert v2 = make_v(q->x2 + ox, q->y2 + oy, (q->u2 + 0.5f) / 256.f, (q->v2 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
-                    emit_tri(&v0, &v1, &v2, slot, raw, semi, (uint8_t)((q->tpage >> 5) & 3));
+                    emit_tri(&v0, &v1, &v2, slot, raw, semi, (uint8_t)((q->tpage >> 5) & 3), 0);
                 }
             } else if (base == 0x2C) {
                 const POLY_FT4 *q = (const POLY_FT4 *)cur;
@@ -1027,8 +1043,8 @@ void DrawOTag(u_long *ot) {
                     PsxVert v2 = make_v(q->x2 + ox, q->y2 + oy, (q->u2 + 0.5f) / 256.f, (q->v2 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
                     PsxVert v3 = make_v(q->x3 + ox, q->y3 + oy, (q->u3 + 0.5f) / 256.f, (q->v3 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
                     uint8_t abr = (uint8_t)((q->tpage >> 5) & 3);
-                    emit_tri(&v0, &v1, &v2, slot, raw, semi, abr);
-                    emit_tri(&v1, &v3, &v2, slot, raw, semi, abr);
+                    emit_tri(&v0, &v1, &v2, slot, raw, semi, abr, 0);
+                    emit_tri(&v1, &v3, &v2, slot, raw, semi, abr, 0);
 
                     /* Seamless 400x240 widescreen title screen sky/wall mirror extension (from frontend_backdrop_widescreen):
                      * Left half (0..160, u 0->160) continues mirrored left (-40..0, u 40->0);
@@ -1040,15 +1056,15 @@ void DrawOTag(u_long *ot) {
                             PsxVert w1 = make_v(  0.0f + ox, 0.0f + oy,   0.5f / 256.f,           0.5f / 256.f,     q->r0, q->g0, q->b0);
                             PsxVert w2 = make_v(-40.0f + ox, 160.0f + oy, (40.0f + 0.5f) / 256.f, 160.5f / 256.f,   q->r0, q->g0, q->b0);
                             PsxVert w3 = make_v(  0.0f + ox, 160.0f + oy, 0.5f / 256.f,           160.5f / 256.f,   q->r0, q->g0, q->b0);
-                            emit_tri(&w0, &w1, &w2, slot, raw, semi, abr);
-                            emit_tri(&w1, &w3, &w2, slot, raw, semi, abr);
+                            emit_tri(&w0, &w1, &w2, slot, raw, semi, abr, 0);
+                            emit_tri(&w1, &w3, &w2, slot, raw, semi, abr, 0);
                         } else if (q->x0 == 160 && q->x1 == 320 && q->u0 == 160 && q->u1 == 0) {
                             PsxVert w0 = make_v(320.0f + ox, 0.0f + oy,   0.5f / 256.f,           0.5f / 256.f,     q->r0, q->g0, q->b0);
                             PsxVert w1 = make_v(360.0f + ox, 0.0f + oy,   (40.0f + 0.5f) / 256.f, 0.5f / 256.f,     q->r0, q->g0, q->b0);
                             PsxVert w2 = make_v(320.0f + ox, 160.0f + oy, 0.5f / 256.f,           160.5f / 256.f,   q->r0, q->g0, q->b0);
                             PsxVert w3 = make_v(360.0f + ox, 160.0f + oy, (40.0f + 0.5f) / 256.f, 160.5f / 256.f,   q->r0, q->g0, q->b0);
-                            emit_tri(&w0, &w1, &w2, slot, raw, semi, abr);
-                            emit_tri(&w1, &w3, &w2, slot, raw, semi, abr);
+                            emit_tri(&w0, &w1, &w2, slot, raw, semi, abr, 0);
+                            emit_tri(&w1, &w3, &w2, slot, raw, semi, abr, 0);
                         }
                     }
                 }
@@ -1060,7 +1076,7 @@ void DrawOTag(u_long *ot) {
                     PsxVert v0 = make_v(q->x0 + ox, q->y0 + oy, (q->u0 + 0.5f) / 256.f, (q->v0 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
                     PsxVert v1 = make_v(q->x1 + ox, q->y1 + oy, (q->u1 + 0.5f) / 256.f, (q->v1 + 0.5f) / 256.f, q->r1, q->g1, q->b1);
                     PsxVert v2 = make_v(q->x2 + ox, q->y2 + oy, (q->u2 + 0.5f) / 256.f, (q->v2 + 0.5f) / 256.f, q->r2, q->g2, q->b2);
-                    emit_tri(&v0, &v1, &v2, slot, raw, semi, (uint8_t)((q->tpage >> 5) & 3));
+                    emit_tri(&v0, &v1, &v2, slot, raw, semi, (uint8_t)((q->tpage >> 5) & 3), 0);
                 }
             } else if (base == 0x3C) {
                 const POLY_GT4 *q = (const POLY_GT4 *)cur;
@@ -1072,8 +1088,8 @@ void DrawOTag(u_long *ot) {
                     PsxVert v2 = make_v(q->x2 + ox, q->y2 + oy, (q->u2 + 0.5f) / 256.f, (q->v2 + 0.5f) / 256.f, q->r2, q->g2, q->b2);
                     PsxVert v3 = make_v(q->x3 + ox, q->y3 + oy, (q->u3 + 0.5f) / 256.f, (q->v3 + 0.5f) / 256.f, q->r3, q->g3, q->b3);
                     uint8_t abr = (uint8_t)((q->tpage >> 5) & 3);
-                    emit_tri(&v0, &v1, &v2, slot, raw, semi, abr);
-                    emit_tri(&v1, &v3, &v2, slot, raw, semi, abr);
+                    emit_tri(&v0, &v1, &v2, slot, raw, semi, abr, 0);
+                    emit_tri(&v1, &v3, &v2, slot, raw, semi, abr, 0);
                 }
             }
         }
@@ -1088,7 +1104,6 @@ void DrawOTag(u_long *ot) {
             GSPGPU_FlushDataCache(g_vbo, g_cur_verts * sizeof(PsxVert));
         }
 
-        C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
         uint32_t clear_rgba = 0x000000FFu;
         if (g_disp_mask && g_draw_env.isbg) {
             clear_rgba = ((uint32_t)g_draw_env.r0 << 24) |
@@ -1098,16 +1113,6 @@ void DrawOTag(u_long *ot) {
 
         float slider = g_3ds_stereo_enabled ? osGet3DSliderState() : 0.0f;
         int num_eyes = (slider > 0.01f) ? 2 : 1;
-
-        /* Live update texture filter across cached VRAM pages when TEX:CRSP/SMTH toggles */
-        static int last_smooth_tex = -1;
-        if (last_smooth_tex != g_3ds_smooth_tex) {
-            last_smooth_tex = g_3ds_smooth_tex;
-            GPU_TEXTURE_FILTER_PARAM flt = g_3ds_smooth_tex ? GPU_LINEAR : GPU_NEAREST;
-            for (int i = 0; i < TEX_CACHE_SLOTS; i++) {
-                if (g_tex_cache[i].inited) C3D_TexSetFilter(&g_tex_cache[i].tex, flt, flt);
-            }
-        }
 
         for (int eye = 0; eye < num_eyes; eye++) {
             C3D_RenderTarget *tgt = (eye == 0) ? g_top_target : g_top_right;
@@ -1136,6 +1141,7 @@ void DrawOTag(u_long *ot) {
                 C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
 
                 int bound_slot = -2;
+                int bound_nearest = -1;
                 int last_sc_l = -1, last_sc_b = -1, last_sc_r = -1, last_sc_t = -1;
                 int last_env_mode = -1; /* 0=untex, 1=tex_raw, 2=tex_mod */
                 int last_alpha_mode = -1; /* 0=off, 1=gt0, 2=gt128, 3=eq128 */
@@ -1170,9 +1176,13 @@ void DrawOTag(u_long *ot) {
                     }
 
                     if (b->tex_slot >= 0) {
-                        if (bound_slot != b->tex_slot) {
+                        int want_nearest = (b->nearest || b->semi || !g_3ds_smooth_tex) ? 1 : 0;
+                        if (bound_slot != b->tex_slot || bound_nearest != want_nearest) {
+                            GPU_TEXTURE_FILTER_PARAM flt = want_nearest ? GPU_NEAREST : GPU_LINEAR;
+                            C3D_TexSetFilter(&g_tex_cache[b->tex_slot].tex, flt, flt);
                             C3D_TexBind(0, &g_tex_cache[b->tex_slot].tex);
                             bound_slot = b->tex_slot;
+                            bound_nearest = want_nearest;
                         }
                         int want_env = b->raw_tex ? 1 : 2;
                         if (last_env_mode != want_env) {
@@ -1197,7 +1207,6 @@ void DrawOTag(u_long *ot) {
                             if (last_blend_mode != 0) { set_opaque_blend(); last_blend_mode = 0; }
                             C3D_DrawArrays(GPU_TRIANGLES, (int)b->first_vert, (int)b->vert_count);
                         } else {
-                            if (g_3ds_smooth_tex) C3D_TexSetFilter(&g_tex_cache[b->tex_slot].tex, GPU_NEAREST, GPU_NEAREST);
                             if (last_alpha_mode != 2) { C3D_AlphaTest(true, GPU_GREATER, 128); last_alpha_mode = 2; }
                             if (last_blend_mode != 0) { set_opaque_blend(); last_blend_mode = 0; }
                             C3D_DrawArrays(GPU_TRIANGLES, (int)b->first_vert, (int)b->vert_count);
@@ -1206,7 +1215,6 @@ void DrawOTag(u_long *ot) {
                             int want_blend = 1 + (b->abr & 3);
                             if (last_blend_mode != want_blend) { apply_abr_blend(b->abr); last_blend_mode = want_blend; }
                             C3D_DrawArrays(GPU_TRIANGLES, (int)b->first_vert, (int)b->vert_count);
-                            if (g_3ds_smooth_tex) C3D_TexSetFilter(&g_tex_cache[b->tex_slot].tex, GPU_LINEAR, GPU_LINEAR);
                         }
                     } else {
                         if (last_env_mode != 0) {

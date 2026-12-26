@@ -53,6 +53,7 @@ RE_WIDE_VX = re.compile(r'\((x[0-3]\s*=\s*\(\(\(DVECTOR \*\)\(g_psx_scratchpad \
 RE_WIDE_MID_LT = re.compile(r'\(uint32\)\(\(\(sint16\)x0 \+ \(sint16\)x3\) >> 1\)\s*<\s*0x140U')
 RE_WIDE_MID_GE = re.compile(r'\(uint32\)\(\(\(sint16\)x1 \+ \(sint16\)x2\) >> 1\)\s*>=\s*0x140U')
 # Widen 2D tiled scrolling backdrops (Load Data / menus in code_8001F828.c, Pause/Option subscreen in sub_scrn.c)
+RE_WIDE_TILE_MODE = re.compile(r'p\[1\]\s*=\s*m->tpage_2A\s*\|\s*\(\(m->abr_30\.b\[1\]\s*<<\s*5\)\s*\|\s*mode\)\s*;')
 RE_WIDE_TILE_LOOP = re.compile(r'x\s*=\s*-\(sint16\)\(u\s*-\s*\(u\s*/\s*32\)\s*\*\s*32\)\s*;\s*for\s*\(\s*;\s*x\s*<\s*0x140\s*;\s*x\s*\+=\s*0x20\s*\)')
 RE_WIDE_SUBSCRN_LOOP = re.compile(r'for\s*\(\s*y0\s*=\s*0\s*;\s*y0\s*<=\s*4\s*;\s*y0\+\+\s*\)\s*\{\s*for\s*\(\s*x0\s*=\s*0\s*;\s*x0\s*<=\s*6\s*;\s*x0\+\+\s*\)')
 # 3DS QoL: Fast Text (instant reveal on non-voiced dialogue when g_3ds_fast_text is enabled)
@@ -103,9 +104,15 @@ def rewrite_psx_literals(src_text):
     out = RE_WIDE_VX.sub(r'psx_in_wide_x((\1))', out)
     out = RE_WIDE_MID_LT.sub('psx_in_wide_x((uint16_t)(((sint16)x0 + (sint16)x3) >> 1))', out)
     out = RE_WIDE_MID_GE.sub('!psx_in_wide_x((uint16_t)(((sint16)x1 + (sint16)x2) >> 1))', out)
+    out = RE_WIDE_TILE_MODE.sub(
+        'p[1] = m->tpage_2A | ((m->abr_30.b[1] << 5) | mode) | '
+        '((g_3ds_widescreen && m->wrap_x_24 <= 10 && m->flags_1 != 0 && m->pos_C.x == 0) ? 0x8000u : 0u);',
+        out
+    )
     out = RE_WIDE_TILE_LOOP.sub(
-        'x = -(sint16)(u - (u / 32) * 32); if (g_3ds_widescreen) { x -= 64; col = (col + t * 2 - 2) % t; } '
-        'for (; x < (g_3ds_widescreen ? 0x180 : 0x140); x += 0x20)',
+        'x = -(sint16)(u - (u / 32) * 32); '
+        'if (g_3ds_widescreen && !(t <= 10 && m->flags_1 != 0 && u == 0)) { x -= 64; col = (col + t * 2 - 2) % t; } '
+        'for (; x < ((g_3ds_widescreen && !(t <= 10 && m->flags_1 != 0 && u == 0)) ? 0x180 : 0x140); x += 0x20)',
         out
     )
     out = RE_WIDE_SUBSCRN_LOOP.sub(
