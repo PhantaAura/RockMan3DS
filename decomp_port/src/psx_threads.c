@@ -289,19 +289,26 @@ typedef struct {
 } McHandle;
 static McHandle g_mc_fds[MAX_MC_FDS];
 
-static void mc_copy_file(const char *src, const char *dst) {
+static int mc_copy_file(const char *src, const char *dst) {
     FILE *in = fopen(src, "rb");
-    if (!in) return;
+    if (!in) return 0; /* no existing file to copy */
     FILE *out = fopen(dst, "wb");
-    if (!out) { fclose(in); return; }
+    if (!out) { fclose(in); return -1; }
     uint8_t buf[4096];
     size_t n;
+    int err = 0;
     while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
-        if (fwrite(buf, 1, n, out) != n) break;
+        if (fwrite(buf, 1, n, out) != n) { err = 1; break; }
     }
-    fflush(out);
-    fclose(out);
+    if (ferror(in)) err = 1;
+    if (fflush(out) != 0) err = 1;
+    if (fclose(out) != 0) err = 1;
     fclose(in);
+    if (err) {
+        remove(dst);
+        return -1;
+    }
+    return 1;
 }
 
 long psx_mc_open(char *devname, int flag) {
@@ -325,20 +332,32 @@ long psx_mc_open(char *devname, int flag) {
         h->is_write = 1;
         if (!(flag & O_CREAT)) {
             /* Preserve existing file bytes on non-creating O_WRONLY updates */
-            mc_copy_file(h->final_path, h->tmp_path);
+            int cprc = mc_copy_file(h->final_path, h->tmp_path);
+            if (cprc < 0) {
+                psx_logf("ERR: MC pre-copy to .tmp failed (SD full?) for %s", h->final_path);
+                return -1;
+            }
             fp = fopen(h->tmp_path, "r+b");
             if (!fp) fp = fopen(h->tmp_path, "wb");
         } else {
             fp = fopen(h->tmp_path, "wb");
         }
     } else {
-        fp = fopen(h->final_path, "rb");
+        struct stat st_pri;
+        if (stat(h->final_path, &st_pri) == 0 && st_pri.st_size >= 128) {
+            fp = fopen(h->final_path, "rb");
+        }
         if (!fp) {
-            /* Automatic backup recovery if primary save is missing */
+            /* Automatic backup recovery if primary save is missing or truncated (<128 B) */
             char bak[336];
             snprintf(bak, sizeof(bak), "%s.bak", h->final_path);
-            fp = fopen(bak, "rb");
-            if (fp) psx_logf("WARN: recovered save from backup %s", bak);
+            struct stat st_bak;
+            if (stat(bak, &st_bak) == 0 && st_bak.st_size >= 128) {
+                fp = fopen(bak, "rb");
+                if (fp) psx_logf("WARN: recovered save from verified backup %s (%ld B)", bak, (long)st_bak.st_size);
+            } else {
+                fp = fopen(h->final_path, "rb");
+            }
         }
     }
     if (!fp) return -1;
@@ -355,30 +374,42 @@ int psx_mc_close(int fd) {
     if (h->is_write) {
         if (fflush(h->fp) != 0) err = 1;
         int raw_fd = fileno(h->fp);
-        if (raw_fd >= 0) fsync(raw_fd);
+        if (raw_fd >= 0 && fsync(raw_fd) != 0) err = 1;
     }
     if (fclose(h->fp) != 0) err = 1;
     h->fp = NULL;
 
     if (h->is_write) {
+        struct stat st_tmp;
+        if (!err && (stat(h->tmp_path, &st_tmp) != 0 || st_tmp.st_size <= 0)) {
+            psx_logf("ERR: atomic save .tmp empty/missing for %s", h->final_path);
+            err = 1;
+        }
         if (err) {
             remove(h->tmp_path);
             psx_logf("ERR: atomic save aborted for %s (preserved previous save)", h->final_path);
             return -1;
         }
-        /* Rotate existing good save to .bak before atomically replacing with verified .tmp */
+        /* Rotate existing valid save (>=128 B) to .bak before atomically replacing with verified .tmp */
         char bak_path[336];
         snprintf(bak_path, sizeof(bak_path), "%s.bak", h->final_path);
-        struct stat st;
-        if (stat(h->final_path, &st) == 0) {
-            remove(bak_path);
-            rename(h->final_path, bak_path);
+        struct stat st_old;
+        int moved_old = 0;
+        if (stat(h->final_path, &st_old) == 0) {
+            if (st_old.st_size >= 128) {
+                remove(bak_path);
+                if (rename(h->final_path, bak_path) == 0) moved_old = 1;
+            } else {
+                remove(h->final_path);
+            }
         }
         if (rename(h->tmp_path, h->final_path) != 0) {
-            psx_logf("ERR: atomic rename failed for %s", h->final_path);
+            psx_logf("ERR: atomic rename failed for %s (restoring backup)", h->final_path);
+            if (moved_old) rename(bak_path, h->final_path);
+            remove(h->tmp_path);
             return -1;
         }
-        psx_logf("MC atomic save committed: %s", h->final_path);
+        psx_logf("MC atomic save committed: %s (%ld B)", h->final_path, (long)st_tmp.st_size);
     }
     return err ? -1 : 0;
 }

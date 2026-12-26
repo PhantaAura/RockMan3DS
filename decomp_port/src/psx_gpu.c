@@ -13,7 +13,10 @@ extern void psx_pad_poll(void);
 extern void psx_cd_tick(void);
 extern void psx_snd_tick_60hz(void);
 extern void psx_snd_get_stats(uint32_t *sfx, uint32_t *seq_notes, uint32_t *xa_secs);
+extern uint32_t psx_snd_get_underruns(void);
 extern void SsQuit(void);
+#include "game.h"
+#include "scene.h"
 extern u_long D_800A4D40[2][0x1000];
 extern u_long D_8009BF88[2][0x200];
 extern u_long D_8009AE48[2][0x200];
@@ -756,11 +759,36 @@ static void dump_bot_fb_bmp(uint32_t frame) {
 /* --- Batch Builder --- */
 static uint32_t g_cur_verts = 0;
 static uint32_t g_cur_batches = 0;
+static uint32_t g_vbo_overflow_warns = 0;
 static int16_t g_clip_x = 0, g_clip_y = 0, g_clip_w = 320, g_clip_h = 240;
+
+static inline uint32_t min_ot_words_for_cmd(uint8_t cmd) {
+    uint8_t base = cmd & 0xFCu;
+    if (cmd == 0x80u) return 4u;
+    if (base == 0x20u) return 4u;  /* POLY_F3 */
+    if (base == 0x28u) return 5u;  /* POLY_F4 */
+    if (base == 0x30u) return 6u;  /* POLY_G3 */
+    if (base == 0x38u) return 8u;  /* POLY_G4 */
+    if (base == 0x24u) return 7u;  /* POLY_FT3 */
+    if (base == 0x2Cu) return 9u;  /* POLY_FT4 */
+    if (base == 0x34u) return 9u;  /* POLY_GT3 */
+    if (base == 0x3Cu) return 12u; /* POLY_GT4 */
+    if (base == 0x60u) return 3u;  /* TILE */
+    if (base == 0x64u) return 4u;  /* SPRT */
+    if (base == 0x68u || base == 0x70u || base == 0x78u) return 2u; /* TILE_1/8/16 */
+    if (base == 0x74u || base == 0x7Cu) return 3u; /* SPRT_8/16 */
+    return 1u;
+}
 
 static inline void emit_tri(const PsxVert *a, const PsxVert *b, const PsxVert *c,
                             int tex_slot, uint8_t raw_tex, uint8_t semi, uint8_t abr, uint8_t nearest) {
-    if (g_cur_verts + 3 > MAX_PSX_VERTS) return;
+    if (g_cur_verts + 3 > MAX_PSX_VERTS) {
+        if (g_vbo_overflow_warns < 8) {
+            g_vbo_overflow_warns++;
+            psx_logf("WARN: VBO vertex cap reached (%u) at frame %u", (unsigned)MAX_PSX_VERTS, (unsigned)g_frame_count);
+        }
+        return;
+    }
 
     if (g_cur_batches > 0) {
         DrawBatch *prev = &g_batches[g_cur_batches - 1];
@@ -908,6 +936,11 @@ void DrawOTag(u_long *ot) {
             prims++;
             const uint32_t *words = (const uint32_t *)cur;
             uint8_t cmd = (uint8_t)(words[1] >> 24);
+            uint32_t need_words = min_ot_words_for_cmd(cmd);
+            if (len < need_words || (cur + (need_words + 1u) * 4u > (uintptr_t)__end__)) {
+                cur = next;
+                continue;
+            }
             uint8_t semi = (cmd & 0x02) ? 1 : 0;
             uint8_t raw  = (cmd & 0x01) ? 1 : 0;
             uint8_t base = cmd & 0xFC;
@@ -1268,11 +1301,13 @@ void DrawOTag(u_long *ot) {
     if (g_frame_count <= 3 || (g_frame_count % 300) == 0) {
         uint32_t asfx = 0, aseq = 0, axa = 0;
         psx_snd_get_stats(&asfx, &aseq, &axa);
-        psx_logf("FRAME %u: %d.%dfps prims=%u batches=%u verts=%u tex_up=%u snd(sfx=%u seq=%u xa=%u)",
-                 (unsigned)g_frame_count, g_3ds_fps_x10 / 10, g_3ds_fps_x10 % 10,
+        psx_logf("FRAME %u [st=%u ar=%u sc=%u]: %d.%dfps prims=%u batches=%u verts=%u tex_up=%u mem=%uKB snd(sfx=%u seq=%u xa=%u ur=%u)",
+                 (unsigned)g_frame_count, (unsigned)Game_work.stage_no, (unsigned)Game_work.area_no,
+                 (unsigned)Scene_work.id_01, g_3ds_fps_x10 / 10, g_3ds_fps_x10 % 10,
                  (unsigned)prims, (unsigned)g_cur_batches,
                  (unsigned)g_cur_verts, (unsigned)g_tex_uploads,
-                 (unsigned)asfx, (unsigned)aseq, (unsigned)axa);
+                 (unsigned)(linearSpaceFree() / 1024u),
+                 (unsigned)asfx, (unsigned)aseq, (unsigned)axa, (unsigned)psx_snd_get_underruns());
     }
 
     if (!aptMainLoop()) {

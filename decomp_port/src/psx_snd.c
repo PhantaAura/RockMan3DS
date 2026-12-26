@@ -97,11 +97,16 @@ static uint32_t g_voice_clock = 1;
 static uint32_t g_stat_sfx = 0;
 static uint32_t g_stat_seq_notes = 0;
 static uint32_t g_stat_xa_secs = 0;
+static uint32_t g_stat_xa_underruns = 0;
 
 void psx_snd_get_stats(uint32_t *sfx, uint32_t *seq_notes, uint32_t *xa_secs) {
     if (sfx) *sfx = g_stat_sfx;
     if (seq_notes) *seq_notes = g_stat_seq_notes;
     if (xa_secs) *xa_secs = g_stat_xa_secs;
+}
+
+uint32_t psx_snd_get_underruns(void) {
+    return g_stat_xa_underruns;
 }
 
 /* --- PS1 SPU 4-bit ADPCM Decoder --- */
@@ -550,18 +555,25 @@ static int32_t g_xa_base_lba = 0;
 static int32_t g_xa_cur_lba = 0;
 static int32_t g_xa_end_lba = 0;
 static int32_t g_xa_played_lba = 0;
+static int32_t g_xa_last_audio_lba = 0;
+static int g_xa_stride = 32; /* sectors per audio sector at 2x (8=37.8k stereo, 16=18.9k stereo/37.8k mono, 32=18.9k mono) */
+static int g_xa_write_idx = 0;
+static int g_xa_eof = 0;
+static int g_xa_had_audio = 0;
 static uint8_t g_xa_file_no = 1;
 static uint8_t g_xa_chan_no = 0;
 static int g_xa_active = 0;
 static int g_xa_paused = 0;
-static int g_xa_stereo = 0;
-static int g_xa_rate = 18900;
+static int g_xa_stereo = -1;
+static int g_xa_rate = 0;
 static float g_xa_vol_l = 1.0f;
 static float g_xa_vol_r = 1.0f;
 static int32_t g_xa_prev[2][2];
 static int16_t *g_xa_pcm_ring = NULL;
 static ndspWaveBuf g_xa_bufs[XA_RING_SLOTS];
 static int32_t g_xa_slot_lba[XA_RING_SLOTS];
+static uint32_t g_xa_slot_frames[XA_RING_SLOTS];
+static int g_xa_slot_stride[XA_RING_SLOTS];
 static uint8_t g_xa_rbuf[XA_READ_SECTORS * XA_SECTOR_BYTES];
 static int g_xa_rbuf_pos = 0;
 static int g_xa_rbuf_count = 0;
@@ -671,18 +683,56 @@ static void xa_apply_mix_locked(void) {
     ndspChnSetMix(NDSP_XA_CHN, mix);
 }
 
-static void xa_fill_ring_locked(void) {
-    if (!g_xa_active || g_xa_paused || !g_xa_fp || !g_ndsp_ready) return;
-
-    for (int s = 0; s < XA_RING_SLOTS; s++) {
-        if (g_xa_bufs[s].status == NDSP_WBUF_QUEUED || g_xa_bufs[s].status == NDSP_WBUF_PLAYING) {
-            continue;
+static int xa_any_busy_locked(void) {
+    for (int i = 0; i < XA_RING_SLOTS; i++) {
+        if (g_xa_bufs[i].status == NDSP_WBUF_QUEUED || g_xa_bufs[i].status == NDSP_WBUF_PLAYING) {
+            return 1;
         }
-        int found = 0;
-        for (int tries = 0; tries < 64 && g_xa_cur_lba < g_xa_end_lba; tries++) {
+    }
+    return 0;
+}
+
+static void xa_queue_slot_locked(int slot, int16_t *pcm, uint32_t nframes, int st, int rt, int32_t lba, int stride) {
+    if (st != g_xa_stereo || rt != g_xa_rate) {
+        g_xa_stereo = st;
+        g_xa_rate = rt;
+        ndspChnSetFormat(NDSP_XA_CHN, st ? NDSP_FORMAT_STEREO_PCM16 : NDSP_FORMAT_MONO_PCM16);
+        ndspChnSetRate(NDSP_XA_CHN, (float)rt);
+        xa_apply_mix_locked();
+    }
+    uint32_t bytes = nframes * (st ? 4u : 2u);
+    DSP_FlushDataCache(pcm, bytes);
+    memset(&g_xa_bufs[slot], 0, sizeof(g_xa_bufs[slot]));
+    g_xa_bufs[slot].data_pcm16 = pcm;
+    g_xa_bufs[slot].nsamples = nframes;
+    g_xa_bufs[slot].looping = false;
+    g_xa_slot_lba[slot] = lba;
+    g_xa_slot_frames[slot] = nframes;
+    g_xa_slot_stride[slot] = stride;
+    ndspChnWaveBufAdd(NDSP_XA_CHN, &g_xa_bufs[slot]);
+}
+
+static void xa_fill_ring_locked(int max_slots) {
+    if (!g_xa_active || g_xa_paused || !g_xa_fp || !g_ndsp_ready || g_xa_eof) return;
+
+    int filled = 0;
+    while (filled < max_slots && !g_xa_eof) {
+        int s = g_xa_write_idx;
+        if (g_xa_bufs[s].status == NDSP_WBUF_QUEUED || g_xa_bufs[s].status == NDSP_WBUF_PLAYING) {
+            break; /* FIFO full */
+        }
+
+        int queued = 0;
+        int scanned = 0;
+        int gap_limit = (g_xa_rate > 0 && g_xa_stride > 0) ? g_xa_stride : 32;
+        while (scanned < gap_limit && g_xa_cur_lba < g_xa_end_lba) {
             int32_t sec_lba = g_xa_cur_lba;
             const uint8_t *sec = xa_read_next_sector_seq();
-            if (!sec) break;
+            if (!sec) {
+                g_xa_eof = 1;
+                break;
+            }
+            scanned++;
             uint8_t sf = sec[16];
             uint8_t sc = sec[17];
             uint8_t sm = sec[18];
@@ -691,28 +741,45 @@ static void xa_fill_ring_locked(void) {
                 int st = 0, rt = 18900;
                 int nframes = decode_xa_sector_adpcm(sec, pcm, &st, &rt);
                 if (nframes > 0) {
-                    if (st != g_xa_stereo || rt != g_xa_rate) {
-                        g_xa_stereo = st;
-                        g_xa_rate = rt;
-                        ndspChnSetFormat(NDSP_XA_CHN, st ? NDSP_FORMAT_STEREO_PCM16 : NDSP_FORMAT_MONO_PCM16);
-                        ndspChnSetRate(NDSP_XA_CHN, (float)rt);
-                        xa_apply_mix_locked();
+                    /* Do not switch DSP sample rate/format mid-flight while old-format buffers are playing */
+                    if (g_xa_rate > 0 && (st != g_xa_stereo || rt != g_xa_rate) && xa_any_busy_locked()) {
+                        /* Rewind 1 sector in buffer and wait for channel to drain before switching format */
+                        g_xa_rbuf_pos--;
+                        g_xa_cur_lba--;
+                        return;
                     }
-                    uint32_t bytes = (uint32_t)nframes * (st ? 4u : 2u);
-                    DSP_FlushDataCache(pcm, bytes);
-                    memset(&g_xa_bufs[s], 0, sizeof(g_xa_bufs[s]));
-                    g_xa_bufs[s].data_pcm16 = pcm;
-                    g_xa_bufs[s].nsamples = (uint32_t)nframes;
-                    g_xa_bufs[s].looping = false;
-                    g_xa_slot_lba[s] = sec_lba;
-                    ndspChnWaveBufAdd(NDSP_XA_CHN, &g_xa_bufs[s]);
+                    int stride = (rt == 37800) ? (st ? 8 : 16) : (st ? 16 : 32);
+                    g_xa_stride = stride;
+                    g_xa_last_audio_lba = sec_lba;
+                    g_xa_had_audio = 1;
+                    xa_queue_slot_locked(s, pcm, (uint32_t)nframes, st, rt, sec_lba, stride);
+                    g_xa_write_idx = (g_xa_write_idx + 1) % XA_RING_SLOTS;
                     g_stat_xa_secs++;
-                    found = 1;
+                    filled++;
+                    queued = 1;
                     break;
                 }
             }
         }
-        if (!found) break;
+        if (!queued) {
+            if (g_xa_cur_lba >= g_xa_end_lba) {
+                g_xa_eof = 1;
+                break;
+            }
+            /* Real-time silent gap preservation: a full interleave stride passed with only null/other-channel
+             * sectors (e.g. XA1806E/XA1809E dialogue pauses). Emit exact silent PCM instead of skipping 0ms! */
+            int st = (g_xa_stereo >= 0) ? g_xa_stereo : 0;
+            int rt = (g_xa_rate > 0) ? g_xa_rate : 18900;
+            int stride = (rt == 37800) ? (st ? 8 : 16) : (st ? 16 : 32);
+            uint32_t nframes = st ? 2016u : 4032u;
+            int16_t *pcm = g_xa_pcm_ring + s * XA_PCM_SAMPLES_MAX;
+            memset(pcm, 0, nframes * (st ? 4u : 2u));
+            int32_t gap_lba = g_xa_cur_lba - scanned;
+            if (gap_lba < g_xa_base_lba) gap_lba = g_xa_base_lba;
+            xa_queue_slot_locked(s, pcm, nframes, st, rt, gap_lba, stride);
+            g_xa_write_idx = (g_xa_write_idx + 1) % XA_RING_SLOTS;
+            filled++;
+        }
     }
 }
 
@@ -720,22 +787,27 @@ static void xa_worker_thread(void *arg) {
     (void)arg;
     while (g_xa_thread_run) {
         LightLock_Lock(&g_xa_lock);
-        int active = g_xa_active && !g_xa_paused;
+        int active = g_xa_active && !g_xa_paused && !g_xa_eof;
         if (active) {
-            xa_fill_ring_locked();
+            xa_fill_ring_locked(XA_RING_SLOTS);
         }
         LightLock_Unlock(&g_xa_lock);
-        svcSleepThread(active ? (8LL * 1000LL * 1000LL) : (20LL * 1000LL * 1000LL));
+        svcSleepThread(active ? (6LL * 1000LL * 1000LL) : (16LL * 1000LL * 1000LL));
     }
 }
 
 void psx_xa_stop(void) {
     if (g_xa_lock_inited) LightLock_Lock(&g_xa_lock);
     g_xa_active = 0;
+    g_xa_eof = 0;
+    g_xa_had_audio = 0;
+    g_xa_write_idx = 0;
     if (g_xa_fp) { fclose(g_xa_fp); g_xa_fp = NULL; }
     if (g_ndsp_ready) ndspChnWaveBufClear(NDSP_XA_CHN);
     memset(g_xa_bufs, 0, sizeof(g_xa_bufs));
     memset(g_xa_slot_lba, 0, sizeof(g_xa_slot_lba));
+    memset(g_xa_slot_frames, 0, sizeof(g_xa_slot_frames));
+    memset(g_xa_slot_stride, 0, sizeof(g_xa_slot_stride));
     g_xa_rbuf_pos = 0;
     g_xa_rbuf_count = 0;
     if (g_xa_lock_inited) LightLock_Unlock(&g_xa_lock);
@@ -753,11 +825,31 @@ void psx_xa_set_vol(int left, int right) {
 
 int psx_xa_start(const char *path, int32_t base_lba, int32_t start_lba, int32_t sectors, uint8_t file_no, uint8_t chan_no) {
     psx_xa_stop();
-    if (!g_ndsp_ready || !g_xa_pcm_ring || !path) return 0;
+    if (!g_ndsp_ready || !g_xa_pcm_ring || !path || sectors <= 0) return 0;
     FILE *f = fopen(path, "rb");
-    if (!f) return 0;
-    long start_off = (long)(start_lba - base_lba) * (long)XA_SECTOR_BYTES;
-    if (start_off > 0 && fseek(f, start_off, SEEK_SET) != 0) {
+    if (!f) {
+        psx_logf("WARN: XA open failed: %s (using real-time silent fallback)", path);
+        return 0;
+    }
+    if (fseek(f, 0, SEEK_END) == 0) {
+        long fbytes = ftell(f);
+        if (fbytes > 0) {
+            int32_t real_secs = (int32_t)(fbytes / XA_SECTOR_BYTES);
+            if (real_secs > 0 && real_secs < sectors) {
+                psx_logf("WARN: XA file truncated (%s: %d < %d secs)", path, (int)real_secs, (int)sectors);
+                sectors = real_secs;
+            }
+        }
+    }
+    int32_t rel_sec = start_lba - base_lba;
+    if (rel_sec < 0) rel_sec = 0;
+    if (rel_sec >= sectors) {
+        fclose(f);
+        return 0;
+    }
+    long start_off = (long)rel_sec * (long)XA_SECTOR_BYTES;
+    if (fseek(f, start_off, SEEK_SET) != 0) {
+        psx_logf("ERR: XA seek failed on %s (sec=%d)", path, (int)rel_sec);
         fclose(f);
         return 0;
     }
@@ -765,36 +857,56 @@ int psx_xa_start(const char *path, int32_t base_lba, int32_t start_lba, int32_t 
     if (g_xa_lock_inited) LightLock_Lock(&g_xa_lock);
     g_xa_fp = f;
     g_xa_base_lba = base_lba;
-    g_xa_cur_lba = start_lba;
-    g_xa_played_lba = start_lba;
+    g_xa_cur_lba = base_lba + rel_sec;
+    g_xa_played_lba = base_lba + rel_sec;
+    g_xa_last_audio_lba = base_lba + rel_sec;
     g_xa_end_lba = base_lba + sectors;
     g_xa_file_no = file_no;
     g_xa_chan_no = chan_no;
     g_xa_rbuf_pos = 0;
     g_xa_rbuf_count = 0;
+    g_xa_write_idx = 0;
+    g_xa_eof = 0;
+    g_xa_had_audio = 0;
+    g_xa_stride = 32;
     memset(g_xa_prev, 0, sizeof(g_xa_prev));
     g_xa_active = 1;
     g_xa_stereo = -1;
     g_xa_rate = 0;
-    /* Prime initial audio buffers immediately so voice/music starts with zero delay */
-    xa_fill_ring_locked();
+    /* Prime only 2 slots synchronously (eliminates 150-400ms main-thread stall on voice start!);
+     * the async worker thread immediately fills slots 2..7 in the background. */
+    xa_fill_ring_locked(2);
     if (g_xa_lock_inited) LightLock_Unlock(&g_xa_lock);
     return 1;
 }
 
 int psx_xa_pump(int32_t *out_lba) {
-    if (!g_xa_active || !g_ndsp_ready) return 0;
+    if (!g_ndsp_ready) return 0;
     if (g_xa_lock_inited) LightLock_Lock(&g_xa_lock);
-    if (!g_xa_thread) {
-        xa_fill_ring_locked();
+    if (!g_xa_active) {
+        if (g_xa_lock_inited) LightLock_Unlock(&g_xa_lock);
+        return 0;
     }
-    /* Report the EXACT currently-playing audio sector LBA (keeps cutscene lip-sync & timing locked!) */
+    if (!g_xa_thread) {
+        xa_fill_ring_locked(XA_RING_SLOTS);
+    }
+
+    /* Report exact DSP playback position with sub-sector sample interpolation (never read-ahead cursor!). */
     int32_t playing_lba = g_xa_played_lba;
     int found_playing = 0;
     int32_t min_queued = 0x7FFFFFFF;
     for (int s = 0; s < XA_RING_SLOTS; s++) {
         if (g_xa_bufs[s].status == NDSP_WBUF_PLAYING) {
-            playing_lba = g_xa_slot_lba[s];
+            uint32_t nframes = g_xa_slot_frames[s];
+            int stride = g_xa_slot_stride[s] > 0 ? g_xa_slot_stride[s] : g_xa_stride;
+            u32 spos = ndspChnGetSamplePos(NDSP_XA_CHN);
+            int32_t sub = 0;
+            if (nframes > 0 && spos <= nframes) {
+                sub = (int32_t)(((uint64_t)spos * (uint64_t)stride) / (uint64_t)nframes);
+            } else if (spos > nframes) {
+                sub = stride;
+            }
+            playing_lba = g_xa_slot_lba[s] + sub;
             found_playing = 1;
             break;
         }
@@ -803,8 +915,20 @@ int psx_xa_pump(int32_t *out_lba) {
         }
     }
     if (!found_playing) {
-        if (min_queued != 0x7FFFFFFF) playing_lba = min_queued;
-        else playing_lba = g_xa_cur_lba;
+        if (min_queued != 0x7FFFFFFF) {
+            playing_lba = min_queued;
+        } else if (g_xa_eof) {
+            /* All queued sectors finished playing after EOF: now report end_lba so game stops cleanly */
+            playing_lba = g_xa_end_lba;
+        } else if (!g_xa_paused && g_xa_had_audio) {
+            /* Genuine buffer underrun: DO NOT jump to read-ahead cursor g_xa_cur_lba! Hold steady & log. */
+            g_stat_xa_underruns++;
+            if (g_stat_xa_underruns <= 8 || (g_stat_xa_underruns % 30) == 0) {
+                psx_logf("WARN: XA underrun #%u at lba=%d (cur=%d)",
+                         (unsigned)g_stat_xa_underruns, (int)g_xa_played_lba, (int)g_xa_cur_lba);
+            }
+            xa_fill_ring_locked(2);
+        }
     }
     if (playing_lba > g_xa_played_lba) g_xa_played_lba = playing_lba;
     if (out_lba) *out_lba = g_xa_played_lba;
@@ -886,16 +1010,23 @@ void SsInit(void) {
             }
             if (!g_pcm_pool) {
                 g_pcm_pool = (uint8_t *)linearAlloc(PCM_POOL_BYTES);
+                if (!g_pcm_pool) psx_logf("ERR: linearAlloc PCM pool (%u B) failed!", (unsigned)PCM_POOL_BYTES);
             }
             if (!g_xa_pcm_ring) {
                 g_xa_pcm_ring = (int16_t *)linearAlloc(XA_RING_SLOTS * XA_PCM_SAMPLES_MAX * sizeof(int16_t));
+                if (!g_xa_pcm_ring) psx_logf("ERR: linearAlloc XA ring failed!");
             }
-            if (!g_xa_thread) {
+            if (!g_xa_thread && g_xa_pcm_ring) {
                 g_xa_thread_run = 1;
+                __sync_synchronize();
                 /* Spawn async XA reader/decoder thread (Core 1 on N3DS, low-priority Core 0 fallback on O3DS) */
                 s32 prio = 0x30;
                 svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
                 g_xa_thread = threadCreate(xa_worker_thread, NULL, 16 * 1024, prio + 2, -1, false);
+                if (!g_xa_thread) {
+                    g_xa_thread_run = 0;
+                    psx_logf("WARN: XA worker threadCreate failed; falling back to sync fill");
+                }
             }
             g_snd_last_tick = svcGetSystemTick();
             psx_logf("ndsp audio initialized (24 hw ch, 8-slot async XA=%s, PCM=%s)",
@@ -910,6 +1041,7 @@ void SsQuit(void) {
     psx_xa_stop();
     if (g_xa_thread) {
         g_xa_thread_run = 0;
+        __sync_synchronize();
         threadJoin(g_xa_thread, U64_MAX);
         threadFree(g_xa_thread);
         g_xa_thread = NULL;
@@ -984,13 +1116,17 @@ short SsSeqOpen(u_long *addr, short vab_id) {
     sl->sub_count = 1;
 
     const uint8_t *p = (const uint8_t *)addr;
-    if (p && memcmp(p, "pQES", 4) == 0) {
+    const uint8_t *ram_lo = g_psx_ram;
+    const uint8_t *ram_hi = g_psx_ram + sizeof(g_psx_ram);
+    size_t max_avail = (p && p >= ram_lo && p < ram_hi) ? (size_t)(ram_hi - p) : 65536u;
+    if (p && max_avail >= 16u && memcmp(p, "pQES", 4) == 0) {
         SeqTrack *t = &sl->sub[0];
         t->valid = 1;
         t->ppqn = read_be16(p + 8);
         t->tempo_us = read_be24(p + 10);
         t->start = p + 15;
-        t->end = p + 65536; /* bounded by FF 2F 00 */
+        size_t lim = (max_avail < 65536u) ? max_avail : 65536u;
+        t->end = p + lim; /* bounded by FF 2F 00 and g_psx_ram end */
         t->vol_l = t->vol_r = 1.0f;
         seq_track_reset(t);
     }
@@ -1053,13 +1189,24 @@ short SsSepOpen(u_long *addr, short vab_id, short seq_num) {
     sl->sub_count = n;
 
     const uint8_t *p = (const uint8_t *)addr;
-    if (p && memcmp(p, "pQES", 4) == 0) {
+    const uint8_t *ram_lo = g_psx_ram;
+    const uint8_t *ram_hi = g_psx_ram + sizeof(g_psx_ram);
+    const uint8_t *lim_end = (p && p >= ram_lo && p < ram_hi) ? ram_hi : (p ? p + 0x100000u : NULL);
+    if (p && lim_end && (size_t)(lim_end - p) >= 19u && memcmp(p, "pQES", 4) == 0) {
         const uint8_t *cur = p + 6; /* "pQES" + 2-byte version 0x0000 */
         for (int i = 0; i < n; i++) {
+            if (cur + 13 > lim_end) {
+                psx_logf("WARN: SEP track %d header truncated", i);
+                break;
+            }
             uint16_t ppqn = read_be16(cur + 2);
             uint32_t tempo = read_be24(cur + 4);
             uint32_t dlen = read_be32(cur + 9);
             const uint8_t *dstart = cur + 13;
+            if (dlen > (uint32_t)(lim_end - dstart)) {
+                psx_logf("WARN: SEP track %d length %u clamped to RAM bounds", i, (unsigned)dlen);
+                dlen = (uint32_t)(lim_end - dstart);
+            }
             SeqTrack *t = &sl->sub[i];
             t->valid = 1;
             t->ppqn = ppqn;
@@ -1144,17 +1291,27 @@ short SsVabOpenHeadSticky(u_char *addr, short vabid, u_long sbaddr) {
         size_t max_avail = (addr >= ram_lo && addr < ram_hi) ? (size_t)(ram_hi - addr) : (size_t)0x100000u;
         if (max_avail < 0x20u + 128u * sizeof(ProgAtr) + 256u * 2u) {
             psx_logf("ERR: VAB header out of bounds (slot=%d avail=%u)", (int)id, (unsigned)max_avail);
+            vb->in_use = 0;
             return -1;
         }
         memcpy(&vb->hdr, addr, sizeof(VabHdr));
+        if (memcmp(&vb->hdr.form, "pBAV", 4) != 0) {
+            psx_logf("ERR: VAB bad magic 0x%08X (slot=%d)", (unsigned)vb->hdr.form, (int)id);
+            vb->in_use = 0;
+            return -1;
+        }
         memcpy(vb->progs, addr + 0x20, 128u * sizeof(ProgAtr));
 
         uint32_t ps = vb->hdr.ps;
-        if (ps > 128u) ps = 128u;
+        if (ps > 128u) {
+            psx_logf("WARN: VAB slot=%d ps=%u clamped to 128", (int)id, (unsigned)ps);
+            ps = 128u;
+        }
         uint32_t vh_size = 0x20u + 128u * 16u + ps * 16u * 32u + 256u * 2u;
         if (vh_size > max_avail) {
             psx_logf("ERR: VAB header truncated (slot=%d ps=%u need=%u avail=%u)",
                      (int)id, (unsigned)ps, (unsigned)vh_size, (unsigned)max_avail);
+            vb->in_use = 0;
             return -1;
         }
         const uint8_t *tone_src = addr + 0x20u + 128u * 16u;
@@ -1164,6 +1321,8 @@ short SsVabOpenHeadSticky(u_char *addr, short vabid, u_long sbaddr) {
                 memcpy(vb->tones, tone_src, ps * 16u * sizeof(VagAtr));
             } else {
                 psx_logf("ERR: VAB tones malloc failed (slot=%d ps=%u)", (int)id, (unsigned)ps);
+                vb->in_use = 0;
+                return -1;
             }
             /* Map each program with tones > 0 to its sequential tone table slot */
             int tbl_idx = 0;
@@ -1180,6 +1339,7 @@ short SsVabOpenHeadSticky(u_char *addr, short vabid, u_long sbaddr) {
             uint16_t sz8 = (uint16_t)(vag_sz_ptr[v * 2] | ((uint16_t)vag_sz_ptr[v * 2 + 1] << 8));
             uint32_t bytes = (uint32_t)sz8 * 8u;
             if (cur_off > SPU_RAM_SIZE) cur_off = SPU_RAM_SIZE;
+            if (bytes > SPU_RAM_SIZE - cur_off) bytes = SPU_RAM_SIZE - cur_off;
             vb->vag_off[v] = cur_off;
             vb->vag_len[v] = bytes;
             cur_off += bytes;
@@ -1187,6 +1347,11 @@ short SsVabOpenHeadSticky(u_char *addr, short vabid, u_long sbaddr) {
 
         if (vb->hdr.fsize > vh_size) {
             vb_size = (uint32_t)(vb->hdr.fsize - vh_size);
+            if (vb->sbaddr + vb_size > SPU_RAM_SIZE) {
+                psx_logf("WARN: VAB body size %u exceeds SPU RAM at 0x%05X (clamped)",
+                         (unsigned)vb_size, (unsigned)vb->sbaddr);
+                vb_size = (vb->sbaddr < SPU_RAM_SIZE) ? (SPU_RAM_SIZE - vb->sbaddr) : 0u;
+            }
         }
     }
     vb->vb_size = vb_size;

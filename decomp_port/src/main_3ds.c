@@ -36,10 +36,11 @@ void psx_logf(const char *fmt, ...) {
     psx_botui_push_log(buf);
     if (g_log_fp) {
         fprintf(g_log_fp, "%s\n", buf);
-        /* Flush boot, errors, warnings, stage activations, and saves so crash logs are always complete */
+        /* Flush boot, errors, warnings, stage activations, periodic telemetry, and saves so crash logs are complete */
         if (strncmp(buf, "ERR", 3) == 0 || strncmp(buf, "WARN", 4) == 0 ||
             strncmp(buf, "===", 3) == 0 || strncmp(buf, "OVL ", 4) == 0 ||
-            strncmp(buf, "MC ", 3) == 0 || strncmp(buf, "DATA ANY", 8) == 0) {
+            strncmp(buf, "MC ", 3) == 0 || strncmp(buf, "DATA ANY", 8) == 0 ||
+            strncmp(buf, "FRAME ", 6) == 0) {
             fflush(g_log_fp);
         }
     }
@@ -77,8 +78,15 @@ int main(int argc, char **argv) {
     snprintf(mods_dir, sizeof(mods_dir), "%s/mods", base_dir);
     mkdir(mods_dir, 0777);
 
-    char log_path[256];
+    char log_path[256], prev_log_path[256];
     snprintf(log_path, sizeof(log_path), "%s/boot.log", base_dir);
+    snprintf(prev_log_path, sizeof(prev_log_path), "%s/boot_prev.log", base_dir);
+    /* Preserve previous session's boot.log across reboots so crash logs are never overwritten! */
+    struct stat log_st;
+    if (stat(log_path, &log_st) == 0 && log_st.st_size > 0) {
+        remove(prev_log_path);
+        rename(log_path, prev_log_path);
+    }
     g_log_fp = fopen(log_path, "w");
     atexit(on_exit_flush_log);
 

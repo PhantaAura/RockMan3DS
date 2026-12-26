@@ -204,9 +204,13 @@ static uint8_t morton8(int x, int y) {
     return m;
 }
 
-static void build_font_texture(void) {
+static bool build_font_texture(void) {
     /* 128x64 texture = 16x8 grid of 8x8 glyph cells (64 glyphs in top 4 rows) */
-    C3D_TexInit(&g_font_tex, 128, 64, GPU_RGBA8);
+    if (!C3D_TexInit(&g_font_tex, 128, 64, GPU_RGBA8) || !g_font_tex.data) {
+        psx_logf("ERR: bottom-screen font C3D_TexInit failed (linearFree=%u KB)",
+                 (unsigned)(linearSpaceFree() / 1024u));
+        return false;
+    }
     C3D_TexSetFilter(&g_font_tex, GPU_NEAREST, GPU_NEAREST);
     C3D_TexSetWrap(&g_font_tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
     uint32_t *dst = (uint32_t *)g_font_tex.data;
@@ -228,6 +232,7 @@ static void build_font_texture(void) {
         }
     }
     GSPGPU_FlushDataCache(g_font_tex.data, 128u * 64u * 4u);
+    return true;
 }
 
 void psx_botui_init(shaderProgram_s *prog, int u_proj, int u_eye) {
@@ -237,8 +242,16 @@ void psx_botui_init(shaderProgram_s *prog, int u_proj, int u_eye) {
     g_bot_u_eye = u_eye;
     Mtx_OrthoTilt(&g_bot_proj, 0.0f, 320.0f, 240.0f, 0.0f, -1.0f, 1.0f, true);
     g_bot_vbo = (BotVert *)linearAlloc(BOT_MAX_VERTS * sizeof(BotVert));
-    if (!g_bot_vbo) return;
-    build_font_texture();
+    if (!g_bot_vbo) {
+        psx_logf("ERR: bottom-screen VBO linearAlloc failed (linearFree=%u KB)",
+                 (unsigned)(linearSpaceFree() / 1024u));
+        return;
+    }
+    if (!build_font_texture()) {
+        linearFree(g_bot_vbo);
+        g_bot_vbo = NULL;
+        return;
+    }
     g_bot_ready = 1;
 }
 

@@ -308,8 +308,117 @@ void psx_comb_data_finish(void) {
                 relocs++;
             }
         }
+    } else if (dest == 0x80194000u || dest == 0x801F6000u) {
+        /* Exact structural .STG parser (STG_MODEL[N] -> STG_AREA lists + lod[0..5], verified 39721/39721):
+         * Relocates ONLY STG_MODEL.{areas, areas_0, lod[0..5]} and STG_AREA.hits; never touches geometry/normals. */
+        uint32_t min_tgt = end;
+        uint32_t base_off = dest & 0x001FFFFFu;
+        static uint8_t area_seen[32768];
+        uint32_t area_words = (sz + 3u) >> 2;
+        if (area_words > sizeof(area_seen) * 8u) area_words = sizeof(area_seen) * 8u;
+        memset(area_seen, 0, (area_words + 7u) >> 3);
+
+        static const uint32_t kStgFields[8] = { 0x04u, 0x08u, 0x18u, 0x1Cu, 0x20u, 0x24u, 0x28u, 0x2Cu };
+        for (uint32_t off = 0; off + 0x30u <= sz && (dest + off) < min_tgt; off += 0x30u) {
+            for (int f = 0; f < 8; f++) {
+                uint32_t foff = off + kStgFields[f];
+                uint8_t *slot = g_psx_ram + base_off + foff;
+                uint32_t w;
+                memcpy(&w, slot, 4);
+                if ((w & 3u) == 0u && w >= dest && w < dest + sz) {
+                    if (w < min_tgt) min_tgt = w;
+                    uint32_t nw = (uint32_t)(uintptr_t)(g_psx_ram + (w & 0x001FFFFFu));
+                    memcpy(slot, &nw, 4);
+                    relocs++;
+                    /* Walk STG_AREA list for areas (+0x04) and areas_0 (+0x08) */
+                    if (f < 2) {
+                        uint32_t aoff = w - dest;
+                        while (aoff + 16u <= sz) {
+                            uint32_t wi = aoff >> 2;
+                            if (wi < area_words) {
+                                if (area_seen[wi >> 3] & (1u << (wi & 7u))) break;
+                                area_seen[wi >> 3] |= (uint8_t)(1u << (wi & 7u));
+                            }
+                            uint8_t *hslot = g_psx_ram + base_off + aoff + 8u;
+                            uint32_t hw;
+                            memcpy(&hw, hslot, 4);
+                            if (hw == 0u) break;
+                            if ((hw & 3u) == 0u && hw >= dest && hw < dest + sz) {
+                                uint32_t nhw = (uint32_t)(uintptr_t)(g_psx_ram + (hw & 0x001FFFFFu));
+                                memcpy(hslot, &nhw, 4);
+                                relocs++;
+                            }
+                            aoff += 16u;
+                        }
+                    }
+                }
+            }
+        }
+    } else if (dest == 0x8016C000u || dest == 0x80190000u || dest == 0x801F2000u) {
+        /* Geometry-masked .EBD relocator: first mark all raw MESH.{tri, quad, vtx} byte ranges so
+         * packed UV/face/vertex words (like 0x8017A004 in ST06/ST08/ST0F) are NEVER falsely relocated! */
+        uint32_t base_off = dest & 0x001FFFFFu;
+        static uint8_t skip_geom[8192]; /* 65536 words = 256 KB max chunk */
+        uint32_t total_words = (sz + 3u) >> 2;
+        if (total_words > sizeof(skip_geom) * 8u) total_words = sizeof(skip_geom) * 8u;
+        memset(skip_geom, 0, (total_words + 7u) >> 3);
+
+        uint32_t cnt = 0;
+        memcpy(&cnt, g_psx_ram + base_off, 4);
+        if (cnt > 0u && cnt <= 256u && (4u + cnt * 16u) <= sz) {
+            for (uint32_t i = 0; i < cnt; i++) {
+                uint32_t p4 = 0;
+                memcpy(&p4, g_psx_ram + base_off + 4u + i * 16u + 4u, 4);
+                if ((p4 & 3u) != 0u || p4 < dest || p4 >= dest + sz) continue;
+                uint32_t p4o = p4 - dest;
+                for (uint32_t lo = 0x70u; lo <= 0x78u; lo += 4u) {
+                    if (p4o + lo + 4u > sz) continue;
+                    uint32_t mptr = 0;
+                    memcpy(&mptr, g_psx_ram + base_off + p4o + lo, 4);
+                    if ((mptr & 3u) != 0u || mptr < dest || mptr >= dest + sz) continue;
+                    uint32_t cur = (mptr - dest) + 20u;
+                    while (cur + 20u <= sz) {
+                        const uint8_t *mp = g_psx_ram + base_off + cur;
+                        uint8_t nt = mp[0], nq = mp[1], nv = mp[2];
+                        uint32_t tri = 0, quad = 0, vtx = 0;
+                        memcpy(&tri,  mp + 4, 4);
+                        memcpy(&quad, mp + 8, 4);
+                        memcpy(&vtx,  mp + 16, 4);
+                        int tri_ok  = (tri == 0u)  || ((tri & 3u) == 0u  && tri >= dest  && tri < dest + sz);
+                        int quad_ok = (quad == 0u) || ((quad & 3u) == 0u && quad >= dest && quad < dest + sz);
+                        int vtx_ok  = (vtx == 0u)  || ((vtx & 3u) == 0u  && vtx >= dest  && vtx < dest + sz);
+                        if (!tri_ok || !quad_ok || !vtx_ok || (tri == 0u && quad == 0u && vtx == 0u)) break;
+                        const uint32_t ptrs[3] = { tri, quad, vtx };
+                        const uint32_t lens[3] = { (uint32_t)nt * 12u, (uint32_t)nq * 12u, (uint32_t)nv * 8u };
+                        for (int k = 0; k < 3; k++) {
+                            if (ptrs[k] == 0u || lens[k] == 0u) continue;
+                            uint32_t bo = ptrs[k] - dest;
+                            uint32_t bend = bo + lens[k];
+                            if (bend > sz) bend = sz;
+                            for (uint32_t b = bo; b + 4u <= bend; b += 4u) {
+                                uint32_t wi = b >> 2;
+                                if (wi < total_words) skip_geom[wi >> 3] |= (uint8_t)(1u << (wi & 7u));
+                            }
+                        }
+                        cur += 20u;
+                    }
+                }
+            }
+        }
+        for (uint32_t off = 0; off + 4u <= (end - dest); off += 4u) {
+            uint32_t wi = off >> 2;
+            if (wi < total_words && (skip_geom[wi >> 3] & (1u << (wi & 7u)))) continue;
+            uint8_t *slot = g_psx_ram + base_off + off;
+            uint32_t w;
+            memcpy(&w, slot, 4);
+            if ((w & 3u) == 0u && w >= dest && w < dest + sz) {
+                uint32_t nw = (uint32_t)(uintptr_t)(g_psx_ram + (w & 0x001FFFFFu));
+                memcpy(slot, &nw, 4);
+                relocs++;
+            }
+        }
     } else {
-        /* Self-contained .STG / .EBD / .PBD chunks: all real pointers are 4-byte aligned and
+        /* Self-contained .PBD chunks: all real pointers are 4-byte aligned and
          * point strictly within [dest, dest + sz), preventing false vertex/UV/keyframe hits. */
         for (uint32_t v = dest; v + 4 <= end; v += 4) {
             uint8_t *slot = g_psx_ram + (v & 0x001FFFFFu);
