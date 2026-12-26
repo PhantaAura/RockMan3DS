@@ -198,6 +198,12 @@ def main():
     args = ap.parse_args()
 
     port_dir = os.path.dirname(os.path.abspath(__file__))
+    # Release artwork is local to the maintainer and absent in fresh clones.
+    required = ["icon.png"] + (["banner.cgfx"] if args.cia else [])
+    missing = [name for name in required if not os.path.isfile(os.path.join(port_dir, "assets", name))]
+    if missing:
+        print("WARNING: Missing official artwork: " + ", ".join(missing) +
+              ". This build uses fallback artwork. Do not publish it.", flush=True)
     shim_inc = os.path.join(port_dir, "shim_include")
     cc_decomp = os.path.join(port_dir, "tools", "cc_decomp.py")
     gen_tables = os.path.join(port_dir, "tools", "gen_psx_tables.py")
