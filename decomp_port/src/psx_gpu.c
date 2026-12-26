@@ -34,7 +34,8 @@ static inline int is_valid_ot_ptr(uintptr_t p) {
 
 #define MAX_PSX_VERTS   32768
 #define MAX_PSX_BATCHES 4096
-#define TEX_CACHE_SLOTS 96
+#define TEX_NORMAL_SLOTS 96
+#define TEX_CACHE_SLOTS 128 /* signed byte hash hints: 0..127, -1 is empty */
 #define TEX_HASH_SIZE   256
 
 typedef struct {
@@ -122,7 +123,8 @@ static DrawBatch g_initial_batches[MAX_PSX_BATCHES];
 static DrawBatch *g_batches = g_initial_batches;
 static uint32_t g_batch_capacity = MAX_PSX_BATCHES;
 static TexCacheEntry g_tex_cache[TEX_CACHE_SLOTS];
-static int g_tex_slot_cap = TEX_CACHE_SLOTS;
+static int g_tex_slot_cap = TEX_NORMAL_SLOTS;
+static bool g_tex_alloc_blocked;
 
 /* Precomputed 8x8 Morton offsets (morton3(x, y)) */
 static uint8_t g_morton8[8][8];
@@ -148,7 +150,7 @@ bool psx_gpu_init_3ds(void) {
     memset(g_clut_gen, 0, sizeof(g_clut_gen));
     memset(g_tex_cache, 0, sizeof(g_tex_cache));
     memset(g_tex_hash, -1, sizeof(g_tex_hash));
-    g_tex_slot_cap = TEX_CACHE_SLOTS;
+    g_tex_slot_cap = TEX_NORMAL_SLOTS;
     g_last_vblank_tick = svcGetSystemTick();
     g_fps_window_tick = g_last_vblank_tick;
     init_morton_table();
@@ -698,6 +700,10 @@ static int resolve_tex_slot(uint16_t tpage, uint16_t clut) {
         }
     }
 
+    /* Grow only when the entire working set is pinned by this pass.
+     * Prefer recycling a stale entry over allocating spill space next pass. */
+    if (free_idx < 0 && lru_idx < 0 && g_tex_slot_cap < TEX_CACHE_SLOTS)
+        free_idx = g_tex_slot_cap;
     int slot = (free_idx >= 0) ? free_idx : lru_idx;
     if (slot < 0) {
         static unsigned warnings;
@@ -706,21 +712,19 @@ static int resolve_tex_slot(uint16_t tpage, uint16_t clut) {
     }
     TexCacheEntry *e = &g_tex_cache[slot];
     if (!e->inited) {
-        if ((slot >= 32 && linearSpaceFree() < (4u * 1024u * 1024u)) ||
+        if (g_tex_alloc_blocked || (slot >= 32 && linearSpaceFree() < (4u * 1024u * 1024u + 256u * 256u * 4u)) ||
             !C3D_TexInit(&e->tex, 256, 256, GPU_RGBA8)) {
-            /* Graceful Old 3DS linear RAM pressure fallback: cap cache & recycle LRU slot! */
-            if (slot > 0) {
-                g_tex_slot_cap = slot;
-                psx_logf("WARN: Old 3DS linear RAM cap reached; recycling %d tex slots (linearFree=%u KB)",
-                         g_tex_slot_cap, (unsigned)(linearSpaceFree() / 1024u));
-                if (lru_idx < 0) return -1;
-                slot = lru_idx;
-                e = &g_tex_cache[slot];
-                if (!e->inited) return -1;
-            } else {
-                return -1;
+            /* A transient allocation failure is not a permanent cache cap. */
+            if (!g_tex_alloc_blocked && lru_idx < 0) {
+                static unsigned warnings;
+                if (warnings++ < 8) psx_logf("WARN: texture allocation failed, all resident slots pinned");
             }
+            g_tex_alloc_blocked = true;
+            if (lru_idx < 0) return -1;
+            slot = lru_idx;
+            e = &g_tex_cache[slot];
         } else {
+            if (slot == g_tex_slot_cap) ++g_tex_slot_cap;
             GPU_TEXTURE_FILTER_PARAM flt = g_3ds_smooth_tex ? GPU_LINEAR : GPU_NEAREST;
             C3D_TexSetFilter(&e->tex, flt, flt);
             C3D_TexSetWrap(&e->tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
@@ -971,6 +975,7 @@ void DrawOTag(u_long *ot) {
         C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
     }
 
+    g_tex_alloc_blocked = false;
     ++g_pass; /* Distinct even for two submissions in one simulation tick. */
     g_cur_tpage = g_draw_env.tpage;
     g_window = texture_window(&g_draw_env.tw);

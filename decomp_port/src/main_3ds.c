@@ -129,7 +129,7 @@ int main(int argc, char **argv) {
 
     bool is_n3ds = false;
     APT_CheckNew3DS(&is_n3ds);
-    psx_logf("=== RockMan3DS b304466-fix.2 ===");
+    psx_logf("=== RockMan3DS 27eab98-audit.1 ===");
     psx_logf("Model: %s | linearFree=%u KB", is_n3ds ? "New 3DS (804MHz+L2)" : "Old 3DS (268MHz)",
              (unsigned)(linearSpaceFree() / 1024u));
     psx_logf("g_psx_ram = %p .. %p (24-bit OT safe: %s)",

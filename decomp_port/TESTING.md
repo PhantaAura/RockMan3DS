@@ -1,6 +1,6 @@
-# RockMan3DS revision 9 build b304466-fix.2
+# RockMan3DS local build 27eab98-audit.1
 
-Based on PhantaAura/RockMan3DS b3044665ad69d039dbb9eb33274ba5f45bd9dc4d with MegaManLegendsDecomp 31244c7c96828981a216cefe40156d75b8e20b3c.
+Based on PhantaAura/RockMan3DS 27eab98 (revision 10) with MegaManLegendsDecomp 31244c7c96828981a216cefe40156d75b8e20b3c.
 
 ## Reversible install
 
@@ -13,8 +13,11 @@ The executable loader checks the USA load address, file extent and code-region C
 Run these from decomp_port with Python 3, Clang and AddressSanitizer/UndefinedBehaviorSanitizer.
 
     python3 tests/regression.py
-    python3 build_3ds.py --decomp /path/to/MegaManLegendsDecomp --out-dir /tmp/rock-build --cia
+    python3 build_3ds.py --decomp /path/to/MegaManLegendsDecomp --out-dir /tmp/rock-build --cia --release-artwork /path/to/original-assets
+    python3 tests/check_artwork.py /path/to/known-good-release /tmp/rock-build
     python3 tests/regression.py --build /tmp/rock-build --sd /path/to/RockMan3DS --save /path/to/BASLUS-00603-DASH00
+
+For release builds, supply the original packaged SMDH named `icon` and the original binary named `banner` in a private directory. The release option checks both files against the original hashes before building. Omitting this option preserves the local development workflow, which may generate placeholder artwork. Compare the finished packages with a verified reference directory containing both RockMan3DS.cia and RockMan3DS.3dsx before distribution.
 
 The optional inputs are read only. Save writes and failure injection take place in a temporary directory. The workflow runs the synthetic tests without proprietary input. The overlay checks inspect compiled dispatch tables. They cannot certify stage behavior.
 

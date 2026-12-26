@@ -5,6 +5,8 @@ Usage:
   python3 decomp_port/build_3ds.py [--decomp PATH] [--out-dir PATH]
 """
 import argparse
+import hashlib
+from pathlib import Path
 import concurrent.futures
 import glob
 import os
@@ -195,13 +197,26 @@ def main():
     ap.add_argument("--jobs", type=int, default=8)
     ap.add_argument("--rebuild", action="store_true", help="Force full recompile of all objects")
     ap.add_argument("--cia", action="store_true", help="Also package RockMan3DS.cia (requires bannertool + makerom)")
+    ap.add_argument("--release-artwork", type=Path,
+                    help="Use verified original packaged icon and banner files from this directory")
     args = ap.parse_args()
+    artwork = {}
+    if args.release_artwork:
+        for name, digest in {
+            "icon": "51843bf26be2f65e34e73742e9a288dbbf18c37e35ad8269ef1ff6f76db4eb31",
+            "banner": "d0ba5288f0c422c351ed3aff7d78008bb4c64d011b77e4fe8a17f81f54d4ddcb",
+        }.items():
+            path = args.release_artwork / name
+            data = path.read_bytes() if path.is_file() else b""
+            if hashlib.sha256(data).hexdigest() != digest:
+                ap.error(f"Missing or changed original artwork: {path}")
+            artwork[name] = data
 
     port_dir = os.path.dirname(os.path.abspath(__file__))
     # Release artwork is local to the maintainer and absent in fresh clones.
     required = ["icon.png"] + (["banner.cgfx"] if args.cia else [])
     missing = [name for name in required if not os.path.isfile(os.path.join(port_dir, "assets", name))]
-    if missing:
+    if missing and not artwork:
         print("WARNING: Missing official artwork: " + ", ".join(missing) +
               ". This build uses fallback artwork. Do not publish it.", flush=True)
     shim_inc = os.path.join(port_dir, "shim_include")
@@ -401,23 +416,27 @@ def main():
     ]
     run_checked(link_cmd, "link")
 
-    custom_icon = os.path.join(port_dir, "assets", "icon.png")
-    icon_path = custom_icon if os.path.exists(custom_icon) else os.path.join(args.out_dir, "default_icon.png")
-    if not os.path.exists(icon_path):
-        make_default_icon_png(icon_path)
-
-    if os.path.exists(TOOL_SMDH):
-        run_checked([
-            TOOL_SMDH, "--create",
-            "RockMan3DS",
-            "Mega Man Legends Native 3DS Port (MegaManLegendsDecomp)",
-            "RockMan3DS / rickdgray",
-            icon_path,
-            smdh_path,
-        ], "smdhtool")
+    if artwork:
+        Path(smdh_path).write_bytes(artwork["icon"])
         run_checked([TOOL_3DSX, elf_path, dsx_path, f"--smdh={smdh_path}"], "3dsxtool")
     else:
-        run_checked([TOOL_3DSX, elf_path, dsx_path], "3dsxtool")
+        custom_icon = os.path.join(port_dir, "assets", "icon.png")
+        icon_path = custom_icon if os.path.exists(custom_icon) else os.path.join(args.out_dir, "default_icon.png")
+        if not os.path.exists(icon_path):
+            make_default_icon_png(icon_path)
+
+        if os.path.exists(TOOL_SMDH):
+            run_checked([
+                TOOL_SMDH, "--create",
+                "RockMan3DS",
+                "Mega Man Legends Native 3DS Port (MegaManLegendsDecomp)",
+                "RockMan3DS / rickdgray",
+                icon_path,
+                smdh_path,
+            ], "smdhtool")
+            run_checked([TOOL_3DSX, elf_path, dsx_path, f"--smdh={smdh_path}"], "3dsxtool")
+        else:
+            run_checked([TOOL_3DSX, elf_path, dsx_path], "3dsxtool")
 
     sz = os.path.getsize(dsx_path)
     print(f"SUCCESS: built {dsx_path} ({sz} bytes)")
@@ -426,40 +445,43 @@ def main():
         rsf_path = os.path.join(port_dir, "assets", "RockMan3DS.rsf")
         banner_bin = os.path.join(args.out_dir, "RockMan3DS.bnr")
         cia_path = os.path.join(args.out_dir, "RockMan3DS.cia")
-        custom_cgfx = os.path.join(port_dir, "assets", "banner.cgfx")
-        custom_banner = os.path.join(port_dir, "assets", "banner.png")
-        banner_img = custom_banner if os.path.exists(custom_banner) else os.path.join(args.out_dir, "default_banner.png")
-        if not os.path.exists(custom_cgfx) and not os.path.exists(banner_img):
-            make_default_banner_png(banner_img)
-        audio_wav = os.path.join(port_dir, "assets", "banner.wav")
-        if not os.path.exists(audio_wav):
-            # Original 1.6s retro-synth Home Menu startup chime (bright rising chord sparkle)
-            import math, struct
-            audio_wav = os.path.join(args.out_dir, "chime_banner.wav")
-            sr = 22050
-            ns = int(sr * 1.6)
-            notes = [(0.00, 523.25), (0.11, 659.25), (0.22, 783.99), (0.34, 1046.50)]
-            pcm = bytearray()
-            for i in range(ns):
-                t = i / sr
-                acc = 0.0
-                for t0, freq in notes:
-                    if t >= t0:
-                        dt = t - t0
-                        env = min(1.0, dt / 0.015) * math.exp(-dt * 2.6)
-                        acc += env * (0.65 * math.sin(2.0 * math.pi * freq * dt) +
-                                      0.25 * math.sin(4.0 * math.pi * freq * dt) +
-                                      0.10 * math.sin(6.0 * math.pi * freq * dt))
-                val = max(-32767, min(32767, int(acc * 7500.0)))
-                pcm.extend(struct.pack("<h", val))
-            with open(audio_wav, "wb") as wf:
-                wf.write(b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt " +
-                         struct.pack("<IHHIIHH", 16, 1, 1, sr, sr * 2, 2, 16) +
-                         b"data" + struct.pack("<I", len(pcm)) + bytes(pcm))
-        if os.path.exists(custom_cgfx):
-            run_checked(["bannertool", "makebanner", "-ci", custom_cgfx, "-a", audio_wav, "-o", banner_bin], "bannertool")
+        if artwork:
+            Path(banner_bin).write_bytes(artwork["banner"])
         else:
-            run_checked(["bannertool", "makebanner", "-i", banner_img, "-a", audio_wav, "-o", banner_bin], "bannertool")
+            custom_cgfx = os.path.join(port_dir, "assets", "banner.cgfx")
+            custom_banner = os.path.join(port_dir, "assets", "banner.png")
+            banner_img = custom_banner if os.path.exists(custom_banner) else os.path.join(args.out_dir, "default_banner.png")
+            if not os.path.exists(custom_cgfx) and not os.path.exists(banner_img):
+                make_default_banner_png(banner_img)
+            audio_wav = os.path.join(port_dir, "assets", "banner.wav")
+            if not os.path.exists(audio_wav):
+                # Original 1.6s retro-synth Home Menu startup chime (bright rising chord sparkle)
+                import math, struct
+                audio_wav = os.path.join(args.out_dir, "chime_banner.wav")
+                sr = 22050
+                ns = int(sr * 1.6)
+                notes = [(0.00, 523.25), (0.11, 659.25), (0.22, 783.99), (0.34, 1046.50)]
+                pcm = bytearray()
+                for i in range(ns):
+                    t = i / sr
+                    acc = 0.0
+                    for t0, freq in notes:
+                        if t >= t0:
+                            dt = t - t0
+                            env = min(1.0, dt / 0.015) * math.exp(-dt * 2.6)
+                            acc += env * (0.65 * math.sin(2.0 * math.pi * freq * dt) +
+                                          0.25 * math.sin(4.0 * math.pi * freq * dt) +
+                                          0.10 * math.sin(6.0 * math.pi * freq * dt))
+                    val = max(-32767, min(32767, int(acc * 7500.0)))
+                    pcm.extend(struct.pack("<h", val))
+                with open(audio_wav, "wb") as wf:
+                    wf.write(b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt " +
+                             struct.pack("<IHHIIHH", 16, 1, 1, sr, sr * 2, 2, 16) +
+                             b"data" + struct.pack("<I", len(pcm)) + bytes(pcm))
+            if os.path.exists(custom_cgfx):
+                run_checked(["bannertool", "makebanner", "-ci", custom_cgfx, "-a", audio_wav, "-o", banner_bin], "bannertool")
+            else:
+                run_checked(["bannertool", "makebanner", "-i", banner_img, "-a", audio_wav, "-o", banner_bin], "bannertool")
         run_checked([
             "makerom", "-f", "cia", "-target", "t", "-exefslogo",
             "-o", cia_path,

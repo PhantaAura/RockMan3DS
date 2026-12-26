@@ -56,7 +56,7 @@ extern int  psx_xa_pump(int32_t *out_lba);
 
 /* Current sector buffer (12-byte Mode2 header+subheader + 2048-byte user data) */
 static uint8_t g_sec_buf[12 + 2048];
-static size_t g_sec_offset = 0;
+static size_t g_sec_offset = sizeof(g_sec_buf);
 
 static inline u_char to_bcd(int v) {
     return (u_char)(((v / 10) << 4) | (v % 10));
@@ -84,6 +84,10 @@ int CdPosToInt(CdlLOC *p) {
 }
 
 void psx_cd_init_index(const char *base_dir) {
+    if (g_open_fp) fclose(g_open_fp);
+    g_open_fp = NULL;
+    g_open_idx = g_open_next_lba = -1;
+    g_sec_offset = sizeof(g_sec_buf);
     snprintf(g_base_dir, sizeof(g_base_dir), "%s", base_dir);
     g_file_count = 0;
     char idx_path[256];
@@ -99,11 +103,23 @@ void psx_cd_init_index(const char *base_dir) {
         int32_t lba = 0, sz = 0;
         char rel[160];
         if (sscanf(line, "%d\t%d\t%159[^\r\n]", &lba, &sz, rel) == 3) {
-            if (lba < 0 || sz <= 0 || sz > (512 * 1024 * 1024) || rel[0] == '\0' || strstr(rel, "..") != NULL) {
+            if (lba < 0 || lba > 449849 || sz <= 0 || sz > (512 * 1024 * 1024) || rel[0] == '\0' || strstr(rel, "..") != NULL) {
                 skipped++;
                 continue;
             }
-            DiscFileEntry *e = &g_files[g_file_count++];
+            /* Index order is not guaranteed. Keep neighbours in disc order
+             * so expansion of a mod cannot cross another file's first LBA. */
+            int pos = 0;
+            while (pos < g_file_count && g_files[pos].lba_start < lba) ++pos;
+            if ((pos && g_files[pos-1].lba_start + g_files[pos-1].sectors > lba) ||
+                (pos < g_file_count && lba + (sz+2047)/2048 > g_files[pos].lba_start)) {
+                psx_logf("ERR: overlapping disc entry %s at %ld", rel, (long)lba);
+                ++skipped;
+                continue;
+            }
+            memmove(g_files+pos+1, g_files+pos, (g_file_count-pos)*sizeof(*g_files));
+            ++g_file_count;
+            DiscFileEntry *e = &g_files[pos];
             e->lba_start = lba;
             e->size = sz;
             e->sectors = (sz + 2047) / 2048;
@@ -149,37 +165,32 @@ static bool read_lba_user_data(int32_t lba, uint8_t *dst2048) {
                     }
                 }
                 if (g_open_fp) {
-                    if (fseek(g_open_fp, 0, SEEK_END) == 0) {
-                        long fsz = ftell(g_open_fp);
-                        if (fsz > 0) {
-                            g_open_file_bytes = (int32_t)fsz;
-                            int32_t fsecs = (g_open_file_bytes + 2047) / 2048;
-                            if (is_mod && fsecs > g_files[idx].sectors) {
-                                /* Allow oversized mod replacements to span past original ISO size if not overlapping next file */
-                                int32_t max_secs = fsecs;
-                                if (idx + 1 < g_file_count && g_files[idx + 1].lba_start > g_files[idx].lba_start) {
-                                    int32_t gap = g_files[idx + 1].lba_start - g_files[idx].lba_start;
-                                    if (max_secs > gap) max_secs = gap;
-                                }
-                                if (max_secs > g_files[idx].sectors) {
-                                    psx_logf("MOD expanded %s: %d -> %d secs", g_files[idx].path,
-                                             (int)g_files[idx].sectors, (int)max_secs);
-                                    g_files[idx].sectors = max_secs;
-                                    g_files[idx].size = g_open_file_bytes;
-                                }
-                            } else if (g_open_file_bytes < g_files[idx].size) {
-                                psx_logf("WARN: truncated CD file %s (%d < %d B)", g_files[idx].path,
-                                         (int)g_open_file_bytes, (int)g_files[idx].size);
+                    setvbuf(g_open_fp, g_cd_iobuf, _IOFBF, sizeof(g_cd_iobuf));
+                    long fsz = fseek(g_open_fp, 0, SEEK_END) ? -1 : ftell(g_open_fp);
+                    if (fsz <= 0 || fsz > 512L*1024*1024 || (!is_mod && fsz < g_files[idx].size)) {
+                        psx_logf("ERR: incomplete CD file %s (actual=%ld indexed=%ld)",
+                                 full, fsz, (long)g_files[idx].size);
+                        fclose(g_open_fp);
+                        g_open_fp = NULL;
+                    } else {
+                        g_open_file_bytes = is_mod ? (int32_t)fsz : g_files[idx].size;
+                        int32_t fsecs = (g_open_file_bytes + 2047) / 2048;
+                        if (is_mod && fsecs > g_files[idx].sectors) {
+                            if (idx+1 < g_file_count && g_files[idx].lba_start + fsecs > g_files[idx+1].lba_start) {
+                                psx_logf("ERR: mod %s overlaps %s", full, g_files[idx+1].path);
+                                fclose(g_open_fp);
+                                g_open_fp = NULL;
+                            } else {
+                                g_files[idx].sectors = fsecs;
                             }
                         }
-                        fseek(g_open_fp, 0, SEEK_SET);
                     }
-                    setvbuf(g_open_fp, g_cd_iobuf, _IOFBF, sizeof(g_cd_iobuf));
                 }
             }
         }
     }
     if (!g_open_fp || g_open_idx < 0) {
+        g_open_idx = -1; /* Retry the open on a subsequent request. */
         psx_logf("ERR: CD sector lba=%d not mapped or file missing", (int)lba);
         return false;
     }
@@ -201,7 +212,7 @@ static bool read_lba_user_data(int32_t lba, uint8_t *dst2048) {
         g_open_next_lba = -1;
         return false;
     }
-    size_t got = fread(dst2048, 1, 2048, g_open_fp);
+    size_t got = fread(dst2048, 1, expected, g_open_fp);
     if (ferror(g_open_fp) || got < expected) {
         psx_logf("ERR: CD read error/truncation on %s (lba=%d got=%u exp=%u)",
                  g_files[g_open_idx].path, (int)lba, (unsigned)got, (unsigned)expected);
@@ -214,6 +225,7 @@ static bool read_lba_user_data(int32_t lba, uint8_t *dst2048) {
 }
 
 int CdInit(void) {
+    g_sec_offset = sizeof(g_sec_buf);
     g_sync_cb = NULL;
     g_ready_cb = NULL;
     g_sync_pending = 0;
@@ -224,6 +236,7 @@ int CdInit(void) {
 
 int CdReset(int mode) {
     (void)mode;
+    g_sec_offset = sizeof(g_sec_buf);
     g_sync_cb = NULL;
     g_ready_cb = NULL;
     g_sync_pending = 0;
@@ -378,14 +391,10 @@ int CdControlB(u_char com, u_char *param, u_char *result) {
 }
 
 int CdGetSector(void *madr, int size) {
+    if (!madr || size <= 0 || (size_t)size > (sizeof(g_sec_buf)-g_sec_offset)/4u) return 0;
     size_t bytes = (size_t)size * 4u;
-    if (g_sec_offset + bytes > sizeof(g_sec_buf)) {
-        bytes = (g_sec_offset < sizeof(g_sec_buf)) ? (sizeof(g_sec_buf) - g_sec_offset) : 0;
-    }
-    if (bytes > 0) {
-        memcpy(madr, g_sec_buf + g_sec_offset, bytes);
-        g_sec_offset += bytes;
-    }
+    memcpy(madr, g_sec_buf + g_sec_offset, bytes);
+    g_sec_offset += bytes;
     return 1;
 }
 
@@ -444,6 +453,7 @@ void psx_cd_tick(void) {
         g_sec_buf[2] = loc.sector;
         g_sec_buf[3] = 2; /* Mode 2 */
         if (!read_lba_user_data(g_cur_lba, g_sec_buf + 12)) {
+            g_sec_offset = sizeof(g_sec_buf);
             g_cd_read_errors++;
             g_reading = 0;
             u_char err_res[8] = { CdlStatStandby | CdlStatError, 0, 0, 0, 0, 0, 0, 0 };

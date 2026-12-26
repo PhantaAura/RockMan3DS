@@ -86,7 +86,8 @@ static int xa_any_busy_locked(void) {
     return 0;
 }
 static void xa_queue_slot_locked(int i,int16_t *p,int frames,int st,int rt,int pos,int span) {
-    assert(frames*(1+st)<=4032 && frames*150==span*rt);
+    assert(frames*(1+st)<=4032 && pos+span<=g_xa_end_lba);
+    assert(frames*150==span*rt || (pos+span==g_xa_end_lba && frames*150>span*rt));
     g_xa_stereo=st; g_xa_rate=rt;
     g_xa_bufs[i].status=1;g_xa_bufs[i].frames=frames;g_xa_bufs[i].lba=pos;g_xa_bufs[i].span=span;
 }
@@ -108,6 +109,13 @@ int main(void) {
     xa_fill_ring_locked(8);
     assert(g_xa_bufs[3].lba==40 && g_xa_bufs[3].frames==2016 && g_xa_bufs[3].span==8);
     assert(g_xa_next_lba==70 && g_stat_xa_secs==2 && g_xa_eof);
+    memset(g_xa_bufs,0,sizeof(g_xa_bufs));
+    g_xa_next_lba=g_xa_cur_lba=69;
+    g_xa_eof=g_xa_write_idx=0;
+    sectors[69][16]=1; sectors[69][18]=4; sectors[69][19]=1;
+    xa_fill_ring_locked(8);
+    assert(g_xa_next_lba==70 && g_xa_eof && g_xa_bufs[0].span==1);
+    assert(g_xa_bufs[0].frames==2016);
 }
 ''')
 print('PASS XA gain, gaps, mono/stereo frames, format retry, EOF')
@@ -253,3 +261,107 @@ if args.save:
             continue
         raise AssertionError(f'accepted a corrupt MCS at offset {i}')
     print('PASS MCS round trip, directory and payload damage')
+
+# Use real settings I/O in an isolated directory, including legacy partial files.
+run('''
+static void APT_CheckNew3DS(bool *model) { *model=false; }
+''' + section('psx_botui.c','int g_3ds_widescreen','/* Ring buffer for optional').replace('sdmc:/3ds/RockMan3DS/','') + r'''
+int main(void) {
+    FILE *f=fopen(kSettingsPath,"w");
+    fputs("fps60=1\nui_theme=2\n",f); fclose(f);
+    psx_settings_load();
+    assert(g_3ds_ui_theme==2 && !g_3ds_60fps);
+    psx_settings_save();
+    assert(read_settings(kSettingsPath,false,true));
+    f=fopen(kSettingsPath,"w");
+    fputs("widescreen=0\nbtn_preset=",f); fclose(f);
+    g_3ds_ui_theme=0;
+    psx_settings_load();
+    assert(g_3ds_widescreen && g_3ds_ui_theme==2);
+    g_3ds_ui_theme=3;
+    psx_settings_save();
+    assert(read_settings(kSettingsPath,false,true));
+    assert(read_settings(kSettingsBackup,true,false) && g_3ds_ui_theme==2);
+}
+''')
+print('PASS settings migration, invalid primary, backup retention and verified replacement')
+
+cd = 'psx_cd.c'
+run(section(cd,'#define MAX_DISC_FILES','/* PsyQ libcd') +
+    section(cd,'static uint8_t g_sec_buf','static inline u_char to_bcd') +
+    section(cd,'void psx_cd_init_index','int CdInit(') +
+    section(cd,'int CdGetSector','void psx_cd_set_paused') + r'''
+static void make_data(const char *name, int len) {
+    FILE *f=fopen(name,"wb"); assert(f);
+    while(len--) fputc(42,f);
+    assert(!fclose(f));
+}
+int main(void) {
+    FILE *f=fopen("disc_lba.txt","w");
+    fputs("40\t2048\tb\n10\t2050\ta\n11\t2048\toverlap\n",f); fclose(f);
+    psx_cd_init_index(".");
+    assert(g_file_count==2 && g_files[0].lba_start==10);
+    uint8_t buf[2048];
+    assert(!read_lba_user_data(10,buf));
+    make_data("a",2049);
+    assert(!read_lba_user_data(11,buf));
+    make_data("a",2050);
+    assert(read_lba_user_data(11,buf) && buf[1]==42 && buf[2]==0);
+    assert(!CdGetSector(buf,1));
+    g_sec_offset=0;
+    assert(CdGetSector(buf,3) && !CdGetSector(buf,513) && CdGetSector(buf,512));
+    assert(!CdGetSector(buf,1));
+    mkdir("mods",0700);
+    make_data("mods/a",31*2048);
+    psx_cd_init_index(".");
+    assert(!read_lba_user_data(10,buf));
+    make_data("mods/a",3*2048);
+    assert(read_lba_user_data(10,buf) && read_lba_user_data(12,buf));
+}
+''')
+print('PASS disc index ordering, overlap, retry, truncation, partial sectors and mods')
+
+# Mock only the hardware APIs. Exercise production slot selection and signed hash hints.
+run(section(gpu,'#define TEX_NORMAL_SLOTS','#define TEX_CACHE_SLOTS').splitlines()[0] + '\n' +
+    next(l for l in (ROOT/'src'/gpu).read_text().splitlines() if l.startswith('#define TEX_CACHE_SLOTS')) +
+    '''
+typedef int C3D_Tex;
+''' + section(gpu,'typedef struct {\n    uint32_t key;', '/* 1 MB PS1 shadow') + '''
+static TexCacheEntry g_tex_cache[TEX_CACHE_SLOTS];
+static int8_t g_tex_hash[256];
+static int g_tex_slot_cap=TEX_NORMAL_SLOTS;
+static bool g_tex_alloc_blocked;
+static unsigned g_window, g_pass=1, available=8000000;
+#define linearSpaceFree() available
+#define compute_page_gen(x) 0
+#define compute_clut_gen(x,y) 0
+#define refresh_tex_if_dirty(...) ((void)0)
+#define decode_vram_page_to_c3d(...) ((void)0)
+#define C3D_TexInit(...) 1
+#define C3D_TexSetFilter(...) ((void)0)
+#define C3D_TexSetWrap(...) ((void)0)
+#define GPU_TEXTURE_FILTER_PARAM int
+#define g_3ds_smooth_tex 0
+#define GPU_LINEAR 0
+#define GPU_NEAREST 1
+''' + section(gpu,'static bool tex_reusable','/* --- Hardware Top-Screen BMP') + '''
+int main(void) {
+    memset(g_tex_hash,-1,sizeof(g_tex_hash));
+    for(int i=0;i<32;i++) assert(resolve_tex_slot(0,i)==i);
+    available=4000000;
+    assert(resolve_tex_slot(0,32)==-1);
+    ++g_pass;g_tex_alloc_blocked=false;
+    assert(resolve_tex_slot(0,32)==0);
+    available=8000000;
+    ++g_pass;g_tex_alloc_blocked=false;
+    for(int i=1;i<=128;i++) assert(resolve_tex_slot(0,i)>=0);
+    assert(g_tex_slot_cap==128 && resolve_tex_slot(0,129)==-1);
+    for(int i=1;i<=128;i++) {
+        int s=resolve_tex_slot(0,i);
+        assert(s>=0 && g_tex_cache[s].key==i);
+    }
+    ++g_pass;
+    assert(resolve_tex_slot(0,129)>=0);
+}
+''')
+print('PASS texture pressure recovery, 128 pinned slots and safe exhaustion')

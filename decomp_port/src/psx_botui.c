@@ -19,6 +19,8 @@
 #include "scene.h"
 #include "moji.h"
 #include <sys/stat.h>
+#include <errno.h>
+#include <unistd.h>
 #include "pad.h"
 #include "code_8006430C.h"
 #include <stdio.h>
@@ -53,33 +55,70 @@ static int g_settings_tab  = 0; /* 0=Display & Perf, 1=Controls & QoL */
 
 static const char *kSettingsPath = "sdmc:/3ds/RockMan3DS/settings.cfg";
 
+static const char *kSettingsBackup = "sdmc:/3ds/RockMan3DS/settings.cfg.bak";
+static const struct { const char *key; int *value; int max; } options[] = {
+    {"widescreen", &g_3ds_widescreen, 1},
+    {"stereo", &g_3ds_stereo_enabled, 1},
+    {"modern_move", &g_3ds_modern_move, 1},
+    {"fast_text", &g_3ds_fast_text, 1},
+    {"lockon_toggle", &g_3ds_lockon_toggle, 1},
+    {"smooth_tex", &g_3ds_smooth_tex, 1},
+    {"ui_theme", &g_3ds_ui_theme, 3},
+    {"btn_preset", &g_3ds_btn_preset, 2},
+    {"shoulder_mode", &g_3ds_shoulder_mode, 1},
+    {"cstick_inv_x", &g_3ds_cstick_inv_x, 1},
+    {"gyro_aim", &g_3ds_gyro_aim, 1},
+    {"fps60", &g_3ds_60fps, 1},
+    {"show_fps", &g_3ds_show_fps, 1},
+};
+#define OPTION_COUNT (sizeof(options) / sizeof(options[0]))
+
+/* Parse into scratch storage. A malformed suffix must not leak values into
+ * the backup. Legacy files may omit newer options or contain extra keys. */
+static bool read_settings(const char *path, bool apply, bool complete) {
+    FILE *f = fopen(path, "r");
+    if (!f) return false;
+    int values[OPTION_COUNT];
+    unsigned seen = 0;
+    bool ok = true;
+    char line[128];
+    while (fgets(line, sizeof(line), f)) {
+        char key[32], extra;
+        int val;
+        if (strspn(line, " \t\r\n") == strlen(line)) continue;
+        if (sscanf(line, "%31[^=]=%4d %c", key, &val, &extra) != 2) {
+            ok = false;
+            break;
+        }
+        for (unsigned i=0; i<OPTION_COUNT; ++i) {
+            if (strcmp(key, options[i].key)) continue;
+            if (val < 0 || val > options[i].max) ok = false;
+            values[i] = val;
+            seen |= 1u << i;
+            break;
+        }
+    }
+    if (ferror(f) || !seen || (complete && seen != (1u << OPTION_COUNT)-1)) ok = false;
+    if (fclose(f) || !ok) return false;
+    for (unsigned i=0; i<OPTION_COUNT; ++i) {
+        if (!(seen & (1u << i))) continue;
+        if (complete && values[i] != *options[i].value) return false;
+        if (apply) *options[i].value = values[i];
+    }
+    return true;
+}
+
 void psx_settings_load(void) {
     bool is_n3ds = false;
     APT_CheckNew3DS(&is_n3ds);
     g_3ds_is_n3ds = is_n3ds ? 1 : 0;
     g_3ds_60fps = g_3ds_is_n3ds ? 1 : 0; /* New 3DS defaults to silky 60 FPS; Old 3DS locks to 30 FPS */
 
-    FILE *f = fopen(kSettingsPath, "r");
-    if (!f) f = fopen("sdmc:/3ds/RockMan3DS/settings.cfg.bak", "r");
-    if (!f) return;
-    char key[32];
-    int val = 0;
-    while (fscanf(f, "%31[^=]=%d\n", key, &val) == 2) {
-        if (strcmp(key, "widescreen") == 0) g_3ds_widescreen = val ? 1 : 0;
-        else if (strcmp(key, "stereo") == 0) g_3ds_stereo_enabled = val ? 1 : 0;
-        else if (strcmp(key, "modern_move") == 0) g_3ds_modern_move = val ? 1 : 0;
-        else if (strcmp(key, "fast_text") == 0) g_3ds_fast_text = val ? 1 : 0;
-        else if (strcmp(key, "lockon_toggle") == 0) g_3ds_lockon_toggle = val ? 1 : 0;
-        else if (strcmp(key, "smooth_tex") == 0) g_3ds_smooth_tex = val ? 1 : 0;
-        else if (strcmp(key, "ui_theme") == 0) g_3ds_ui_theme = (val >= 0 && val <= 3) ? val : 0;
-        else if (strcmp(key, "btn_preset") == 0) g_3ds_btn_preset = (val >= 0 && val <= 2) ? val : 0;
-        else if (strcmp(key, "shoulder_mode") == 0) g_3ds_shoulder_mode = val ? 1 : 0;
-        else if (strcmp(key, "cstick_inv_x") == 0) g_3ds_cstick_inv_x = val ? 1 : 0;
-        else if (strcmp(key, "gyro_aim") == 0) g_3ds_gyro_aim = val ? 1 : 0;
-        else if (strcmp(key, "fps60") == 0) g_3ds_60fps = (g_3ds_is_n3ds && val) ? 1 : 0;
-        else if (strcmp(key, "show_fps") == 0) g_3ds_show_fps = val ? 1 : 0;
+    if (!read_settings(kSettingsPath, true, false)) {
+        if (!read_settings(kSettingsBackup, true, false)) return;
+        psx_logf("WARN: recovered settings from backup");
     }
-    fclose(f);
+    if (!g_3ds_is_n3ds) g_3ds_60fps = 0;
     psx_logf("Loaded settings: wide=%d 3d=%d 60fps=%d move=%d txt=%d lck=%d tex=%d thm=%d btn=%d sh=%d gyro=%d fpshud=%d",
              g_3ds_widescreen, g_3ds_stereo_enabled, g_3ds_60fps, g_3ds_modern_move,
              g_3ds_fast_text, g_3ds_lockon_toggle, g_3ds_smooth_tex,
@@ -88,32 +127,26 @@ void psx_settings_load(void) {
 
 void psx_settings_save(void) {
     const char *tmp = "sdmc:/3ds/RockMan3DS/settings.cfg.tmp";
-    const char *bak = "sdmc:/3ds/RockMan3DS/settings.cfg.bak";
     FILE *f = fopen(tmp, "w");
     if (!f) { psx_logf("ERR: cannot write settings"); return; }
-    fprintf(f, "widescreen=%d\n", g_3ds_widescreen);
-    fprintf(f, "stereo=%d\n", g_3ds_stereo_enabled);
-    fprintf(f, "fps60=%d\n", g_3ds_60fps);
-    fprintf(f, "show_fps=%d\n", g_3ds_show_fps);
-    fprintf(f, "modern_move=%d\n", g_3ds_modern_move);
-    fprintf(f, "fast_text=%d\n", g_3ds_fast_text);
-    fprintf(f, "lockon_toggle=%d\n", g_3ds_lockon_toggle);
-    fprintf(f, "smooth_tex=%d\n", g_3ds_smooth_tex);
-    fprintf(f, "ui_theme=%d\n", g_3ds_ui_theme);
-    fprintf(f, "btn_preset=%d\n", g_3ds_btn_preset);
-    fprintf(f, "shoulder_mode=%d\n", g_3ds_shoulder_mode);
-    fprintf(f, "cstick_inv_x=%d\n", g_3ds_cstick_inv_x);
-    fprintf(f, "gyro_aim=%d\n", g_3ds_gyro_aim);
+    for (unsigned i=0; i<OPTION_COUNT; ++i)
+        fprintf(f, "%s=%d\n", options[i].key, *options[i].value);
     int failed = ferror(f) || fflush(f);
+    if (!failed && fsync(fileno(f)) && errno != ENOSYS && errno != ENOTSUP) failed = 1;
     if (fclose(f)) failed = 1;
+    if (!failed && !read_settings(tmp, false, true)) failed = 1;
     struct stat st;
     int rotate = !stat(kSettingsPath, &st);
+    if (!rotate && errno != ENOENT) failed = 1;
+    const char *previous = kSettingsBackup;
     if (!failed && rotate) {
-        remove(bak);
-        failed = rename(kSettingsPath, bak);
+        if (!read_settings(kSettingsPath, false, false))
+            previous = "sdmc:/3ds/RockMan3DS/settings.cfg.bad";
+        if (remove(previous) && errno != ENOENT) failed = 1;
+        if (!failed && rename(kSettingsPath, previous)) failed = 1;
     }
     if (!failed && rename(tmp, kSettingsPath)) {
-        if (rotate) rename(bak, kSettingsPath);
+        if (rotate && rename(previous, kSettingsPath)) psx_logf("ERR: settings rollback at %s", previous);
         failed = 1;
     }
     if (failed) psx_logf("ERR: settings commit failed");

@@ -780,6 +780,10 @@ static void xa_fill_ring_locked(int max_slots) {
             frames = span * (rt / 150);
             memset(pcm, 0, frames * (st ? 4u : 2u));
         }
+        /* The last interleaved sector can extend past the file's LBA range.
+         * Preserve the full PCM tail, but never report a sector beyond EOF. */
+        if (span > g_xa_end_lba - g_xa_next_lba)
+            span = g_xa_end_lba - g_xa_next_lba;
         xa_queue_slot_locked(s, pcm, frames, st, rt, g_xa_next_lba, span);
         g_xa_next_lba += span;
         g_xa_write_idx = (s+1) % XA_RING_SLOTS;
