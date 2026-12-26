@@ -60,6 +60,7 @@ typedef struct {
     uint32_t key;        /* (tpage_base << 16) | clut */
     uint32_t page_gen;
     uint32_t clut_gen;
+    uint32_t dirty_ymask; /* Accumulated 8px tile-row dirty mask for partial O3DS VRAM decode */
     uint32_t last_frame;
     uint8_t inited;
     uint8_t valid;
@@ -68,9 +69,8 @@ typedef struct {
 
 /* 1 MB PS1 shadow VRAM (1024 x 512 x 16-bit RGB555) */
 static uint16_t g_vram[512][1024];
-/* Fine-grained dirty tracking: 32 halfword pages + per-16px CLUT blocks (512 x 64) + 32-row tile mask */
+/* Fine-grained dirty tracking: 32 halfword pages + per-16px CLUT blocks (512 x 64) */
 static uint32_t g_page_gen[2][16];
-static uint32_t g_page_last_ymask[2][16];
 static uint32_t g_clut_gen[512][64];
 static int8_t   g_tex_hash[TEX_HASH_SIZE];
 
@@ -126,7 +126,6 @@ static void init_morton_table(void) {
 bool psx_gpu_init_3ds(void) {
     memset(g_vram, 0, sizeof(g_vram));
     memset(g_page_gen, 0, sizeof(g_page_gen));
-    memset(g_page_last_ymask, 0, sizeof(g_page_last_ymask));
     memset(g_clut_gen, 0, sizeof(g_clut_gen));
     memset(g_tex_cache, 0, sizeof(g_tex_cache));
     memset(g_tex_hash, -1, sizeof(g_tex_hash));
@@ -270,6 +269,23 @@ static inline uint16_t rgb888_to_psx555(uint8_t r, uint8_t g, uint8_t b) {
     return (uint16_t)(((r >> 3) & 31) | (((g >> 3) & 31) << 5) | (((b >> 3) & 31) << 10));
 }
 
+static void notify_tex_cache_dirty_pages(int r, uint16_t px_mask, uint32_t ymask) {
+    for (int i = 0; i < g_tex_slot_cap; i++) {
+        TexCacheEntry *e = &g_tex_cache[i];
+        if (!e->valid) continue;
+        if (((e->key >> 20) & 1u) != (uint32_t)r) continue;
+        int e_px = (int)((e->key >> 16) & 0x0Fu);
+        int e_tp = (int)((e->key >> 23) & 3u);
+        int cols = (e_tp == 0) ? 1 : (e_tp == 1 ? 2 : 4);
+        for (int c = 0; c < cols; c++) {
+            if (px_mask & (1u << ((e_px + c) & 15))) {
+                e->dirty_ymask |= ymask;
+                break;
+            }
+        }
+    }
+}
+
 static void mark_vram_rect_dirty(int x0, int y0, int w, int h) {
     int px0 = (x0 & 1023) >> 6;
     int px1 = ((x0 + w - 1) & 1023) >> 6;
@@ -285,19 +301,18 @@ static void mark_vram_rect_dirty(int x0, int y0, int w, int h) {
             for (int bx = 0; bx < 64; bx++) g_clut_gen[vy][bx]++;
         }
     }
+    uint16_t px_mask = 0;
+    if (px0 <= px1) {
+        for (int px = px0; px <= px1; px++) px_mask |= (uint16_t)(1u << (px & 15));
+    } else {
+        px_mask = 0xFFFFu;
+    }
     for (int r = 0; r < 2; r++) {
         if (!ymask[r]) continue;
-        if (px0 <= px1) {
-            for (int px = px0; px <= px1; px++) {
-                g_page_gen[r][px & 15]++;
-                g_page_last_ymask[r][px & 15] = ymask[r];
-            }
-        } else {
-            for (int px = 0; px < 16; px++) {
-                g_page_gen[r][px]++;
-                g_page_last_ymask[r][px] = ymask[r];
-            }
+        for (int px = 0; px < 16; px++) {
+            if (px_mask & (1u << px)) g_page_gen[r][px]++;
         }
+        notify_tex_cache_dirty_pages(r, px_mask, ymask[r]);
     }
 }
 
@@ -374,19 +389,18 @@ int LoadImage(RECT *recp, u_long *p) {
     if (changed) {
         int px0 = (x0 & 1023) >> 6;
         int px1 = ((x0 + w - 1) & 1023) >> 6;
+        uint16_t px_mask = 0;
+        if (px0 <= px1) {
+            for (int px = px0; px <= px1; px++) px_mask |= (uint16_t)(1u << (px & 15));
+        } else {
+            px_mask = 0xFFFFu;
+        }
         for (int r = 0; r < 2; r++) {
             if (!ymask[r]) continue;
-            if (px0 <= px1) {
-                for (int px = px0; px <= px1; px++) {
-                    g_page_gen[r][px & 15]++;
-                    g_page_last_ymask[r][px & 15] = ymask[r];
-                }
-            } else {
-                for (int px = 0; px < 16; px++) {
-                    g_page_gen[r][px]++;
-                    g_page_last_ymask[r][px] = ymask[r];
-                }
+            for (int px = 0; px < 16; px++) {
+                if (px_mask & (1u << px)) g_page_gen[r][px]++;
             }
+            notify_tex_cache_dirty_pages(r, px_mask, ymask[r]);
         }
     }
     return 0;
@@ -523,9 +537,12 @@ static void decode_vram_page_to_c3d(TexCacheEntry *e, uint16_t tpage, uint16_t c
     }
 
     uint32_t *dst = (uint32_t *)e->tex.data;
+    int first_ty = 32, last_ty = -1;
     /* 256x256 -> 32x32 tiles of 8x8 pixels; skip unchanged 8-row tile bands when partial update */
     for (int tile_y = 0; tile_y < 32; tile_y++) {
         if (!(tile_row_mask & (1u << tile_y))) continue;
+        if (tile_y < first_ty) first_ty = tile_y;
+        last_ty = tile_y;
         uint32_t tile_y_base = (uint32_t)tile_y * 32u * 64u;
         int y_base = tile_y << 3;
         for (int ly = 0; ly < 8; ly++) {
@@ -573,25 +590,22 @@ static void decode_vram_page_to_c3d(TexCacheEntry *e, uint16_t tpage, uint16_t c
         }
     }
 
-    C3D_TexFlush(&e->tex);
+    if (last_ty >= first_ty) {
+        GSPGPU_FlushDataCache(dst + (uint32_t)first_ty * 32u * 64u,
+                              (uint32_t)(last_ty - first_ty + 1) * 32u * 64u * 4u);
+    }
     g_tex_uploads++;
 }
 
 static inline void refresh_tex_if_dirty(TexCacheEntry *e, uint16_t tpage, uint16_t clut, int tp, uint32_t pgen, uint32_t cgen) {
+    (void)tp;
     if (e->page_gen == pgen && e->clut_gen == cgen) return;
-    uint32_t rmask = 0xFFFFFFFFu;
-    /* Exact incremental tile-row decode when only 1 single VRAM write hit a 4-bit page */
-    if (tp == 0 && e->clut_gen == cgen) {
-        int px = tpage & 0x0F;
-        int py = (tpage >> 4) & 1;
-        uint32_t expected_prev = (g_page_gen[py][px] - 1u) * 2654435761u;
-        if (e->page_gen == expected_prev && g_page_last_ymask[py][px] != 0u) {
-            rmask = g_page_last_ymask[py][px];
-        }
-    }
+    /* Accumulate-per-entry dirty tile-row mask: works across 4-bit, 8-bit, 15-bit AND multi-write frames! */
+    uint32_t rmask = (e->clut_gen == cgen && e->dirty_ymask != 0u) ? e->dirty_ymask : 0xFFFFFFFFu;
     decode_vram_page_to_c3d(e, tpage, clut, rmask);
     e->page_gen = pgen;
     e->clut_gen = cgen;
+    e->dirty_ymask = 0u;
 }
 
 static int resolve_tex_slot(uint16_t tpage, uint16_t clut) {
@@ -637,7 +651,7 @@ static int resolve_tex_slot(uint16_t tpage, uint16_t clut) {
     int slot = (free_idx >= 0) ? free_idx : lru_idx;
     TexCacheEntry *e = &g_tex_cache[slot];
     if (!e->inited) {
-        if ((slot >= 32 && linearSpaceFree() < (2u * 1024u * 1024u)) ||
+        if ((slot >= 32 && linearSpaceFree() < (4u * 1024u * 1024u)) ||
             !C3D_TexInit(&e->tex, 256, 256, GPU_RGBA8)) {
             /* Graceful Old 3DS linear RAM pressure fallback: cap cache & recycle LRU slot! */
             if (slot > 0) {
@@ -660,6 +674,7 @@ static int resolve_tex_slot(uint16_t tpage, uint16_t clut) {
     e->key = key;
     e->page_gen = pgen;
     e->clut_gen = cgen;
+    e->dirty_ymask = 0u;
     e->last_frame = g_frame_count;
     e->valid = 1;
     decode_vram_page_to_c3d(e, tpage, clut, 0xFFFFFFFFu);
