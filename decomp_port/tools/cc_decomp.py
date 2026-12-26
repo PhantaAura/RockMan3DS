@@ -13,10 +13,10 @@ import re
 import subprocess
 import sys
 
-# Match cast of literal PS1 scratchpad pointer: (TYPE *)0x1F80XXXX
-RE_SCRATCH_CAST = re.compile(r'(\([^()\n;]*\*\s*\))\s*0x1[Ff]80([0-9A-Fa-f]{4})\b')
-# Match cast of literal PS1 RAM pointer: (TYPE *)0x80XXXXXX (only 0x80010000..0x801FFFFF)
-RE_RAM_CAST = re.compile(r'(\([^()\n;]*\*\s*\))\s*0x80([01][0-9A-Fa-f]{5})\b')
+# Match cast of literal PS1 scratchpad pointer: (TYPE *)0x1F80XXXX or (TYPE(*)[N])0x1F80XXXX
+RE_SCRATCH_CAST = re.compile(r'(\([^()\n;]*(?:\(\s*\*\s*\)\s*\[[^\]]*\]|\*)\s*\))\s*0x1[Ff]80([0-9A-Fa-f]{4})\b')
+# Match cast of literal PS1 RAM pointer: (TYPE *)0x80XXXXXX or (TYPE(*)[N])0x80XXXXXX (0x80010000..0x801FFFFF)
+RE_RAM_CAST = re.compile(r'(\([^()\n;]*(?:\(\s*\*\s*\)\s*\[[^\]]*\]|\*)\s*\))\s*0x80([01][0-9A-Fa-f]{5})\b')
 # Match cast of literal PS1 kernel ToT pointer: (TCB **)0x100 or (TCBH **)0x100
 RE_TOT_CAST = re.compile(r'(\(\s*TCBH?\s*\*\*\s*\))\s*0x100\b')
 # Match main.c's exception_handler prim buffer expression: (POLY_FT4 *)(0x801B8000 + ...)
@@ -40,6 +40,9 @@ RE_UNTAG_PTR = re.compile(r'(\(\s*(?:void|STG_MODEL|ST[0-9A-Fa-f]{2}_[A-Za-z0-9_
 RE_UNTAG_PTR_PLUS4 = re.compile(r'\(\s*u_long\s*\*\s*\)\s*\(\s*\(\s*([A-Za-z0-9_]+)\s*&\s*0xFFFFFF\s*\)\s*\+\s*4\s*\)')
 RE_UNTAG_OR80 = re.compile(r'\(\s*([A-Za-z0-9_\[\]]+)\s*&\s*0xFFFFFF\s*\)\s*\|\s*0x80000000')
 RE_HED_IDX_CMP = re.compile(r'\(\s*Stage_hed_tbl\[j\]\.model\s*&\s*0xFFFFFF\s*\)\s*==\s*\(\s*\(\s*uint32\s*\)\s*Stage_idx_tbl\[i\]\.ptr\s*&\s*0xFFFFFF\s*\)')
+RE_HED_IDX_CMP_POST = re.compile(r'\(\s*\(\(\(\(HED_ENT\s*\*\)\(g_psx_ram\s*\+\s*0x13A000\)\)\)\[([A-Za-z0-9_]+)\]\.model\s*&\s*0xFFFFFF\)\s*==\s*\(\(uint32\)\(\(\(IDX_ENT\s*\*\)\(g_psx_ram\s*\+\s*0x15C000\)\)\)\[([A-Za-z0-9_]+)\]\.ptr\s*&\s*0xFFFFFF\)\)')
+RE_HED_MODEL_POST = re.compile(r'\(\s*STG_MODEL\s*\*\s*\)\s*\(\s*\(\(\(HED_ENT\s*\*\)\(g_psx_ram\s*\+\s*0x13A000\)\)\)\[([A-Za-z0-9_]+)\]\.model\s*&\s*0xFFFFFF\s*\)')
+RE_IDX_U18_POST = re.compile(r'\(\s*uint32\s*\*\s*\)\s*\(\s*\(uint32\)\(\(\(IDX_ENT\s*\*\)\(g_psx_ram\s*\+\s*0x15C000\)\)\)\[([A-Za-z0-9_]+)\]\.ptr->unk18\s*&\s*0xFFFFFF\s*\)')
 RE_UNTAG_IDX_U18 = re.compile(r'\(\s*uint32\s*\*\s*\)\s*\(\s*\(\s*uint32\s*\)\s*([A-Za-z0-9_\[\].>-]+->unk18)\s*&\s*0xFFFFFF\s*\)')
 # 3DS QoL: allow START to skip cutscenes even on a first playthrough
 RE_CUTSCENE_SKIP = re.compile(r'if\s*\(\s*Game_work\.unk05A\s*!=\s*0\s*\|\|\s*Sce_flag_test\s*\(\s*Scene_work\.id_01\s*\+\s*0x380\s*\)\s*!=\s*0\s*\)')
@@ -90,8 +93,11 @@ def rewrite_psx_literals(src_text):
     out = RE_MC_CALL.sub(r'psx_mc_\1(', out)
     out = RE_TAIL_ONE.sub('{ static u_long _psx_dummy_tail = 0; tail = &_psx_dummy_tail; }', out)
     out = RE_VSYNC_SPIN.sub(lambda m: m.group(0)[:-1] + ' extern void psx_vsync_wait_step(void); psx_vsync_wait_step(); }', out)
-    out = RE_STAGE_MOUTH_A.sub(r'if (!\1) { static STAGE_MOUTH _zm[2] = {{0, 0}, {0, 0}}; \1 = _zm; } count = \1->count;', out)
-    out = RE_STAGE_MOUTH_B.sub(r'if (!\1) { static STAGE_MOUTH _zm[2] = {{0, 0}, {0, 0}}; \1 = _zm; } p = \1;', out)
+    out = RE_STAGE_MOUTH_A.sub(r'if (!\1) { static STAGE_MOUTH _zm[2] = {{0, 0}, {0, -1}}; \1 = _zm; } count = \1->count;', out)
+    out = RE_STAGE_MOUTH_B.sub(r'if (!\1) { static STAGE_MOUTH _zm[2] = {{0, 0}, {0, -1}}; \1 = _zm; } p = \1;', out)
+    out = RE_HED_IDX_CMP_POST.sub(r'(psx_untag24((uint32_t)((((HED_ENT *)(g_psx_ram + 0x13A000)))[\1].model)) == psx_untag24((uint32_t)((((IDX_ENT *)(g_psx_ram + 0x15C000)))[\2].ptr)))', out)
+    out = RE_HED_MODEL_POST.sub(r'(STG_MODEL *)psx_untag24((uint32_t)((((HED_ENT *)(g_psx_ram + 0x13A000)))[\1].model))', out)
+    out = RE_IDX_U18_POST.sub(r'(uint32 *)psx_untag24((uint32_t)((((IDX_ENT *)(g_psx_ram + 0x15C000)))[\1].ptr->unk18))', out)
     out = RE_UNTAG_IDX_U18.sub(r'(uint32 *)psx_untag24((uint32_t)(\1))', out)
     out = RE_UNTAG_PTR_PLUS4.sub(r'(u_long *)(psx_untag24((uint32_t)(\1)) + 4)', out)
     out = RE_UNTAG_PTR.sub(r'\1psx_untag24((uint32_t)(\2))', out)

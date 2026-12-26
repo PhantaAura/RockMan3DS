@@ -120,6 +120,17 @@ void ChangeClearPAD(long val) {
     (void)val;
 }
 
+void psx_pad_shutdown(void) {
+    if (g_gyro_ready) {
+        HIDUSER_DisableGyroscope();
+        g_gyro_ready = 0;
+    }
+    if (g_irrst_ready) {
+        irrstExit();
+        g_irrst_ready = 0;
+    }
+}
+
 static int in_free_gameplay(void) {
     return (Game_work.routine_0 == 3 &&
             Game_work.routine_1 == 2 &&
@@ -290,8 +301,8 @@ void psx_pad_poll(void) {
         if (cpad_mag2 > (30 * 30)) {
             int cam_fwd = ((int)D_800A3958.work.ang.vy + 0x800) & 0xFFF;
             /* In player.c (func_80042154), turning RIGHT increases ang.vy (+), LEFT decreases (-). */
-            double rad = atan2((double)cpad.dx, (double)cpad.dy);
-            int stick_off = (int)lround(rad * (4096.0 / (2.0 * M_PI)));
+            float rad = atan2f((float)cpad.dx, (float)cpad.dy);
+            int stick_off = (int)lroundf(rad * (4096.0f / (2.0f * (float)M_PI)));
             int desired = (cam_fwd + stick_off) & 0xFFF;
             int cur_ang = Player_work[0].ang.vy & 0xFFF;
             int diff = ((desired - cur_ang + 0x800) & 0xFFF) - 0x800;

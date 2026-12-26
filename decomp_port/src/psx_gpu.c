@@ -142,9 +142,9 @@ bool psx_gpu_init_3ds(void) {
         return false;
     }
 
-    g_top_target = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
-    g_top_right  = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
-    g_bot_target = C3D_RenderTargetCreate(240, 320, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+    g_top_target = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, (C3D_DEPTHTYPE)-1);
+    g_top_right  = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, (C3D_DEPTHTYPE)-1);
+    g_bot_target = C3D_RenderTargetCreate(240, 320, GPU_RB_RGBA8, (C3D_DEPTHTYPE)-1);
     if (!g_top_target || !g_top_right || !g_bot_target) {
         psx_logf("ERR: C3D_RenderTargetCreate failed (linearFree=%u KB)!", (unsigned)(linearSpaceFree() / 1024u));
         return false;
@@ -203,10 +203,8 @@ uint32_t psx_gpu_frame_count(void) { return g_frame_count; }
 void psx_vsync_wait_step(void) {
     if (!aptMainLoop()) {
         psx_logf("aptMainLoop() false at frame %u; exiting", (unsigned)g_frame_count);
-        SsQuit();
-        psx_gpu_shutdown_3ds();
-        gfxExit();
-        exit(0);
+        extern void psx_app_exit_clean(void);
+        psx_app_exit_clean();
     }
     /* Match PS1 hardware 60 Hz VBlank interrupt behavior:
      * If CPU/GPU work already consumed >= 1 VBlank (16.67ms), catch up Vsync_count
@@ -422,10 +420,15 @@ int StoreImage(RECT *recp, u_long *p) {
 int MoveImage(RECT *rect, int x, int y) {
     if (!rect || rect->w <= 0 || rect->h <= 0) return 0;
     int w = rect->w, h = rect->h;
-    for (int dy = 0; dy < h; dy++) {
+    if ((rect->x & 1023) == (x & 1023) && (rect->y & 511) == (y & 511)) return 0;
+    int y_rev = (y > rect->y && y < rect->y + h);
+    int x_rev = (x > rect->x && x < rect->x + w);
+    for (int i = 0; i < h; i++) {
+        int dy = y_rev ? (h - 1 - i) : i;
         int sy = (rect->y + dy) & 511;
         int dy_v = (y + dy) & 511;
-        for (int dx = 0; dx < w; dx++) {
+        for (int j = 0; j < w; j++) {
+            int dx = x_rev ? (w - 1 - j) : j;
             g_vram[dy_v][(x + dx) & 1023] = g_vram[sy][(rect->x + dx) & 1023];
         }
     }
@@ -1166,7 +1169,7 @@ void DrawOTag(u_long *ot) {
             C3D_RenderTarget *tgt = (eye == 0) ? g_top_target : g_top_right;
             float eye_shift = (num_eyes == 1) ? 0.0f : ((eye == 0) ? -slider : slider);
 
-            C3D_RenderTargetClear(tgt, C3D_CLEAR_ALL, clear_rgba, 0);
+            C3D_RenderTargetClear(tgt, C3D_CLEAR_COLOR, clear_rgba, 0);
             C3D_FrameDrawOn(tgt);
 
             if (g_disp_mask && g_cur_batches > 0) {
@@ -1327,8 +1330,7 @@ void DrawOTag(u_long *ot) {
 
     if (!aptMainLoop()) {
         psx_logf("Exit requested at frame %u", (unsigned)g_frame_count);
-        psx_gpu_shutdown_3ds();
-        gfxExit();
-        exit(0);
+        extern void psx_app_exit_clean(void);
+        psx_app_exit_clean();
     }
 }

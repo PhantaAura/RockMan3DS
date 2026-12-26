@@ -6,7 +6,7 @@
     "url": "https://phantaaura.github.io/RockMan3DS/unistore/rockman3ds.unistore",
     "file": "rockman3ds.unistore",
     "version": 3,
-    "revision": 6
+    "revision": 7
   },
   "storeContent": [
     {
@@ -19,7 +19,7 @@
         "description": "Native ARM32 3DS port of Mega Man Legends (PS1 USA SLUS-00603). N3DS 804MHz+L2 & O3DS support, 400x240 widescreen, real Stereo 3D, 3D Flutter HOME banner, KH-style touch-swipe free-orbit camera, async 24-ch ndsp audio, Settings/Controls UI, Gyro aim, Data Anywhere, and Mod Loader. Requires your own disc files in sdmc:/3ds/RockMan3DS/.",
         "license": "MIT",
         "icon_index": -1,
-        "releasenotes": "v1.1.0: Overhauled XA cutscene sync (sub-sector DSP interpolation, real-time silence gaps, FIFO ring, wall-clock fallback), structural STG + geometry-masked EBD relocators, real CD error reporting & mod expansion, GPU packet/VBO bounds, backup-verified atomic saves, and boot_prev.log rotation."
+        "releasenotes": "v1.1.0 (rev 7): Deep audit hardening — fixed Stage 3 0x80115148 pointer-array crash, AAPCS-VFP d8-d15 fiber save/restore, clean HOME-exit teardown, 6 missed psx_untag24 sites, STAGE_MOUTH loop sentinel, sleep-safe silent XA timer, full Capcom 6-block save checksum verification, VAB RAM/vag bounds, overlap-safe MoveImage, ~1.07 MB VRAM saved by dropping unused depth buffers, dirty-tracked bottom UI, and on-screen DSP firmware warning."
       },
       "Install RockMan3DS.cia": [
         {

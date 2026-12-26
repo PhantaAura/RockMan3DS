@@ -1058,6 +1058,10 @@ void SsQuit(void) {
     }
 }
 
+int psx_snd_is_ready(void) {
+    return g_ndsp_ready;
+}
+
 void psx_snd_set_paused(int paused) {
     if (g_xa_lock_inited) LightLock_Lock(&g_xa_lock);
     g_xa_paused = paused ? 1 : 0;
@@ -1333,6 +1337,11 @@ short SsVabOpenHeadSticky(u_char *addr, short vabid, u_long sbaddr) {
             }
         }
 
+        for (uint32_t ti = 0; ti < ps * 16u; ti++) {
+            if (vb->tones && vb->tones[ti].vag >= MAX_VAGS_PER_VAB) {
+                vb->tones[ti].vag = 0;
+            }
+        }
         const uint8_t *vag_sz_ptr = tone_src + ps * 16u * 32u;
         uint32_t cur_off = 0;
         for (int v = 0; v < MAX_VAGS_PER_VAB; v++) {
@@ -1365,11 +1374,20 @@ short SsVabOpenHeadSticky(u_char *addr, short vabid, u_long sbaddr) {
 }
 
 short SsVabTransBodyPartly(u_char *addr, u_long bufsize, short vabid) {
-    short id = (vabid >= 0 && vabid < MAX_VAB_SLOTS) ? vabid : 0;
+    if (vabid < 0 || vabid >= MAX_VAB_SLOTS || !g_vabs[vabid].in_use) return -1;
+    short id = vabid;
     VabSlot *vb = &g_vabs[id];
     uint32_t copy_len = (vb->rem_bytes < (uint32_t)bufsize) ? vb->rem_bytes : (uint32_t)bufsize;
-    if (addr && copy_len > 0 && vb->sbaddr + vb->vb_written + copy_len <= SPU_RAM_SIZE) {
-        memcpy(g_spu_ram + vb->sbaddr + vb->vb_written, addr, copy_len);
+    if (addr && copy_len > 0) {
+        const uint8_t *ram_lo = g_psx_ram;
+        const uint8_t *ram_hi = g_psx_ram + sizeof(g_psx_ram);
+        if (addr >= ram_lo && addr < ram_hi) {
+            size_t avail = (size_t)(ram_hi - addr);
+            if (copy_len > avail) copy_len = (uint32_t)avail;
+        }
+        if (vb->sbaddr + vb->vb_written + copy_len <= SPU_RAM_SIZE) {
+            memcpy(g_spu_ram + vb->sbaddr + vb->vb_written, addr, copy_len);
+        }
     }
     vb->vb_written += copy_len;
 

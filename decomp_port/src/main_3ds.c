@@ -11,16 +11,24 @@ extern void psx_threads_init_tot(void);
 extern bool psx_gpu_init_3ds(void);
 extern void psx_gpu_shutdown_3ds(void);
 extern void psx_cd_init_index(const char *base_dir);
+extern void psx_cd_set_paused(int paused);
+extern void psx_cd_shutdown(void);
+extern void psx_pad_shutdown(void);
 extern void psx_snd_set_paused(int paused);
+extern void SsQuit(void);
 extern void psx_game_main(void);
 
 static aptHookCookie g_apt_hook;
+static int g_apt_hooked = 0;
 static void on_apt_hook(APT_HookType hook, void *param) {
     (void)param;
     if (hook == APTHOOK_ONSUSPEND || hook == APTHOOK_ONSLEEP) {
         psx_snd_set_paused(1);
+        psx_cd_set_paused(1);
     } else if (hook == APTHOOK_ONRESTORE || hook == APTHOOK_ONWAKEUP) {
+        psx_cd_set_paused(0);
         psx_snd_set_paused(0);
+        psx_botui_invalidate();
     }
 }
 
@@ -54,6 +62,20 @@ static void on_exit_flush_log(void) {
     }
 }
 
+void psx_app_exit_clean(void) {
+    SsQuit();
+    psx_cd_shutdown();
+    psx_pad_shutdown();
+    psx_gpu_shutdown_3ds();
+    if (g_apt_hooked) {
+        aptUnhook(&g_apt_hook);
+        g_apt_hooked = 0;
+    }
+    on_exit_flush_log();
+    gfxExit();
+    exit(0);
+}
+
 static void show_fatal_error_and_wait(const char *msg) {
     consoleInit(GFX_TOP, NULL);
     printf("\n\n  RockMan3DS - Startup Error\n\n  %s\n\n  See sdmc:/3ds/RockMan3DS/boot.log\n  Press START to exit.\n", msg);
@@ -72,6 +94,7 @@ int main(int argc, char **argv) {
     gfxInitDefault();
     gfxSet3D(true);
     aptHook(&g_apt_hook, on_apt_hook, NULL);
+    g_apt_hooked = 1;
 
     const char *base_dir = "sdmc:/3ds/RockMan3DS";
     char mods_dir[256];
@@ -131,9 +154,6 @@ int main(int argc, char **argv) {
     psx_logf("Entering ROCK_NEO.EXE main()...");
     psx_game_main();
 
-    psx_gpu_shutdown_3ds();
-    aptUnhook(&g_apt_hook);
-    if (g_log_fp) fclose(g_log_fp);
-    gfxExit();
+    psx_app_exit_clean();
     return 0;
 }

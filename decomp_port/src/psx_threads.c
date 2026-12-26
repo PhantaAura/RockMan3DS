@@ -62,14 +62,13 @@ u_long OpenTh(TH_FUNC func, u_long sp, u_long gp) {
         if (!g_fibers[i].active) {
             g_fibers[i].active = 1;
             g_fibers[i].entry = func;
-            /* Prepare initial stack frame matching psx_ctx_switch pop {r4-r11, pc} (9 words) */
+            /* Prepare initial 8-byte aligned stack frame matching psx_ctx_switch:
+             * vpop {d8-d15} (16 words) followed by pop {r3-r11, pc} (10 words) = 26 words (104 B). */
             uint32_t *top = &g_fibers[i].stack[FIBER_STACK_WORDS];
-            /* Align stack to 8 bytes (ARM EABI) before entry */
             top = (uint32_t *)((uintptr_t)top & ~7u);
-            top -= 1; /* keep 8-byte alignment after popping 9 words? 9 words = 36B -> adjust by 1 word */
-            top -= 9;
-            for (int r = 0; r < 8; r++) top[r] = 0;
-            top[8] = (uint32_t)(uintptr_t)&psx_fiber_trampoline;
+            top -= 26;
+            memset(top, 0, 26u * sizeof(uint32_t));
+            top[25] = (uint32_t)(uintptr_t)&psx_fiber_trampoline;
             g_fibers[i].sp = top;
             psx_logf("OpenTh -> handle=0x%08X fn=%p", 0xFF000001u + (unsigned)i, (void *)(uintptr_t)func);
             return 0xFF000001u + (u_long)i;
@@ -122,6 +121,7 @@ void FlushCache(void) {}
 /* --- PS1 Event System (SwCARD / HwCARD / etc.) --- */
 #define MAX_PSX_EVENTS 24
 typedef struct {
+    int active;
     u_long handle;
     u_long desc;
     long spec;
@@ -130,19 +130,19 @@ typedef struct {
 } PsxEvent;
 
 static PsxEvent g_events[MAX_PSX_EVENTS];
-static int g_event_count = 0;
+static u_long g_next_event_handle = 0xF1000001u;
 
 static void trigger_events(u_long desc, long spec) {
-    for (int i = 0; i < g_event_count; i++) {
-        if (g_events[i].desc == desc && g_events[i].spec == spec && g_events[i].enabled) {
+    for (int i = 0; i < MAX_PSX_EVENTS; i++) {
+        if (g_events[i].active && g_events[i].desc == desc && g_events[i].spec == spec && g_events[i].enabled) {
             g_events[i].triggered = 1;
         }
     }
 }
 
 static void clear_events(u_long desc) {
-    for (int i = 0; i < g_event_count; i++) {
-        if (g_events[i].desc == desc) {
+    for (int i = 0; i < MAX_PSX_EVENTS; i++) {
+        if (g_events[i].active && g_events[i].desc == desc) {
             g_events[i].triggered = 0;
         }
     }
@@ -150,20 +150,34 @@ static void clear_events(u_long desc) {
 
 long OpenEvent(u_long desc, long spec, long mode, EVENT_FUNC func) {
     (void)mode; (void)func;
-    if (g_event_count >= MAX_PSX_EVENTS) return -1;
-    PsxEvent *e = &g_events[g_event_count];
-    e->handle = 0xF1000001u + (u_long)g_event_count;
-    e->desc = desc;
-    e->spec = spec;
-    e->enabled = 0;
-    e->triggered = 0;
-    g_event_count++;
-    return (long)e->handle;
+    for (int i = 0; i < MAX_PSX_EVENTS; i++) {
+        if (!g_events[i].active) {
+            PsxEvent *e = &g_events[i];
+            e->active = 1;
+            e->handle = g_next_event_handle++;
+            e->desc = desc;
+            e->spec = spec;
+            e->enabled = 0;
+            e->triggered = 0;
+            return (long)e->handle;
+        }
+    }
+    return -1;
+}
+
+long CloseEvent(u_long event) {
+    for (int i = 0; i < MAX_PSX_EVENTS; i++) {
+        if (g_events[i].active && g_events[i].handle == event) {
+            memset(&g_events[i], 0, sizeof(g_events[i]));
+            return 1;
+        }
+    }
+    return 0;
 }
 
 long EnableEvent(u_long event) {
-    for (int i = 0; i < g_event_count; i++) {
-        if (g_events[i].handle == event) {
+    for (int i = 0; i < MAX_PSX_EVENTS; i++) {
+        if (g_events[i].active && g_events[i].handle == event) {
             g_events[i].enabled = 1;
             return 1;
         }
@@ -171,9 +185,19 @@ long EnableEvent(u_long event) {
     return 0;
 }
 
+long DisableEvent(u_long event) {
+    for (int i = 0; i < MAX_PSX_EVENTS; i++) {
+        if (g_events[i].active && g_events[i].handle == event) {
+            g_events[i].enabled = 0;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 long TestEvent(u_long event) {
-    for (int i = 0; i < g_event_count; i++) {
-        if (g_events[i].handle == event) {
+    for (int i = 0; i < MAX_PSX_EVENTS; i++) {
+        if (g_events[i].active && g_events[i].handle == event) {
             if (g_events[i].triggered) {
                 g_events[i].triggered = 0;
                 return 1;
@@ -311,6 +335,60 @@ static int mc_copy_file(const char *src, const char *dst) {
     return 1;
 }
 
+/* Exact Mega Man Legends save-file integrity verifier:
+ * Checks PS1 memory card 'SC' header (bytes 0..1) and, for full 0x1F00-byte MML saves,
+ * verifies all 6 Capcom checksum blocks + master checksum at words 0x7BC..0x7BF. */
+static int mc_verify_save_integrity(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    uint32_t save[0x7C0];
+    size_t got = fread(save, 1, sizeof(save), f);
+    fclose(f);
+    if (got < 128u) return 0;
+    const uint8_t *b = (const uint8_t *)save;
+    if (b[0] != 'S' || b[1] != 'C') return 0;
+    if (got < sizeof(save)) return 1; /* Non-MML / header-only PS1 MC file with valid SC magic */
+
+    static const struct { uint32_t lo, hi, seed_idx; uint32_t x0, x1, x2; int inv0; } kBlks[6] = {
+        { 0x000u, 0x05Cu, 0x05Cu, 0x00000000u, 0xE1E1E1E1u, 0x57575757u, 0 },
+        { 0x060u, 0x06Cu, 0x06Cu, 0x00000000u, 0x33333333u, 0xCCCCCCCCu, 1 },
+        { 0x070u, 0x07Cu, 0x07Cu, 0x69696969u, 0x2B2B2B2Bu, 0xB8B8B8B8u, 0 },
+        { 0x080u, 0x0DCu, 0x0DCu, 0x00000000u, 0x1E1E1E1Eu, 0x75757575u, 0 },
+        { 0x0E0u, 0x74Cu, 0x74Cu, 0x00000000u, 0x33333333u, 0xCCCCCCCCu, 1 },
+        { 0x750u, 0x7B8u, 0x7B8u, 0x96969696u, 0xB2B2B2B2u, 0x8B8B8B8Bu, 0 },
+    };
+    for (int k = 0; k < 6; k++) {
+        uint32_t s0 = 0, s1 = 0, s2 = 0;
+        uint32_t seed = save[kBlks[k].seed_idx];
+        for (uint32_t i = kBlks[k].lo; i < kBlks[k].hi; i++) {
+            uint32_t w = save[i];
+            s0 += (w << 16) | (w >> 16);
+            if (i & 1u) s1 += w ^ (seed + i);
+            else        s2 += w ^ (seed + i);
+        }
+        uint32_t e0 = (kBlks[k].inv0 ? ~seed : (seed ^ kBlks[k].x0)) + s0;
+        uint32_t e1 = (seed ^ kBlks[k].x1) + s1;
+        uint32_t e2 = (seed ^ kBlks[k].x2) + s2;
+        if (save[kBlks[k].seed_idx + 1u] != e0 ||
+            save[kBlks[k].seed_idx + 2u] != e1 ||
+            save[kBlks[k].seed_idx + 3u] != e2) {
+            return 0;
+        }
+    }
+    uint32_t m_bd = ((save[0x5D] + save[0x6D]) ^ save[0x5C]) +
+                    ((save[0x7D] + save[0xDD]) ^ save[0x7C]) +
+                    ((save[0x74D] + save[0x7B9]) ^ save[0x74C]);
+    uint32_t m_be = ((save[0x5E] + save[0x6E]) ^ save[0x6C]) +
+                    ((save[0x7E] + save[0xDE]) ^ save[0xDC]) +
+                    ((save[0x74E] + save[0x7BA]) ^ save[0x7B8]);
+    uint32_t m_bf = ((save[0x5F] + save[0x6F]) ^ save[0x5C]) +
+                    ((save[0x7F] + save[0xDF]) ^ save[0x6C]) +
+                    ((save[0x74F] + save[0x7BB]) ^ save[0x7C]);
+    uint32_t m_bc = ~m_bd + (m_be ^ 0xAAAAAAAAu) + (m_bf ^ 0x55555555u);
+    return (save[0x7BD] == m_bd && save[0x7BE] == m_be &&
+            save[0x7BF] == m_bf && save[0x7BC] == m_bc) ? 1 : 0;
+}
+
 long psx_mc_open(char *devname, int flag) {
     char path[320];
     if (!mc_make_sd_path(devname, path, sizeof(path))) return -1;
@@ -343,18 +421,16 @@ long psx_mc_open(char *devname, int flag) {
             fp = fopen(h->tmp_path, "wb");
         }
     } else {
-        struct stat st_pri;
-        if (stat(h->final_path, &st_pri) == 0 && st_pri.st_size >= 128) {
+        if (mc_verify_save_integrity(h->final_path)) {
             fp = fopen(h->final_path, "rb");
         }
         if (!fp) {
-            /* Automatic backup recovery if primary save is missing or truncated (<128 B) */
+            /* Automatic backup recovery if primary save is missing, truncated, or fails MML checksum */
             char bak[336];
             snprintf(bak, sizeof(bak), "%s.bak", h->final_path);
-            struct stat st_bak;
-            if (stat(bak, &st_bak) == 0 && st_bak.st_size >= 128) {
+            if (mc_verify_save_integrity(bak)) {
                 fp = fopen(bak, "rb");
-                if (fp) psx_logf("WARN: recovered save from verified backup %s (%ld B)", bak, (long)st_bak.st_size);
+                if (fp) psx_logf("WARN: primary save invalid/corrupt; recovered checksum-verified backup %s", bak);
             } else {
                 fp = fopen(h->final_path, "rb");
             }
@@ -390,13 +466,14 @@ int psx_mc_close(int fd) {
             psx_logf("ERR: atomic save aborted for %s (preserved previous save)", h->final_path);
             return -1;
         }
-        /* Rotate existing valid save (>=128 B) to .bak before atomically replacing with verified .tmp */
+        /* Rotate existing checksum-verified save to .bak before atomically replacing with verified .tmp
+         * (so a corrupt primary save can never overwrite a known-good .bak!) */
         char bak_path[336];
         snprintf(bak_path, sizeof(bak_path), "%s.bak", h->final_path);
         struct stat st_old;
         int moved_old = 0;
         if (stat(h->final_path, &st_old) == 0) {
-            if (st_old.st_size >= 128) {
+            if (mc_verify_save_integrity(h->final_path)) {
                 remove(bak_path);
                 if (rename(h->final_path, bak_path) == 0) moved_old = 1;
             } else {

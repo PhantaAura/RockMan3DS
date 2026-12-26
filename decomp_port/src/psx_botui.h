@@ -39,5 +39,6 @@ uint16_t psx_botui_handle_touch(int held, int down, int up, int tx, int ty);
 
 /* Render the RockMan3DS Flutter/Data Comm-Link UI onto the 320x240 bottom target */
 void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_count);
+void psx_botui_invalidate(void);
 
 #endif /* PSX_BOTUI_H */

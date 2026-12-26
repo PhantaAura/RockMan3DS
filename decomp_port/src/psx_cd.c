@@ -42,6 +42,8 @@ static int32_t g_cur_lba = 0;
 static int32_t g_xa_lba = 0;
 static int32_t g_xa_silent_start_lba = 0;
 static u64 g_xa_silent_start_tick = 0;
+static int g_xa_silent_paused = 0;
+static u64 g_xa_silent_pause_tick = 0;
 static u_char g_cd_mode = 0;
 static uint8_t g_xa_filter_file = 1;
 static uint8_t g_xa_filter_chan = 0;
@@ -387,6 +389,28 @@ int CdGetSector(void *madr, int size) {
     return 1;
 }
 
+void psx_cd_set_paused(int paused) {
+    if (paused && !g_xa_silent_paused) {
+        g_xa_silent_pause_tick = svcGetSystemTick();
+        g_xa_silent_paused = 1;
+    } else if (!paused && g_xa_silent_paused) {
+        u64 now = svcGetSystemTick();
+        if (now > g_xa_silent_pause_tick) {
+            g_xa_silent_start_tick += (now - g_xa_silent_pause_tick);
+        }
+        g_xa_silent_paused = 0;
+    }
+}
+
+void psx_cd_shutdown(void) {
+    if (g_open_fp) {
+        fclose(g_open_fp);
+        g_open_fp = NULL;
+    }
+    g_open_idx = -1;
+    g_open_next_lba = -1;
+}
+
 /* Called once per frame from VSync / DrawOTag to pump CD callbacks safely */
 void psx_cd_tick(void) {
     /* 1. Deliver pending async CdlComplete (CdlPause / CdlSeekL) */
@@ -400,7 +424,7 @@ void psx_cd_tick(void) {
 
     /* 2. Pump real XA ADPCM stream (or wall-clock 150/75 sec/s silent fallback if .XA missing) */
     if (g_xa_playing) {
-        if (!psx_xa_pump(&g_xa_lba)) {
+        if (!psx_xa_pump(&g_xa_lba) && !g_xa_silent_paused) {
             u64 now = svcGetSystemTick();
             u64 elapsed = (now >= g_xa_silent_start_tick) ? (now - g_xa_silent_start_tick) : 0ULL;
             uint32_t sec_per_s = (g_cd_mode & CdlModeSpeed) ? 150u : 75u;

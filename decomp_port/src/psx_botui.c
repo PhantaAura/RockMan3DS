@@ -18,6 +18,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+extern int psx_snd_is_ready(void);
+
 int g_3ds_widescreen     = 1;
 int g_3ds_stereo_enabled = 1;
 int g_3ds_modern_move    = 1;
@@ -126,6 +128,11 @@ static int g_bot_ready = 0;
 /* Touch feedback state */
 static int g_pressed_btn = -1;
 static int g_save_flash_frames = 0;
+static int g_bot_force_redraw = 2;
+
+void psx_botui_invalidate(void) {
+    g_bot_force_redraw = 2;
+}
 
 /* Compact crisp 5x7 uppercase + digit + symbol pixel font (ASCII 32..95, mirrored for lowercase) */
 static const uint8_t kFont5x7[64][7] = {
@@ -610,6 +617,70 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
     if (!g_bot_ready || !target) return;
     if (g_save_flash_frames > 0) g_save_flash_frames--;
 
+    /* Skip redundant bottom-screen VBO rebuilds & GPU redraws when nothing displayed changed.
+     * Draws 2 frames on any change so both bottom double-buffers stay cleanly in sync. */
+    typedef struct {
+        int show_log, show_settings, ui_theme, pressed_btn, save_flash, log_head;
+        int wide, stereo, modern, fast_txt, lck_tgl, lck_lat, smooth, btn_p, shldr, cinv, gyro;
+        int pct3d, fps_x10, dsp_ready, data_ok, pulse;
+        int stage_no, area_no, routine_0, life, life_max, wpn, arm_avail, cntn;
+        long money;
+    } BotUiSnap;
+    static BotUiSnap s_last_snap;
+    static int s_snap_valid = 0;
+    static int s_dirty_frames = 2;
+
+    int pct3d = (int)(slider_3d * 100.0f + 0.5f);
+    int dsp_ready = (frame_count < 15) ? 1 : psx_snd_is_ready();
+    int life_s = Player_work[0].life;
+    int lmax_s = Player_work[0].life_max;
+    if (lmax_s <= 0 || Game_work.routine_0 < 3) { life_s = 0; lmax_s = 80; }
+    int low_hp_s = (life_s > 0 && life_s * 4 <= lmax_s);
+    int pulse_s = (low_hp_s && ((frame_count >> 3) & 1));
+
+    BotUiSnap snap;
+    memset(&snap, 0, sizeof(snap));
+    snap.show_log      = g_3ds_show_log;
+    snap.show_settings = g_show_settings;
+    snap.ui_theme      = g_3ds_ui_theme;
+    snap.pressed_btn   = g_pressed_btn;
+    snap.save_flash    = g_save_flash_frames > 0;
+    snap.log_head      = g_3ds_show_log ? g_log_head : 0;
+    snap.wide          = g_3ds_widescreen;
+    snap.stereo        = g_3ds_stereo_enabled;
+    snap.modern        = g_3ds_modern_move;
+    snap.fast_txt      = g_3ds_fast_text;
+    snap.lck_tgl       = g_3ds_lockon_toggle;
+    snap.lck_lat       = g_3ds_lockon_latched;
+    snap.smooth        = g_3ds_smooth_tex;
+    snap.btn_p         = g_3ds_btn_preset;
+    snap.shldr         = g_3ds_shoulder_mode;
+    snap.cinv          = g_3ds_cstick_inv_x;
+    snap.gyro          = g_3ds_gyro_aim;
+    snap.pct3d         = pct3d;
+    snap.fps_x10       = g_3ds_fps_x10;
+    snap.dsp_ready     = dsp_ready;
+    snap.data_ok       = can_call_data_now();
+    snap.pulse         = pulse_s;
+    snap.stage_no      = Game_work.stage_no;
+    snap.area_no       = Game_work.area_no;
+    snap.routine_0     = Game_work.routine_0;
+    snap.life          = life_s;
+    snap.life_max      = lmax_s;
+    snap.wpn           = Player_work[0].weapon_right_no;
+    snap.arm_avail     = (Player_work[0].tbl_sel != 0 && Player_work[0].unk44E > 0);
+    snap.cntn          = Game_work.unk07C;
+    snap.money         = (long)Game_work.money;
+
+    if (!s_snap_valid || g_bot_force_redraw > 0 || memcmp(&snap, &s_last_snap, sizeof(snap)) != 0) {
+        s_last_snap = snap;
+        s_snap_valid = 1;
+        if (s_dirty_frames < 2) s_dirty_frames = 2;
+        if (g_bot_force_redraw > 0) g_bot_force_redraw--;
+    }
+    if (s_dirty_frames <= 0) return;
+    s_dirty_frames--;
+
     g_bot_verts = 0;
     g_bot_span_count = 0;
 
@@ -719,7 +790,6 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
         draw_text(32, 5, 1.0f, hdr_sub, 235, 248, 255);
 
         char hdr_stat[40];
-        int pct3d = (int)(slider_3d * 100.0f + 0.5f);
         snprintf(hdr_stat, sizeof(hdr_stat), "%d.%dFPS 3D:%s",
                  g_3ds_fps_x10 / 10, g_3ds_fps_x10 % 10,
                  (!g_3ds_stereo_enabled) ? "OFF" : (pct3d > 0 ? "ON" : "0%"));
@@ -890,14 +960,20 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
             draw_text_centered(276, 205, 1.0f, "2D ONLY", 145, 160, 185);
         }
 
-        /* 5. Bottom Control Key Strip (dynamic to button/shoulder preset!) */
-        draw_rect(0, 224, 320, 16, 6, 14, 32, 255);
-        draw_rect(0, 224, 320, 1, 60, 148, 220, 255);
-        const char *legend =
-            (g_3ds_btn_preset == 1) ? "SWIPE:CAM Y:SHT X:SPW A:JMP B:ACT L+R:CTR" :
-            (g_3ds_btn_preset == 2) ? "SWIPE:CAM Y:SHT A:SPW B:JMP X:ACT L+R:CTR" :
-                                      "SWIPE:CAM Y:SHT X:SPW B:JMP A:ACT L+R:CTR";
-        draw_text_centered(160, 228, 1.0f, legend, 148, 206, 245);
+        /* 5. Bottom Control Key Strip (or prominent DSP firmware warning if audio failed to init!) */
+        if (!dsp_ready) {
+            draw_rect(0, 224, 320, 16, 128, 36, 10, 255);
+            draw_rect(0, 224, 320, 1, 255, 196, 64, 255);
+            draw_text_centered(160, 228, 1.0f, "NO AUDIO: DUMP DSP IN ROSALINA MENU", 255, 240, 150);
+        } else {
+            draw_rect(0, 224, 320, 16, 6, 14, 32, 255);
+            draw_rect(0, 224, 320, 1, 60, 148, 220, 255);
+            const char *legend =
+                (g_3ds_btn_preset == 1) ? "SWIPE:CAM Y:SHT X:SPW A:JMP B:ACT L+R:CTR" :
+                (g_3ds_btn_preset == 2) ? "SWIPE:CAM Y:SHT A:SPW B:JMP X:ACT L+R:CTR" :
+                                          "SWIPE:CAM Y:SHT X:SPW B:JMP A:ACT L+R:CTR";
+            draw_text_centered(160, 228, 1.0f, legend, 148, 206, 245);
+        }
         if (g_3ds_ui_theme == 2) draw_rect(0, 0, 320, 240, 0, 0, 0, 145);
     }
 
@@ -905,7 +981,7 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
         GSPGPU_FlushDataCache(g_bot_vbo, g_bot_verts * sizeof(BotVert));
     }
 
-    C3D_RenderTargetClear(target, C3D_CLEAR_ALL, 0x060D20FFu, 0);
+    C3D_RenderTargetClear(target, C3D_CLEAR_COLOR, 0x060D20FFu, 0);
     C3D_FrameDrawOn(target);
     C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
     C3D_CullFace(GPU_CULL_NONE);
