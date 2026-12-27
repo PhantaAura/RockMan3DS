@@ -58,6 +58,7 @@
       }
       const a = document.createElement('a');
       a.href = build[type];
+      if (links.id === "stableLinks") a.id = type === "cia" ? "ciaDirectLink" : "dsxDirectLink";
       a.className = 'btn';
       a.textContent = '↓ .' + type.toUpperCase();
       a.setAttribute('aria-label', build.label + ' ' + type.toUpperCase());
