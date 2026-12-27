@@ -9,7 +9,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/RockMan3DS/favicon-32x32.png?v=2" />
   <link rel="icon" type="image/png" sizes="64x64" href="/RockMan3DS/favicon.png?v=2" />
   <link rel="apple-touch-icon" sizes="180x180" href="/RockMan3DS/apple-touch-icon.png?v=2" />
-  <link rel="stylesheet" href="style.css?v=4" />
+  <link rel="stylesheet" href="style.css?v=7" />
 </head>
 <body>
   <div class="wrap">
@@ -111,6 +111,32 @@
           </button>
         </div>
 
+        <details class="language-pack">
+          <summary>Optional translation pack <small>Beta</small></summary>
+          <p>Install the clean SD package first. To translate it, select the original US Track 1 BIN above, then choose an extracted <code>.xdelta</code> patch below. You can also compare a patched disc image with the original. Everything runs locally.</p>
+          <label>Translation patch or patched disc
+            <input id="packPatch" type="file" accept=".xdelta,.xdelta3,.vcdiff,.bin,.img,.iso,.chd">
+          </label>
+          <label>Bottom screen
+            <select id="packLocale">
+              <option value="">English</option>
+              <option value="es-419">Español (Latinoamérica)</option>
+              <option value="es-ES">Español (España)</option>
+              <option value="pt-BR">Português (Brasil)</option>
+              <option value="it">Italiano</option>
+              <option value="custom">Community translation (.tsv)</option>
+            </select>
+          </label>
+          <label id="customRow" hidden>UTF-8 labels
+            <input id="packCustom" type="file" accept=".tsv,.txt">
+          </label>
+          <p>Full includes changed XA tracks. Compact skips them. Only US data layouts and recognized native adaptations work. The touchscreen language is independent of the patch.</p>
+          <button id="packBuild" class="btn btn-primary" disabled>Build separate language ZIP</button>
+          <p id="packStatus" role="status" aria-live="polite"></p>
+          <p>Use the language-enabled build. Move any previous <code>language</code> folder aside and extract the ZIP to the SD root. Rename the folder to switch back. Regular mods are inactive while a disc translation is loaded.</p>
+          <a href="languages/template.tsv" download>Get the UI template</a> · <a href="https://github.com/OmbraRD/DashEditor">DashEditor toolkit</a>
+        </details>
+
         <div id="progressWrap" class="progress-wrap" hidden>
           <div class="gauge-head">
             <span>LIFE / ENERGY TRANSFER</span>
@@ -201,6 +227,8 @@
   <script src="qr.js?v=5"></script>
   <script src="fzstd.js?v=5"></script>
   <script src="chd.js?v=5"></script>
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=7"></script>
+  <script src="xdelta.js?v=7"></script>
+  <script src="language.js?v=7"></script>
 </body>
 </html>

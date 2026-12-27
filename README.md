@@ -40,6 +40,7 @@ A native ARM32 Nintendo 3DS / Old 3DS XL port of *Mega Man Legends* (PlayStation
   - Tap the weapon preview to swap an available special weapon. Use Equip for the game’s original menus.
   - **Fast Text, Lock-On Toggle, Smooth Texture Filter, and First-Playthrough Cutscene Skip (`START`).**
   - **Persistent Settings & Sleep-Mode Resilience:** All QoL toggles save automatically to `sdmc:/3ds/RockMan3DS/settings.cfg`, and closing the 3DS lid or tapping HOME cleanly pauses/resumes `ndsp` audio.
+- **[Optional language packs](LANGUAGE_PACKS.md)** · Convert a compatible US xdelta patch or compare a patched image locally. Use the [touchscreen template](docs/languages/template.tsv) for a community translation. Packs install separately and leave saves and the original extraction in place.
 - **Built-In Drop-In Mod Support:** Drop modded game files into `sdmc:/3ds/RockMan3DS/mods/` mirroring the disc structure (e.g., `mods/CDDATA/DAT/HEAD01.BIN`, `mods/CDDATA/XA/XA1806E.XA`, or `mods/ROCK_NEO.EXE`). Any file present in `mods/` automatically overrides the base disc file without modifying your original rip!
 
 ---

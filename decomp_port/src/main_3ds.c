@@ -143,11 +143,22 @@ int main(int argc, char **argv) {
              ((uintptr_t)(g_psx_ram + sizeof(g_psx_ram)) <= 0x00FF0000u) ? "YES" : "NO!");
 
     psx_cd_init_index(base_dir);
+    extern int psx_language_pack(void);
+    int language=psx_language_pack();
+    if(language<0){
+        show_fatal_error_and_wait("Incomplete language pack. Replace or rename the language folder.");
+        aptUnhook(&g_apt_hook);
+        gfxExit();
+        return 1;
+    }
 
     char exe_path[256];
     snprintf(exe_path, sizeof(exe_path), "%s/mods/ROCK_NEO.EXE", base_dir);
-    FILE *mod_exe = fopen(exe_path, "rb");
-    if (mod_exe) {
+    FILE *mod_exe = language ? NULL : fopen(exe_path, "rb");
+    if(language){
+        snprintf(exe_path,sizeof(exe_path),"%s/language/ROCK_NEO.EXE",base_dir);
+        psx_logf("Using local language pack");
+    }else if (mod_exe) {
         fclose(mod_exe);
         psx_logf("MOD override: ROCK_NEO.EXE");
     } else {

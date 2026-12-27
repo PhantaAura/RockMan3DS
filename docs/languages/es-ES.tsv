@@ -1,0 +1,144 @@
+Status	Estado
+Map	Mapa
+Equip	Equipo
+Options	Opciones
+Finds	Hallazgos
+Current Objective	Objetivo actual
+Tutorial Ruins	Ruinas iniciales
+Escape the ruins	Escapa de las ruinas
+Room %02u	Sala %02u
+Room %02d	Sala %02d
+Room %02d    Find %02d	Sala %02d    Hallazgo %02d
+Search Room %02u for hidden items	Busca objetos en la sala %02u
+Explore %s	Explora %s
+Completion	Progreso
+Call Data	Llamar a Data
+Data busy	Data ocupado
+Center	Centrar
+LIFE	VIDA
+ENERGY	ENERGÍA
+None	Sin arma
+Infinite	Infinita
+Swap	Cambiar
+Area	Zona
+Overall	Total
+Hidden finds	Objetos ocultos
+Buster parts	Piezas del Buster
+Special weapons	Armas especiales
+Materials	Materiales
+Gear and keys	Equipo y llaves
+Side quests	Misiones secundarias
+Donations	Donaciones
+Mini-games	Minijuegos
+Max upgrades	Mejoras al máximo
+Story	Historia
+Page 1 / 2	Página 1 / 2
+Page 2 / 2	Página 2 / 2
+Room finds in area	Hallazgos de la zona
+Zenny caches	Reservas de Zenny
+No tracked finds in this area	Sin registros en esta zona
+No tracked finds	Sin registros
+No tracked finds here	Sin registros aquí
+All tracked finds collected	Todos los hallazgos recogidos
+All found	Todo encontrado
+%d of %d left	Quedan %d de %d
+%d left in this area	Faltan %d en la zona
+Room %02d    %d / %d found	Sala %02d    %d / %d hallados
+Room %02d    %d left	Sala %02d    Faltan %d
+Rooms	Salas
+My room	Mi sala
+Find %02d	Hallazgo %02d
+You are here	Estás aquí
+Track	Seguir
+Unpin	Quitar
+Locate	Localizar
+Found	Hallado
+Hidden	Oculto
+Chest	Cofre
+Box	Caja
+Item %u	Objeto %u
+Next find	Siguiente hallazgo
+Items	Objetos
+Key Items	Obj. clave
+Equipment	Equipo
+Equipped	En uso
+Buster Parts	Piezas del Buster
+Special Weapon	Arma especial
+Special Weapons	Armas especiales
+Normal Arm	Brazo normal
+Choose on the upper screen	Elige en la pantalla superior
+Area Map	Mapa de zona
+Island Map	Mapa de la isla
+No map for this area	No hay mapa de esta zona
+Screen	Pantalla
+8-directional movement	Movimiento en 8 direcciones
+Controls	Controles
+Display and text	Imagen y texto
+Update alerts	Avisos de actualización
+Updates	Actualizaciones
+Recent log	Registro reciente
+Buttons	Botones
+Movement	Movimiento
+Shoulders	Botones L y R
+Invert camera X	Invertir cámara X
+Gyro aim	Apuntar con giroscopio
+Gyro on	Giro activo
+Gyro off	Giro inactivo
+Lock: hold	Mantén para fijar
+Lock: toggle	Fijación alterna
+Text speed	Velocidad del texto
+Textures	Texturas
+Frame rate	Fotogramas por segundo
+FPS counter	Contador de FPS
+Bottom screen	Pantalla inferior
+Theme	Tema
+LIFE and ENERGY	VIDA y ENERGÍA
+Animate background	Animar fondo
+Off	No
+On	Sí
+On >	Sí >
+Off >	No >
+Blue	Azul
+Dark	Oscuro
+Dim	Tenue
+Standard	Estándar
+Swap A/B	Invertir A/B
+Shooter	Disparo
+Camera	Cámara
+Classic	Clásico
+Strafe	Lateral
+Orbit	Girar
+Wide 400x240	Ancha 400x240
+Original 320x240	Original 320x240
+Normal	Normal
+Fast	Rápido
+Sharp	Nítidas
+Smooth	Suaves
+Report Bug	Avisar de error
+Export report	Exportar informe
+View log	Ver registro
+Review before sharing. Local only.	Solo local. Revisa antes de compartir.
+Scan to open	Escanea para abrir
+Enable alerts and check	Activar avisos y buscar
+Turn alerts off	Desactivar avisos
+Startup notification is off	Avisos de inicio desactivados
+Checking...	Buscando...
+Installed   %s	Versión   %s
+Back	Atrás
+Close	Cerrar
+Next	Siguiente
+Prev	Anterior
+Previous	Anterior
+Earlier	Anteriores
+Return	Volver
+More	Más
+Dialogue	Diálogo
+Cutscene	Escena
+Skip	Omitir
+Start	Iniciar
+Menu	Menú
+Left	Izquierda
+Right	Derecha
+Up	Arriba
+Down	Abajo
+Confirm	Confirmar

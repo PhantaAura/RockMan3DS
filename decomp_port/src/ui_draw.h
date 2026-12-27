@@ -17,6 +17,7 @@ static void box(int x,int y,int w,int h,unsigned c){
     draw_rect(x,y,w,h,c>>16,c>>8,c,255);
 }
 static void label(int x,int y,int w,float size,const char *s,unsigned c,int centered){
+    s=ui_tr(s);
     size*=1.15f;
     float width=measure_text(size,s);
     if(width>w && width>0){size*=w/width;width=w;}
@@ -91,7 +92,7 @@ static void options_view(void){
     if(page==UPDATES){
         char s[96];
         int rev=checking?0:remote_revision;
-        snprintf(s,sizeof(s),"Installed   %s",UI_VERSION);
+        snprintf(s,sizeof(s),ui_tr("Installed   %s"),UI_VERSION);
         label(68,40,240,.48f,s,SILVER,0);
         if(rev>0)snprintf(s,sizeof(s),rev>UI_REVISION?"Update available   rev %d":"Latest release   rev %d",rev);
         else snprintf(s,sizeof(s),"%s",checking?"Checking...":rev<0?"Offline  /  check unavailable":"Startup notification is off");
@@ -145,11 +146,11 @@ static void report_view(void){
     button(240,4,76,29,"Back",74);
     snprintf(s,sizeof(s),"%s   %s",UI_VERSION,console_name());
     label(68,31,244,.45f,s,SILVER,0);
-    snprintf(s,sizeof(s),"Stage %02X / %02X",Game_work.stage_no,Game_work.area_no);
+    snprintf(s,sizeof(s),ui_tr("Stage %02X / %02X"),Game_work.stage_no,Game_work.area_no);
     label(68,56,114,.42f,s,WHITE,0);
-    snprintf(s,sizeof(s),"%lu KB free",(unsigned long)linearSpaceFree()/1024);
+    snprintf(s,sizeof(s),ui_tr("%lu KB free"),(unsigned long)linearSpaceFree()/1024);
     label(68,75,114,.42f,s,WHITE,0);
-    snprintf(s,sizeof(s),"DSP %s  UR %lu",psx_snd_is_ready()?"on":"off",(unsigned long)psx_snd_get_underruns());
+    snprintf(s,sizeof(s),ui_tr("DSP %s  UR %lu"),psx_snd_is_ready()?"on":"off",(unsigned long)psx_snd_get_underruns());
     label(68,94,114,.42f,s,WHITE,0);
     label(68,119,114,.41f,"Scan to open",WHITE,0);
     label(68,137,114,.41f,"GitHub Issues",WHITE,0);
@@ -165,7 +166,7 @@ static void map_view(void){
     int count=(stage<3||stage==26||Game_work.unk083)?1:2+scenario+local;
     if(map_page>=count)map_page=0;
     char s[64];
-    if(count>1)snprintf(s,sizeof(s),"%s    %d / %d",local&&!map_page?"Area Map":"Island Map",map_page+1,count);else strcpy(s,"Area Map");
+    if(count>1)snprintf(s,sizeof(s),"%s    %d / %d",ui_tr(local&&!map_page?"Area Map":"Island Map"),map_page+1,count);else strcpy(s,"Area Map");
     label(67,5,245,.54f,s,WHITE,0);
     int px=-1,py=-1;
     if(local && !map_page){
@@ -306,9 +307,9 @@ static void finds_view(void){
         label(256,y,48,.48f,s,WHITE,1);
     }
     draw_rect(68,147,245,37,17,29,58,183);
-    snprintf(s,sizeof(s),"Room %02u",Game_work.area_no);
+    snprintf(s,sizeof(s),ui_tr("Room %02u"),Game_work.area_no);
     label(77,155,83,.50f,s,WHITE,0);
-    if(progress.room_total)snprintf(s,sizeof(s),"%d of %d left",progress.left,progress.room_total);
+    if(progress.room_total)snprintf(s,sizeof(s),ui_tr("%d of %d left"),progress.left,progress.room_total);
     else strcpy(s,"No tracked finds");
     label(160,155,146,.46f,s,progress.left?MINT:SILVER,1);
     button(68,193,117,41,"Rooms",67);
@@ -319,13 +320,13 @@ static void finds_view(void){
  * either a relocated RAM pointer or its original PS1 address. */
 static void reward_name(int k,char out[48]){
     uint32_t v=finds.value[k];
-    if(finds.money[k]){snprintf(out,48,"%lu Zenny",(unsigned long)v);return;}
+    if(finds.money[k]){snprintf(out,48,ui_tr("%lu Zenny"),(unsigned long)v);return;}
     if(v<128){
         uintptr_t p=(uintptr_t)D_8008CBA4[v],base=(uintptr_t)g_psx_ram;
         if(p>=0x80000000u && p<0x80200000u)p=base+(p&0x1fffff);
         if(p>=base && p-base<=sizeof(g_psx_ram)-48 && find_text(out,(const uint8_t*)p,48))return;
     }
-    snprintf(out,48,"Item %u",(unsigned)v);
+    snprintf(out,48,ui_tr("Item %u"),(unsigned)v);
 }
 static void room_view(void){
     char s[64];
@@ -333,8 +334,8 @@ static void room_view(void){
     FindCount c=count_finds(&finds,Game_work.stage_no,find_room,Sce_flag);
     label(68,7,167,.56f,stage_display_name(Game_work.stage_no),WHITE,0);
     button(243,4,72,33,"Back",68);
-    snprintf(s,sizeof(s),"Room %02d    %d / %d found",find_room,c.room_total-c.left,c.room_total);
-    if(!c.room_total)snprintf(s,sizeof(s),"Room %02d",find_room);
+    snprintf(s,sizeof(s),ui_tr("Room %02d    %d / %d found"),find_room,c.room_total-c.left,c.room_total);
+    if(!c.room_total)snprintf(s,sizeof(s),ui_tr("Room %02d"),find_room);
     label(69,46,156,.47f,s,WHITE,0);
     if(here)label(227,46,85,.45f,"You are here",MINT,1);
     else button(228,41,87,32,"My room",72);
@@ -347,7 +348,7 @@ static void room_view(void){
         static const char *sources[]={"Hidden","Chest","Box"};
         char reward[48];
         if(taken)reward_name(i,reward);
-        else snprintf(reward,sizeof(reward),"Find %02d",n);
+        else snprintf(reward,sizeof(reward),ui_tr("Find %02d"),n);
         draw_rect(68,y,245,26,17,29,58,191);
         label(73,y+5,47,.40f,sources[finds.source[i]],SILVER,0);
         label(124,y+4,135,.47f,reward,taken && finds.money[i]?GOLD:WHITE,0);
@@ -360,9 +361,9 @@ static void room_view(void){
         int next=next_room_with_finds();
         if(next>=0){
             FindCount other=count_finds(&finds,Game_work.stage_no,next,Sce_flag);
-            snprintf(s,sizeof(s),"Room %02d    %d left",next,other.left);
+            snprintf(s,sizeof(s),ui_tr("Room %02d    %d left"),next,other.left);
             label(76,121,228,.53f,s,MINT,1);
-            snprintf(s,sizeof(s),"%d left in this area",progress.total-progress.found);
+            snprintf(s,sizeof(s),ui_tr("%d left in this area"),progress.total-progress.found);
         }else strcpy(s,"All tracked finds collected");
         label(76,151,228,.45f,s,SILVER,1);
     }
@@ -396,14 +397,14 @@ static void objective_view(void){
     if(pinned>=0 && pin_stage==Game_work.stage_no){
         int ordinal=1;
         for(int i=0;i<pinned;i++)if(finds.rooms[i]&(1u<<pin_room))ordinal++;
-        snprintf(text,sizeof(text),"Room %02d    Find %02d",pin_room,ordinal);
+        snprintf(text,sizeof(text),ui_tr("Room %02d    Find %02d"),pin_room,ordinal);
     }else if(Game_work.stage_no==0)
         strcpy(text,"Escape the ruins");
-    else if(progress.left)snprintf(text,sizeof(text),"Search Room %02u for hidden items",Game_work.area_no);
-    else snprintf(text,sizeof(text),"Explore %s",stage_display_name(Game_work.stage_no));
+    else if(progress.left)snprintf(text,sizeof(text),ui_tr("Search Room %02u for hidden items"),Game_work.area_no);
+    else snprintf(text,sizeof(text),ui_tr("Explore %s"),ui_tr(stage_display_name(Game_work.stage_no)));
     label(76,top+18,229,.51f,text,WHITE,1);
-    if(g_3ds_show_fps)snprintf(text,sizeof(text),"%d.%d FPS",g_3ds_fps_x10/10,g_3ds_fps_x10%10);
-    else snprintf(text,sizeof(text),"Room %02u",Game_work.area_no);
+    if(g_3ds_show_fps)snprintf(text,sizeof(text),ui_tr("%d.%d FPS"),g_3ds_fps_x10/10,g_3ds_fps_x10%10);
+    else snprintf(text,sizeof(text),ui_tr("Room %02u"),Game_work.area_no);
     label(76,top+37,229,.40f,text,SILVER,1);
 }
 static void status_view(void){
@@ -414,7 +415,7 @@ static void status_view(void){
     label(91,2,122,.59f,stage_display_name(Game_work.stage_no),WHITE,0);
     /* GAUGE's complete framed counter and Sub_screen_basic_param_set_sub
      * digits, with the original seven-pixel advance. */
-    snprintf(s,sizeof(s),"%lu",(unsigned long)Game_work.money);
+    snprintf(s,sizeof(s),ui_tr("%lu"),(unsigned long)Game_work.money);
     if(art[GAUGE].data){
         sprite(GAUGE,217,6,96,16,0,176,96,16);
         int n=strlen(s);

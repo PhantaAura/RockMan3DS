@@ -324,7 +324,10 @@ static void bot_emit_quad_raw(float,float,float,float,float,float,float,float,
 #include "ui_assets.h"
 #include "ui_services.h"
 
+#include "ui_language.h"
 bool psx_botui_init(shaderProgram_s *prog, int u_proj, int u_eye) {
+    ui_read_language("sdmc:/3ds/RockMan3DS/language/ui.tsv");
+    if(ui_count)psx_logf("UI language loaded: %u labels",ui_count);
     psx_settings_load();
     g_bot_prog = prog;
     g_bot_u_proj = u_proj;

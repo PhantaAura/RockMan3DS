@@ -132,6 +132,11 @@ def rewrite_psx_literals(src_text):
     out = RE_UNTAG_PTR.sub(r'\1psx_untag24((uint32_t)(\2))', out)
     out = RE_UNTAG_OR80.sub(r'psx_untag24((uint32_t)(\1))', out)
     out = RE_HED_IDX_CMP.sub('psx_untag24(Stage_hed_tbl[j].model) == psx_untag24((uint32_t)Stage_idx_tbl[i].ptr)', out)
+    # Subtitle marker in the high bit of a CD_FILE sector. The native
+    # debug reset already clears D_800987B0 at the original reset site.
+    if 'void Cd_read_start_ring(sint32 file)\n{' in out:
+        out = out.replace('void Cd_read_start_ring(sint32 file)\n{',
+            'void Cd_read_start_ring(sint32 file)\n{ extern void psx_language_ring(int); psx_language_ring(file);')
     out = RE_CUTSCENE_SKIP.sub('if (1)', out)
     out = re.sub(r'(sint32 func_8001DE84\(void\)\s*\{[^}]*?)(return 1;)',
                  r'\1{ extern void psx_interp60_reset(void); psx_interp60_reset(); } \2', out)

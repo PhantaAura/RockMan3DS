@@ -21,6 +21,7 @@ typedef struct {
 static char g_base_dir[192] = "sdmc:/3ds/RockMan3DS";
 static DiscFileEntry g_files[MAX_DISC_FILES];
 static int g_file_count = 0;
+static int language_pack;
 
 /* Cached open file for fast sequential sector reads (64 KB stdio buffer, zero fseek when sequential!) */
 static int g_open_idx = -1;
@@ -84,6 +85,7 @@ int CdPosToInt(CdlLOC *p) {
 }
 
 void psx_cd_init_index(const char *base_dir) {
+    language_pack=0;
     if (g_open_fp) fclose(g_open_fp);
     g_open_fp = NULL;
     g_open_idx = g_open_next_lba = -1;
@@ -91,8 +93,13 @@ void psx_cd_init_index(const char *base_dir) {
     snprintf(g_base_dir, sizeof(g_base_dir), "%s", base_dir);
     g_file_count = 0;
     char idx_path[256];
-    snprintf(idx_path, sizeof(idx_path), "%s/disc_lba.txt", g_base_dir);
+    snprintf(idx_path, sizeof(idx_path), "%s/language/disc_lba.txt", g_base_dir);
     FILE *f = fopen(idx_path, "r");
+    if(f)language_pack=1;
+    else{
+        snprintf(idx_path, sizeof(idx_path), "%s/disc_lba.txt", g_base_dir);
+        f=fopen(idx_path,"r");
+    }
     if (!f) {
         psx_logf("WARN: no disc_lba.txt at %s", idx_path);
         return;
@@ -106,6 +113,17 @@ void psx_cd_init_index(const char *base_dir) {
             if (lba < 0 || lba > 449849 || sz <= 0 || sz > (512 * 1024 * 1024) || rel[0] == '\0' || strstr(rel, "..") != NULL) {
                 skipped++;
                 continue;
+            }
+            if(language_pack && !strncmp(rel,"language/",9)){
+                char path[384];
+                snprintf(path,sizeof(path),"%s/%s",g_base_dir,rel);
+                FILE *asset=fopen(path,"rb");
+                long expected=strstr(rel,".XA")?((sz+2047)/2048)*2352L:sz;
+                if(!asset || fseek(asset,0,SEEK_END) || ftell(asset)!=expected){
+                    psx_logf("ERR: incomplete language file %s",rel);
+                    skipped++;
+                }
+                if(asset)fclose(asset);
             }
             /* Index order is not guaranteed. Keep neighbours in disc order
              * so expansion of a mod cannot cross another file's first LBA. */
@@ -126,9 +144,12 @@ void psx_cd_init_index(const char *base_dir) {
             snprintf(e->path, sizeof(e->path), "%s", rel);
         }
     }
+    if(language_pack && (skipped || ferror(f) || g_file_count!=247))language_pack=-1;
     fclose(f);
     psx_logf("CD index loaded: %d files from %s (skipped=%d)", g_file_count, idx_path, skipped);
 }
+
+int psx_language_pack(void){return language_pack;}
 
 static bool read_lba_user_data(int32_t lba, uint8_t *dst2048) {
     memset(dst2048, 0, 2048);
@@ -153,7 +174,7 @@ static bool read_lba_user_data(int32_t lba, uint8_t *dst2048) {
                 int is_mod = 0;
                 /* Drop-in mod support: check sdmc:/3ds/RockMan3DS/mods/<rel> first! */
                 snprintf(full, sizeof(full), "%s/mods/%s", g_base_dir, g_files[idx].path);
-                g_open_fp = fopen(full, "rb");
+                g_open_fp = language_pack ? NULL : fopen(full, "rb");
                 if (g_open_fp) {
                     is_mod = 1;
                     psx_logf("MOD override: %s (lba=%d)", g_files[idx].path, (int)lba);
@@ -333,7 +354,7 @@ static int cd_exec_cmd(u_char com, u_char *param, u_char *result, int blocking) 
                     g_cur_lba < g_files[i].lba_start + g_files[i].sectors) {
                     char full[384];
                     snprintf(full, sizeof(full), "%s/mods/%s", g_base_dir, g_files[i].path);
-                    FILE *mf = fopen(full, "rb");
+                    FILE *mf = language_pack ? NULL : fopen(full, "rb");
                     if (mf) {
                         fclose(mf);
                         psx_logf("MOD override XA: %s", g_files[i].path);

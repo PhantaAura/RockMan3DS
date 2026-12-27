@@ -579,3 +579,27 @@ footer a {
   color: var(--refractor-hi);
   font-weight: 700;
 }
+
+.language-pack {
+  margin-top: 1.1rem;
+  padding: 1rem;
+  background: var(--card-tint);
+  border: 2px solid var(--steel);
+  border-radius: .6rem;
+  overflow-wrap: anywhere;
+}
+.language-pack summary { font-weight: 700; color: var(--mm-blue-deep); cursor: pointer; }
+.language-pack small { margin-left: .5rem; color: var(--ink-muted); }
+.language-pack label:not([hidden]) { display: block; margin: .8rem 0; font-weight: 700; }
+.language-pack input, .language-pack select {
+  display: block;
+  width: 100%;
+  padding: .6rem;
+  margin-top: .3rem;
+  color: var(--ink);
+  background: white;
+  border: 1px solid var(--steel);
+  border-radius: .35rem;
+  font: inherit;
+}
+#packStatus { font-weight: 700; }

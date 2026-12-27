@@ -145,6 +145,7 @@
     }
     // Read contiguous raw sectors in one slice, then strip 24B header + 280B EDC/ECC per sector
     const raw = await readSlice(file, lba * 2352, sectors * 2352);
+    if (raw.length !== sectors * 2352) throw new Error("Truncated raw sector data.");
     const out = new Uint8Array(size);
     let rem = size;
     let dst = 0;
@@ -167,6 +168,7 @@
   }
 
   async function walkIsoDir(file, fmt, lba, size, prefix) {
+    if (size > 1048576 || prefix.split("/").length > 6) throw new Error("Invalid disc directory.");
     const data = await readIsoFile(file, fmt, lba, size);
     const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
     let pos = 0;
@@ -185,6 +187,7 @@
         let rawName = "";
         for (let i = 0; i < namelen; i++) rawName += String.fromCharCode(data[pos + 33 + i]);
         const name = rawName.split(";")[0];
+        if (!/^[a-z0-9_][a-z0-9_.-]*$/i.test(name) || name.includes("..")) throw new Error("Unexpected disc filename.");
         const rel = prefix ? `${prefix}/${name}` : name;
         if (flags & 2) {
           const sub = await walkIsoDir(file, fmt, elba, esize, rel);
@@ -205,7 +208,7 @@
       .join("");
   }
 
-  async function inspectDisc(file) {
+  async function inspectDisc(file, translated = false) {
     const fmt = await detectDiscFormat(file);
     if (!fmt) {
       throw new Error("Not a valid PS1 disc image (.chd, .bin, or .iso). Please select Mega Man Legends (USA) .chd or Track 1 .bin.");
@@ -245,9 +248,10 @@
       const idNote = bootId ? ` (detected disc ID ${bootId})` : "";
       throw new Error(`ROCK_NEO.EXE not found on this disc${idNote}. Please supply Mega Man Legends (USA, SLUS-00603) .chd or Track 1 .bin.`);
     }
+    if (rockNeo.size !== 825344 || (translated && bootId !== "SLUS-00603")) throw new Error("Expected the US SLUS-00603 executable layout.");
     const exeBytes = await readIsoFile(file, fmt, rockNeo.lba, rockNeo.size);
     const sha1 = await sha1Hex(exeBytes);
-    if (sha1 !== EXPECTED_ROCK_NEO_SHA1) {
+    if (!translated && sha1 !== EXPECTED_ROCK_NEO_SHA1) {
       if (bootId && KNOWN_UNSUPPORTED[bootId]) {
         throw new Error(`Detected ${KNOWN_UNSUPPORTED[bootId]} (ROCK_NEO.EXE SHA-1 ${sha1.slice(0, 12)}...). RockMan3DS currently requires the USA SLUS-00603 build because the upstream matching C decompilation targets USA SLUS-00603 offsets & English font tables.`);
       }
@@ -258,7 +262,7 @@
     const xaCount = files.filter((f) => f.rel.toUpperCase().endsWith(".XA")).length;
     const datCount = files.filter((f) => f.rel.toUpperCase().startsWith("CDDATA/DAT/")).length;
 
-    return { fmt, files, sha1, xaCount, datCount };
+    return { fmt, files, sha1, xaCount, datCount, bootId };
   }
 
   function buildDiscLbaTxt(files) {
@@ -278,7 +282,8 @@
     CIA_URL,
     DSX_URL,
     StoreZipBuilder,
-    inspectDisc,
+    inspectDisc: file => inspectDisc(file),
+    inspectTranslation: file => inspectDisc(file, true),
     readIsoFile,
     readRawSectors,
     buildDiscLbaTxt,
@@ -308,6 +313,7 @@
   async function handleFileSelected(file) {
     if (!file) return;
     currentFile = file;
+    $("packBuild").disabled = true;
     currentDisc = null;
     $("buildActions").classList.add("disabled");
     $("btnBuildZip").disabled = true;
@@ -316,7 +322,9 @@
     setStatus("info", `Inspecting <strong>${file.name}</strong> (${formatBytes(file.size)}) locally in your browser...`);
     try {
       const disc = await inspectDisc(file);
+      if (currentFile !== file) return;
       currentDisc = disc;
+      $("packBuild").disabled = false;
       const modeNote = disc.fmt.isChd
         ? `CHD v5 (${disc.fmt.chd.header.compressors.filter(Boolean).join("/")}, full XA voice & music supported)`
         : disc.fmt.isRaw2352
@@ -389,7 +397,7 @@
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 60000);
 
-      setProgress(100, `Done! Downloaded ${a.download} (${formatBytes(blob.size)}) — extract to the root of your 3DS SD card, then install RockMan3DS.cia via the QR code below!`);
+      setProgress(100, `Done! Downloaded ${a.download} (${formatBytes(blob.size)}) — extract to the root of your 3DS SD card, then install the matching RockMan3DS build!`);
     } catch (err) {
       setStatus("err", `<strong>Extraction error:</strong> ${err.message}`);
     } finally {
@@ -458,15 +466,17 @@
   }
 
   document.addEventListener("DOMContentLoaded", () => {
-    // Render crisp FBI QR Code for RockMan3DS.cia + Universal-Updater UniStore QR Code
-    $("qrBox").innerHTML = global.RockManQR.renderQRToSvg(CIA_URL, 210);
-    if ($("qrUniBox")) {
-      $("qrUniBox").innerHTML = global.RockManQR.renderQRToSvg(UNISTORE_URL, 175);
-      $("uniUrlText").textContent = UNISTORE_URL;
+    if ($("qrBox")) {
+      // Render crisp FBI QR Code for RockMan3DS.cia + Universal-Updater UniStore QR Code
+      $("qrBox").innerHTML = global.RockManQR.renderQRToSvg(CIA_URL, 210);
+      if ($("qrUniBox")) {
+        $("qrUniBox").innerHTML = global.RockManQR.renderQRToSvg(UNISTORE_URL, 175);
+        $("uniUrlText").textContent = UNISTORE_URL;
+      }
+      $("ciaDirectLink").href = CIA_URL;
+      $("dsxDirectLink").href = DSX_URL;
+      $("qrUrlText").textContent = CIA_URL;
     }
-    $("ciaDirectLink").href = CIA_URL;
-    $("dsxDirectLink").href = DSX_URL;
-    $("qrUrlText").textContent = CIA_URL;
 
     // Show direct-to-SD button on Chromium/Edge browsers that support File System Access API
     if (typeof window.showDirectoryPicker === "function") {
@@ -495,6 +505,7 @@
       }
     });
 
+    global.installPackUI(() => currentDisc && currentFile);
     $("btnBuildZip").addEventListener("click", extractToZip);
     $("btnWriteSd").addEventListener("click", writeDirectlyToSd);
   });

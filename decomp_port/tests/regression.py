@@ -323,6 +323,21 @@ int main(void) {
     assert(!read_lba_user_data(10,buf));
     make_data("mods/a",3*2048);
     assert(read_lba_user_data(10,buf) && read_lba_user_data(12,buf));
+    assert(psx_language_pack()==0);
+    mkdir("language",0700);
+    f=fopen("language/disc_lba.txt","w");assert(f);
+    fputs("10\t2048\tlanguage/translated\n",f);
+    for(int i=1;i<247;i++)fprintf(f,"%d\t2048\tunused%d\n",10+i,i);
+    fclose(f);
+    make_data("language/translated",2047);
+    psx_cd_init_index(".");
+    assert(psx_language_pack()<0);
+    make_data("language/translated",2048);
+    psx_cd_init_index(".");
+    assert(psx_language_pack()==1 && read_lba_user_data(10,buf));
+    assert(!rename("language","disabled"));
+    psx_cd_init_index(".");
+    assert(psx_language_pack()==0 && read_lba_user_data(10,buf) && read_lba_user_data(12,buf));
 }
 ''')
 print('PASS disc index ordering, overlap, retry, truncation, partial sectors and mods')
@@ -683,3 +698,23 @@ if args.sd:
             assert re.search(b'\x9c'+re.escape(field)+b'.\xff\x9a'+re.escape(field),blocks[0],re.S)
             assert b'\x9b'+field not in blocks[0]
     print('PASS US script guards for 33 one-time finds, all 22 recipes and 60 upgrade price rows')
+
+run('''
+static ssize_t decode_utf8(uint32_t *cp,const uint8_t *p){ *cp=*p;return 1; }
+''' + (ROOT/'src/ui_language.h').read_text().replace('#pragma once','') + r'''
+int main(void){
+    ui_read_language("missing");
+    assert(!strcmp(ui_tr("Options"),"Options"));
+    FILE *fp=fopen("ui.tsv","wb");assert(fp);
+    fputs("Status\tEstado\r\nRoom %02d\tSala %02d\nOther %d\tOtra %s\n",fp);
+    fclose(fp);
+    ui_read_language("ui.tsv");
+    assert(ui_count==2 && !strcmp(ui_tr("Status"),"Estado"));
+    assert(!strcmp(ui_tr("Room %02d"),"Sala %02d"));
+    assert(!strcmp(ui_tr("Other %d"),"Other %d"));
+    assert(!ui_formats_match("%d", "%n"));
+    ui_read_language("missing");
+    assert(!ui_count);
+}
+''')
+print('PASS language selection, label fallback and format signatures')

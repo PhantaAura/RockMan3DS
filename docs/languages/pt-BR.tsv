@@ -1,0 +1,144 @@
+Status	Estado
+Map	Mapa
+Equip	Equipar
+Options	Opções
+Finds	Achados
+Current Objective	Objetivo atual
+Tutorial Ruins	Ruínas iniciais
+Escape the ruins	Fuja das ruínas
+Room %02u	Sala %02u
+Room %02d	Sala %02d
+Room %02d    Find %02d	Sala %02d    Achado %02d
+Search Room %02u for hidden items	Procure itens na sala %02u
+Explore %s	Explore %s
+Completion	Progresso
+Call Data	Chamar Data
+Data busy	Data ocupado
+Center	Centralizar
+LIFE	VIDA
+ENERGY	ENERGIA
+None	Nenhuma
+Infinite	Infinita
+Swap	Trocar
+Area	Área
+Overall	Geral
+Hidden finds	Itens ocultos
+Buster parts	Peças do Buster
+Special weapons	Armas especiais
+Materials	Materiais
+Gear and keys	Equipamento e chaves
+Side quests	Missões secundárias
+Donations	Doações
+Mini-games	Minijogos
+Max upgrades	Melhorias máximas
+Story	História
+Page 1 / 2	Página 1 / 2
+Page 2 / 2	Página 2 / 2
+Room finds in area	Achados na área
+Zenny caches	Zenny escondidos
+No tracked finds in this area	Sem registros nesta área
+No tracked finds	Sem registros
+No tracked finds here	Sem registros aqui
+All tracked finds collected	Todos os itens coletados
+All found	Tudo coletado
+%d of %d left	Restam %d de %d
+%d left in this area	Restam %d nesta área
+Room %02d    %d / %d found	Sala %02d    %d / %d achados
+Room %02d    %d left	Sala %02d    Restam %d
+Rooms	Salas
+My room	Minha sala
+Find %02d	Achado %02d
+You are here	Você está aqui
+Track	Rastrear
+Unpin	Desmarcar
+Locate	Localizar
+Found	Achado
+Hidden	Oculto
+Chest	Baú
+Box	Caixa
+Item %u	Item %u
+Next find	Próximo achado
+Items	Itens
+Key Items	Itens-chave
+Equipment	Equipamento
+Equipped	Equipado
+Buster Parts	Peças do Buster
+Special Weapon	Arma especial
+Special Weapons	Armas especiais
+Normal Arm	Braço normal
+Choose on the upper screen	Escolha na tela superior
+Area Map	Mapa da área
+Island Map	Mapa da ilha
+No map for this area	Sem mapa desta área
+Screen	Tela
+8-directional movement	Movimento em 8 direções
+Controls	Controles
+Display and text	Imagem e texto
+Update alerts	Avisos de atualização
+Updates	Atualizações
+Recent log	Registro recente
+Buttons	Botões
+Movement	Movimento
+Shoulders	Botões L e R
+Invert camera X	Inverter câmera X
+Gyro aim	Mira por giroscópio
+Gyro on	Giro ligado
+Gyro off	Giro desligado
+Lock: hold	Segure para mirar
+Lock: toggle	Alternar mira
+Text speed	Velocidade do texto
+Textures	Texturas
+Frame rate	Taxa de quadros
+FPS counter	Contador de FPS
+Bottom screen	Tela inferior
+Theme	Tema
+LIFE and ENERGY	VIDA e ENERGIA
+Animate background	Animar fundo
+Off	Não
+On	Sim
+On >	Sim >
+Off >	Não >
+Blue	Azul
+Dark	Escuro
+Dim	Atenuado
+Standard	Padrão
+Swap A/B	Trocar A/B
+Shooter	Tiro
+Camera	Câmera
+Classic	Clássico
+Strafe	Lateral
+Orbit	Girar
+Wide 400x240	Ampla 400x240
+Original 320x240	Original 320x240
+Normal	Normal
+Fast	Rápido
+Sharp	Nítidas
+Smooth	Suaves
+Report Bug	Relatar erro
+Export report	Exportar relatório
+View log	Ver registro
+Review before sharing. Local only.	Só local. Revise antes de compartilhar.
+Scan to open	Escaneie para abrir
+Enable alerts and check	Ativar avisos e buscar
+Turn alerts off	Desativar avisos
+Startup notification is off	Avisos iniciais desativados
+Checking...	Buscando...
+Installed   %s	Versão   %s
+Back	Voltar
+Close	Fechar
+Next	Próximo
+Prev	Anterior
+Previous	Anterior
+Earlier	Anteriores
+Return	Voltar
+More	Mais
+Dialogue	Diálogo
+Cutscene	Cena
+Skip	Pular
+Start	Iniciar
+Menu	Menu
+Left	Esquerda
+Right	Direita
+Up	Cima
+Down	Baixo
+Confirm	Confirmar

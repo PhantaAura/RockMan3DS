@@ -12,6 +12,14 @@ __attribute__((aligned(64))) uint8_t g_psx_scratchpad[1024];
 /* PS1 kernel ToT / TCB table mirror (0x00000000 .. 0x000003FF) */
 __attribute__((aligned(16))) uint8_t g_psx_kernel_tot[0x400];
 
+static uint8_t subtitle_ring[247];
+void psx_language_ring(int file){
+    if((unsigned)file<247 && subtitle_ring[file]){
+        uint32_t flag=1;
+        memcpy(g_psx_ram+0x987B0,&flag,sizeof(flag));
+    }
+}
+
 /* Saved original PS1 overlay function pointers from ROCK_NEO.EXE .data */
 static uint32_t g_orig_88fa8[31];     /* 0x80088FA8: per-stage room update */
 static uint32_t g_orig_scene_tbl[100];/* 0x80089024: Scene_func_tbl[100] */
@@ -565,6 +573,15 @@ bool psx_mem_load_rock_neo(const char *exe_path, PsxRelocStats *stats_out) {
     if (~crc != 0x9472DB0Eu) {
         psx_logf("ERR: unsupported ROCK_NEO code revision %08lX", (unsigned long)~crc);
         return false;
+    }
+    extern int psx_language_pack(void);
+    memset(subtitle_ring,0,sizeof(subtitle_ring));
+    if(psx_language_pack()>0){
+        for(unsigned i=0;i<247;i++){
+            uint8_t *msb=g_psx_ram+0x82CD0+12*i+3;
+            subtitle_ring[i]=*msb>>7;
+            *msb&=0x7f;
+        }
     }
     /* Snapshot the original PS1 overlay dispatch tables before relocating */
     memcpy(g_orig_88fa8,     g_psx_ram + 0x088FA8u, sizeof(g_orig_88fa8));
