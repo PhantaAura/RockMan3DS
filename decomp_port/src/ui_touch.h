@@ -3,7 +3,34 @@
 enum { STATUS, MAP, EQUIP, OPTIONS, REPORT };
 enum { HOME, CONTROLS, VIDEO, UPDATES, LOG_VIEW };
 enum { TITLE, MOVIE, PLAY, MENU, TALK, INVENTORY };
-static int touch_look;
+static int touch_look,find_open,find_room,find_page,find_stage,find_origin;
+static void browse_room(int dir){
+    if(finds.room_count<=0)return;
+    FindCount c=count_finds(&finds,Game_work.stage_no,find_room,Sce_flag);
+    if(dir>0 && (find_page+1)*4<c.room_total){find_page++;return;}
+    if(dir<0 && find_page>0){find_page--;return;}
+    find_room=(find_room+dir+finds.room_count)%finds.room_count;
+    c=count_finds(&finds,Game_work.stage_no,find_room,Sce_flag);
+    find_page=dir<0 && c.room_total?(c.room_total-1)/4:0;
+}
+static int next_room_with_finds(void){
+    for(int i=1;i<=finds.room_count;i++){
+        int r=(find_room+i)%finds.room_count;
+        if(count_finds(&finds,Game_work.stage_no,r,Sce_flag).left)return r;
+    }
+    return -1;
+}
+static void next_missing(void){
+    int r=next_room_with_finds();
+    if(r<0)return;
+    find_room=r;
+    int row=0;
+    for(int k=0;k<128;k++)if(finds.rooms[k]&(1u<<r)){
+        if(!(Sce_flag[(0x400+k)>>3]&(128>>(k&7))))break;
+        row++;
+    }
+    find_page=row/4;
+}
 static int tab,page,map_page,request,request_age,origin=-1,pressed=-1;
 static int start_x,start_y,last_x,last_y,drag,ticks;
 extern int psx_mc_take_notice(void);
@@ -47,7 +74,14 @@ static int hit(int x,int y,int mode){
         if(y>=100 && x>=191)return 53;
         return 50+(y-10)/45;
     }
+    if(find_open){
+        if(y<40 && x>=240)return 68;
+        if(y>=195)return x<141?69:x<240?70:71;
+        if(y>=40 && y<82 && x>=225)return 72;
+        return 61;
+    }
     if(y<30)return -1;
+    if(progress.total && y>=95 && y<127)return 67;
     if(y<65 && x>=69 && Player_work[0].tbl_sel && Player_work[0].unk44E>0)return 60;
     if(y<196)return 61;
     return x<194?65:x>=200?66:-1;
@@ -89,6 +123,10 @@ static void option_press(int row){
 static uint16_t touch_event(int held,int down,int up,int x,int y){
     int mode=current_ui_mode();
     static int tap_wait;
+    if(find_open && (mode!=PLAY || tab!=STATUS || find_stage!=Game_work.stage_no ||
+                     find_origin!=Game_work.area_no || !progress.total)){
+        find_open=0;pressed=origin=-1;tap_wait=0;
+    }
     if(tap_wait>0)--tap_wait;
     if(mode!=PLAY || tab!=STATUS)tap_wait=0;
     if(request && Game_work.routine_0!=4 && (++request_age>3 || mode!=PLAY))request=0;
@@ -101,7 +139,7 @@ static uint16_t touch_event(int held,int down,int up,int x,int y){
     if(held){
         ++ticks;
         if(abs(x-start_x)+abs(y-start_y)>=8 || hit(x,y,mode)!=pressed)drag=1;
-        if(drag && (pressed==61 || pressed==60)){
+        if(drag && (pressed==61 || pressed==60 || (pressed>=67 && pressed<=72))){
             g_3ds_touch_cam_dx+=x-last_x;
             g_3ds_touch_cam_dy+=y-last_y;
         }
@@ -128,7 +166,7 @@ static uint16_t touch_event(int held,int down,int up,int x,int y){
     if(b==99){g_3ds_ui_theme=0;psx_settings_save();return 0;}
     if(b<=5){
         if((b==2||b==3)&&mode!=PLAY)return 0;
-        tab=b-1;page=HOME;map_page=0;export_result=0;
+        find_open=0;tab=b-1;page=HOME;map_page=0;export_result=0;
     }else if(b<=15)option_press(b-11);
     else if(b==20)export_result=export_report()?1:-1;
     else if(b==21){tab=OPTIONS;page=LOG_VIEW;}
@@ -148,6 +186,15 @@ static uint16_t touch_event(int held,int down,int up,int x,int y){
     else if(b==64){g_3ds_lockon_toggle^=1;g_3ds_lockon_latched=0;psx_settings_save();}
     else if(b==65 && psx_can_save_now())g_3ds_data_save_req=1;
     else if(b==66)g_ui_center=1;
+    else if(b==67 && progress.total){
+        find_open=1;
+        find_stage=Game_work.stage_no;
+        find_origin=find_room=Game_work.area_no;
+        find_page=0;
+    }else if(b==68)find_open=0;
+    else if(b==69 || b==71)browse_room(b==69?-1:1);
+    else if(b==70)next_missing();
+    else if(b==72){find_room=Game_work.area_no;find_page=0;}
     return 0;
 }
 

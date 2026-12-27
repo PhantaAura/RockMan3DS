@@ -368,7 +368,11 @@ print('PASS texture pressure recovery, 128 pinned slots and safe exhaustion')
 
 # Exercise the same gesture recognizer used by the 3DS poll loop.
 run('''
-struct { int routine_0,routine_1,stage_no,sce_no; } Game_work={3,2};
+struct { int routine_0,routine_1,stage_no,sce_no,area_no; } Game_work={3,2};
+uint8_t Sce_flag[256];
+''' + (ROOT/'src/ui_finds.h').read_text().replace('#pragma once','') + '''
+FindIndex finds;
+FindCount progress;
 struct { int unk00; } Scene_work;
 struct { int tbl_sel,unk44E; } Player_work[1];
 struct { int active_0; } D_80098910;
@@ -391,6 +395,12 @@ int tap(int x,int y){
     return poll(0,0,1,0,0);
 }
 int main(void){
+    finds.room_count=5;finds.rooms[64]=1u<<2;
+    progress=count_finds(&finds,0,0,Sce_flag);
+    tap(180,110);assert(find_open && find_room==0);
+    tap(180,207);assert(find_room==2);
+    tap(270,55);assert(find_room==0);
+    tap(260,21);assert(!find_open);
     poll(1,1,0,143,150);
     poll(1,0,0,250,215);
     assert(!poll(0,0,1,0,0) && g_3ds_touch_cam_dx==107 && !g_ui_center);
@@ -460,7 +470,10 @@ print('PASS interpolated HUD uses the current PS1 page and restores the display 
 run((ROOT/'src/ui_finds.h').read_text().replace('#pragma once','')+'''
 int main(void){
     uint8_t flags[256]={0};
-    FindIndex idx={0};
+    FindIndex idx={.room_count=3};
+    char text[48];
+    uint8_t label[]={0x15,0x30,0xa0,4,0,0x2a,0x45,0x91};
+    assert(find_text(text,label,sizeof(label))==5 && !strcmp(text,"Aa Uu"));
     idx.rooms[64]=(1u<<1)|(1u<<2);
     idx.rooms[65]=1u<<2;idx.money[65]=1;
     FindCount c=count_finds(&idx,0,1,flags);
@@ -493,7 +506,11 @@ if args.sd:
             index_finds(&idx,stage,data,h[1]);
             FindCount c=count_finds(&idx,stage,2,flags);
             assert(idx.stage==stage && c.total>0);
-            if(stage==0)assert(c.total==2 && c.left==2 && c.item_total==1);
+            if(stage==0){
+                assert(c.total==2 && c.left==2 && c.item_total==1);
+                assert(idx.value[64]==13 && !idx.money[64]);
+                assert(idx.value[65]==560 && idx.money[65]);
+            }
             if(stage==4)assert(c.total==4);
             if(stage==5)assert(c.total==5);
             memset(data+find_layouts[i].spawns,255,4);

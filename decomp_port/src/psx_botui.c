@@ -462,27 +462,14 @@ static void draw_text(float x,float y,float scale,const char *s,uint8_t r,uint8_
     draw_text_raw(x,y,scale,s,r,g,b,255);
 }
 
-static const char *stage_display_name(uint8_t st) {
-    switch (st) {
-        case 0:  return "Tutorial Ruins";
-        case 1:  return "Flutter Sky";
-        case 2:  return "Apple Market";
-        case 3:  return "Kattelox Town";
-        case 4:  return "Downtown";
-        case 5:  return "City Hall";
-        case 6:  return "Cardon Forest";
-        case 7:  return "Demo Sequence";
-        case 8:  return "Flutter Cabin";
-        case 9:  return "Support Car";
-        case 10: return "Old City";
-        case 11: return "Uptown";
-        case 12: return "Boat House";
-        case 13: return "Lake Jynne";
-        default: return "Kattelox Island";
-    }
-}
-
 #include "ui_finds.h"
+static const char *stage_display_name(uint8_t stage){
+    static char name[48];
+    if(!stage)return "Tutorial Ruins";
+    if(stage<31 && find_text(name,D_8008CE94[stage],13) && strncmp(name,"STAGE",5))return name;
+    snprintf(name,sizeof(name),"Stage %02X",stage);
+    return name;
+}
 static FindIndex finds;
 static FindCount progress;
 void psx_ui_index_finds(int stage,const uint8_t *data,uint32_t size){
@@ -504,7 +491,7 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
     PL_WORK *pl=Player_work;
     int w=pl->weapon_right_no;
     progress=count_finds(&finds,Game_work.stage_no,Game_work.area_no,Sce_flag);
-    int key[]={progress.found,progress.total,progress.left,mode,tab,page,pressed,map_page,touch_look,export_result,save_status,progress.items,progress.item_total,progress.room_total,
+    int key[]={find_open,find_room,find_page,progress.found,progress.total,progress.left,mode,tab,page,pressed,map_page,touch_look,export_result,save_status,progress.items,progress.item_total,progress.room_total,
         Game_work.stage_no,Game_work.area_no,Game_work.sce_no,Game_work.money,Game_work.unk07C,
         w,pl->tbl_sel,pl->unk44E,
         g_3ds_lockon_latched,psx_can_save_now(),g_3ds_show_fps?g_3ds_fps_x10:0,

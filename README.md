@@ -29,7 +29,7 @@ A native ARM32 Nintendo 3DS / Old 3DS XL port of *Mega Man Legends* (PlayStation
 - **Real 24-Channel 3DS `ndsp` Audio:** PS1 4-bit SPU ADPCM VAB/VAG SFX, 14-channel `.SEQ`/`.SEP` MIDI BGM synth, and a dedicated async background thread with 64 KB sequential reads & 8-slot ring buffer for crisp CD-XA voice acting & stereo music.
 - **Touchscreen** — Status, Map, Equip, Options and Report Bug run at 320×240. The player’s local disc files supply the portrait, item icons, weapon previews and maps.
   - Swipe across the area progress panel to look around. Double tap for first person or hold still to lock on. Lock mode is in Options → Controls.
-  - **Found in this area** counts persistent items and Zenny caches in supported stage spawn tables. A shared reward counts once. Room counts follow the game's area number. Scripted rewards, repeatable drops and quest completion are outside this count.
+  - **Found in this area** counts persistent items and Zenny caches in supported stage spawn tables. A shared reward counts once. Tap the heading to browse room numbers and the names and amounts of tracked rewards. **Next find** jumps to an uncollected entry in room-number order. **My room** returns to the current room. Browsing does not move the player. Room numbers use the game's area IDs, beginning at 00. Scripted rewards, repeatable drops and quest completion are outside this count.
   - The life and weapon gauges remain on the upper screen. Adjust an option by tapping anywhere on its row. Arrows open submenus.
   - Report Bug saves a text file locally. Scan the QR code to open GitHub Issues and review what to share. Update alerts are optional and read release information only.
 - **3DS Quality-of-Life Features**

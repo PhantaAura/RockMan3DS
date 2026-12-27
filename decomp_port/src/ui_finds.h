@@ -24,7 +24,7 @@ static const FindLayout find_layouts[]={
     {0x1a,17,0x2e0e0,0x2d648,0x0c96c,0},
     {0x1d, 6,0x14798,0x140a4,0x12fd0,0}
 };
-typedef struct { int stage; uint32_t rooms[128]; uint8_t money[128]; } FindIndex;
+typedef struct { int stage,room_count; uint32_t rooms[128],value[128]; uint8_t money[128],source[128]; } FindIndex;
 typedef struct { int found,total,left,room_total,items,item_total; } FindCount;
 
 static uint32_t find_offset(const uint8_t *data,uint32_t size,uint32_t off){
@@ -57,16 +57,20 @@ static void index_finds(FindIndex *idx,int stage,const uint8_t *data,uint32_t si
             if(!l->secondary)fn=fn?find_offset(data,size,fn):0;
             if(!fn || (fn!=l->primary && fn!=l->secondary))return;
             idx->rooms[e[8]]|=1u<<room;
-            idx->money[e[8]]=(e[9]&0x80)!=0;
+            int id=e[8];
+            idx->money[id]=(e[9]&0x80)!=0;
+            idx->value[id]=idx->money[id]?(((e[9]&127)*256u+e[10])*10u):e[10];
+            idx->source[id]=e[1]==0x20?0:e[2]==25?1:2;
         }
     }
+    idx->room_count=l->rooms;
     idx->stage=stage;
 }
 
 /* The save owns progress. One reward can have spawns in multiple rooms. */
 static FindCount count_finds(const FindIndex *idx,int stage,int room,const uint8_t *flags){
     FindCount count={0};
-    if(idx->stage!=stage || (unsigned)room>=32)return count;
+    if(idx->stage!=stage || (unsigned)room>=(unsigned)idx->room_count || (unsigned)room>=32)return count;
     for(unsigned i=0;i<128;i++)if(idx->rooms[i]){
         count.total++;
         int taken=(flags[(0x400+i)>>3] & (128u>>(i&7)))!=0;
@@ -81,4 +85,27 @@ static FindCount count_finds(const FindIndex *idx,int stage,int room,const uint8
         }
     }
     return count;
+}
+
+/* US Moji character encoding. Fixed-length save labels use 4F for
+ * padding. The item message table uses an A0 horizontal space command. */
+static int find_text(char *out,const uint8_t *src,int n){
+    int len=0;
+    for(int i=0;i<n && len<40;i++){
+        int c=src[i];
+        if(c==0x91)break;
+        if(c>=0x15 && c<=0x2f && c!=0x29)c='A'+c-0x15-(c>0x29);
+        else if(c>=0x30 && c<=0x4a && c!=0x3e)c='a'+c-0x30-(c>0x3e);
+        else if(c<10)c+='0';
+        else if(c==0x4f)c=' ';
+        else if(c==0x52)c='-';
+        else if(c==12)c=39;
+        else if(c==0xa0 && i+2<n){c=' ';i+=2;}
+        else if(c==0x80 || c==0x81)c=c==0x80?'1':'2';
+        else return 0;
+        out[len++]=(char)c;
+    }
+    while(len && out[len-1]==' ')len--;
+    out[len]=0;
+    return len;
 }

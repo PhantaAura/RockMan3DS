@@ -236,17 +236,24 @@ static void map_view(void){
 static void finds_view(void){
     char s[64];
     draw_rect(69,96,242,96,17,29,58,196);
-    label(77,98,168,.51f,"Found in this area",WHITE,0);
+    if(progress.total){
+        panel(69,95,242,30,pressed==67);
+        for(int j=0;j<6;j++){
+            box(294+j,103+j,3,2,WHITE);
+            box(294+j,113-j,3,2,WHITE);
+        }
+    }
+    label(77,99,151,.50f,"Found in this area",WHITE,0);
     if(!progress.total){
         label(78,131,224,.47f,"No tracking data here",SILVER,1);
         return;
     }
     snprintf(s,sizeof(s),"%d / %d",progress.found,progress.total);
-    label(246,98,59,.51f,s,MINT,1);
-    box(77,119,226,6,STEEL);
-    if(progress.found)box(77,119,226*progress.found/progress.total,6,MINT);
+    label(227,99,60,.51f,s,WHITE,1);
+    box(77,127,226,4,STEEL);
+    if(progress.found)box(77,127,226*progress.found/progress.total,4,MINT);
     for(int i=0;i<2;i++){
-        int y=128+i*19;
+        int y=132+i*17;
         int total=i?progress.total-progress.item_total:progress.item_total;
         int found=i?progress.found-progress.items:progress.items;
         label(79,y,97,.46f,i?"Zenny caches":"Items",WHITE,0);
@@ -261,11 +268,67 @@ static void finds_view(void){
         label(257,y,46,.46f,s,WHITE,1);
     }
     box(78,168,224,1,STEEL);
-    if(progress.room_total)snprintf(s,sizeof(s),"This room: %d of %d left",progress.left,progress.room_total);
-    else strcpy(s,"This room: none to collect");
+    if(progress.room_total)snprintf(s,sizeof(s),"Room %02u    %d of %d left",Game_work.area_no,progress.left,progress.room_total);
+    else snprintf(s,sizeof(s),"Room %02u    No tracked finds",Game_work.area_no);
     label(75,171,230,.46f,s,progress.left?WHITE:SILVER,1);
 }
+/* Resolve item text just as the original pickup dialogue does. Accept
+ * either a relocated RAM pointer or its original PS1 address. */
+static void reward_name(int k,char out[48]){
+    uint32_t v=finds.value[k];
+    if(finds.money[k]){snprintf(out,48,"%lu Zenny",(unsigned long)v);return;}
+    if(v<128){
+        uintptr_t p=(uintptr_t)D_8008CBA4[v],base=(uintptr_t)g_psx_ram;
+        if(p>=0x80000000u && p<0x80200000u)p=base+(p&0x1fffff);
+        if(p>=base && p-base<=sizeof(g_psx_ram)-48 && find_text(out,(const uint8_t*)p,48))return;
+    }
+    snprintf(out,48,"Item %u",(unsigned)v);
+}
+static void room_view(void){
+    char s[64];
+    int here=find_room==Game_work.area_no;
+    FindCount c=count_finds(&finds,Game_work.stage_no,find_room,Sce_flag);
+    label(68,7,167,.56f,stage_display_name(Game_work.stage_no),WHITE,0);
+    button(243,4,72,33,"Back",68);
+    snprintf(s,sizeof(s),"Room %02d    %d / %d found",find_room,c.room_total-c.left,c.room_total);
+    if(!c.room_total)snprintf(s,sizeof(s),"Room %02d",find_room);
+    label(69,46,156,.47f,s,WHITE,0);
+    if(here)label(227,46,85,.45f,"You are here",MINT,1);
+    else button(228,41,87,32,"My room",72);
+    int n=0;
+    for(int i=0;i<128;i++)if(finds.rooms[i]&(1u<<find_room)){
+        int row=n++-find_page*4;
+        if(row<0 || row>=4)continue;
+        int y=78+row*28;
+        int taken=Sce_flag[(0x400+i)>>3]&(128>>(i&7));
+        static const char *sources[]={"Hidden","Chest","Box"};
+        char reward[48];
+        reward_name(i,reward);
+        draw_rect(68,y,245,26,17,29,58,191);
+        label(73,y+5,47,.40f,sources[finds.source[i]],SILVER,0);
+        label(124,y+4,135,.47f,reward,finds.money[i]?GOLD:WHITE,0);
+        label(261,y+5,49,.42f,taken?"Found":"Missing",taken?MINT:WHITE,1);
+    }
+    if(!c.room_total){
+        draw_rect(68,80,245,104,17,29,58,172);
+        label(76,90,228,.49f,"No tracked finds here",WHITE,1);
+        int next=next_room_with_finds();
+        if(next>=0){
+            FindCount other=count_finds(&finds,Game_work.stage_no,next,Sce_flag);
+            snprintf(s,sizeof(s),"Room %02d    %d left",next,other.left);
+            label(76,121,228,.53f,s,MINT,1);
+            snprintf(s,sizeof(s),"%d left in this area",progress.total-progress.found);
+        }else strcpy(s,"All tracked finds collected");
+        label(76,151,228,.45f,s,SILVER,1);
+    }
+    button(66,196,70,39,find_page?"Earlier":"Prev",69);
+    if(progress.total>progress.found)button(141,196,96,39,"Next find",70);
+    else label(141,205,96,.49f,"All found",MINT,1);
+    button(242,196,73,39,(find_page+1)*4<c.room_total?"More":"Next",71);
+}
 static void status_view(void){
+    if(find_open){room_view();return;}
+
     PL_WORK *pl=Player_work;
     char s[80];
     int w=pl->weapon_right_no;
