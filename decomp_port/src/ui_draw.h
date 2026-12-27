@@ -72,8 +72,8 @@ static void rail(void){
     }
 }
 static void options_view(void){
-    static const char *title[]={"Options","Controls","Display and text","Bottom screen","Updates","Recent log"};
-    static const char *rows[][5]={{"Screen","8-directional movement","Controls","Display and text","Update alerts"},
+    static const char *title[]={"Options","Controls","Display and text","Bottom screen","Software Updates","Recent log"};
+    static const char *rows[][5]={{"Screen","8-directional movement","Controls","Display and text","Software Updates"},
         {"Buttons","Movement","Shoulders","Invert camera X","Gyro aim"},
         {"Text speed","Textures","Frame rate","FPS counter","Bottom screen"},
         {"Theme","LIFE and ENERGY","Animate background"}};
@@ -90,27 +90,50 @@ static void options_view(void){
         return;
     }
     if(page==UPDATES){
-        char s[96];
-        int rev=checking?0:remote_revision;
+        char s[128];
         snprintf(s,sizeof(s),ui_tr("Installed   %s"),UI_VERSION);
-        label(68,40,240,.48f,s,SILVER,0);
-        if(rev>0)snprintf(s,sizeof(s),rev>UI_REVISION?"Update available   rev %d":"Latest release   rev %d",rev);
-        else snprintf(s,sizeof(s),"%s",checking?"Checking...":rev<0?"Offline  /  check unavailable":"Startup notification is off");
-        label(68,62,240,.46f,s,WHITE,0);
-        const char *text=rev>0 && *change_note?change_note:"New touch menus, live maps, equipment controls and local bug reports. Alerts read the public release feed only.";
-        for(int i=0;i<6 && *text;i++){
+        label(69,39,240,.46f,s,SILVER,0);
+        if(latest.revision)snprintf(s,sizeof(s),ui_tr("Latest   %s r%u"),latest.tag,latest.revision);
+        else strcpy(s,checking?"Checking...":update_result==UPDATE_OFFLINE?"Offline  /  check unavailable":"Check for updates");
+        label(69,59,240,.47f,s,update_available()?GOLD:WHITE,0);
+        draw_rect(67,82,246,58,17,29,58,211);
+        const char *text=latest.revision?latest.notes:ui_tr("Check for release notes. Downloads always require confirmation.");
+        if(confirm_download)text=ui_tr("Save a verified copy to the updates folder? Nothing will be installed.");
+        for(int i=0;i<3 && *text;i++){
             int len=0,space=0;
-            while(text[len] && len<48){
+            while(len<60 && text[len]){
                 if(text[len]==' ')space=len;
                 s[len]=text[len];s[len+1]=0;
-                if(measure_text(.39f,s)>240)break;
+                if(measure_text(.43f,s)>232)break;
                 len++;
             }
             if(text[len]&&space)len=space;
             memcpy(s,text,len);s[len]=0;
-            label(68,87+16*i,242,.39f,s,WHITE,0);text+=len;if(*text==' ')text++;
+            label(74,85+17*i,232,.37f,s,WHITE,0);
+            text+=len;if(*text==' ')text++;
         }
-        button(65,193,250,40,notify_updates?"Turn alerts off":"Enable alerts and check",11);
+        if(confirm_download){
+            package_name(s,sizeof(s),&latest,envIsHomebrew());
+            label(68,154,244,.46f,s,GOLD,1);
+            button(66,193,117,40,"Cancel",93);
+            button(191,193,122,40,"Confirm",94);
+            return;
+        }
+        if(update_available()){
+            const char *action=update_result==UPDATE_FAILED?"Retry download":
+                update_result==UPDATE_STORAGE?"Check SD / Retry":
+                update_result==UPDATE_MISMATCH?"Check failed / Retry":
+                update_result==UPDATE_EXISTS?"File already exists":"Download";
+            if(update_result==UPDATE_EXISTS)label(68,156,244,.46f,action,GOLD,1);
+            else button(66,146,247,40,action,92);
+        }else{
+            const char *state=checking?(download_job?"Downloading...":"Checking..."):
+                update_result==UPDATE_SAVED?"Saved in /3ds/RockMan3DS/updates/":
+                latest.revision?"Up to date":"";
+            label(68,155,244,.43f,state,MINT,1);
+        }
+        button(66,193,117,40,notify_updates?"Alerts on":"Alerts off",90);
+        if(!checking)button(191,193,122,40,"Check now",91);
         return;
     }
     int y=36;
@@ -160,6 +183,13 @@ static void report_view(void){
         if(issue_qr[y][x]=='1')box(202+x*3,53+y*3,3,3,0);
     button(65,195,127,40,"Export report",20);button(196,195,119,40,"View log",21);
 }
+/* Both pointers can change during a room load. Resolve the raw PS1
+ * address and reject any range outside its backing storage. */
+static const uint8_t *map_range(uintptr_t p,uintptr_t base,size_t size,size_t bytes){
+    if(p>=0x80000000u && p<0x80200000u)p=(uintptr_t)g_psx_ram+(p&0x1fffff);
+    if(!bytes || bytes>size || p<base || p-base>size-bytes)return NULL;
+    return (const uint8_t*)p;
+}
 static void map_view(void){
     int local=(D_80098004&2)!=0;
     int stage=Game_work.stage_no,area=Game_work.area_no,scenario=Game_work.sce_no>=9;
@@ -173,14 +203,14 @@ static void map_view(void){
         if((unsigned)D_80098794<64){
             AREA_ENT *e=&D_8008D19C[D_80098794];
             int w=e->width,h=e->height;
-            uintptr_t cells=(uint32_t)D_8009878C,base=(uintptr_t)g_psx_ram;
-            if(cells>=0x80000000u && cells<0x80200000u)cells=base+(cells&0x1fffff);
+            const uint8_t *cells=map_range((uint32_t)D_8009878C,(uintptr_t)g_psx_ram,sizeof(g_psx_ram),w*h);
+            const uint8_t *hidden=map_range((uintptr_t)D_8009882C,(uintptr_t)D_800BC9B8,sizeof(D_800BC9B8),(w*h+7)/8);
             if(w && h && w*h<=3000 && e->stage_no==stage && e->area_no==area &&
-               cells>=base && cells-base<=sizeof(g_psx_ram)-w*h && D_8009882C){
+               cells && hidden && e->hidden_4==D_8009882C){
                 /* Fit only discovered cells. Never expose hidden room boundaries. */
                 int left=w,right=-1,bottom=h,top=-1;
                 for(int j=0;j<h;j++)for(int i=0;i<w;i++){
-                    if(D_8009882C[(j*w+i)>>3]&(128>>(i&7)))continue;
+                    if(hidden[(j*w+i)>>3]&(128>>(i&7)))continue;
                     if(i<left)left=i;
                     if(i>right)right=i;
                     if(j<bottom)bottom=j;
@@ -191,8 +221,8 @@ static void map_view(void){
                 float ox=190-scale*(left+right+1)/2,oy=111+scale*(bottom+top+1)/2;
                 for(int j=0;j<h;j++)for(int i=0;i<w;i++){
                     int k=j*w+i;
-                    if(D_8009882C[k>>3]&(128>>(i&7)))continue;
-                    int tile=((uint8_t*)cells)[k];
+                    if(hidden[k>>3]&(128>>(i&7)))continue;
+                    int tile=cells[k];
                     if(tile>19)tile=0;
                     int u=tile%10;
                     if(u<2)u=1-u;
@@ -204,11 +234,11 @@ static void map_view(void){
         }
     }else if(stage>=3 && stage!=26 && !Game_work.unk083){
         int index=map_page-local+scenario*2;
-        if(index!=map_asset){
+        if(index!=map_asset && map_asset!=-2-index){
             static const char *names[]={"MAP_A1","MAP_A2","MAP_B1","MAP_B2","MAP_B3"};
             UiTim *tmp=malloc(sizeof(*tmp));
             if(tmp && art_read(tmp,names[index],0,1) && art_upload(WORLD,tmp,NULL))map_asset=index;
-            else map_asset=-2;
+            else map_asset=-2-index;
             free(tmp);
         }
         if(map_asset==index){
@@ -218,7 +248,7 @@ static void map_view(void){
             if(stage==15)id=6;
             if(stage==19)id=10;
             if(stage==28)id=8;
-            if(stage!=23 && stage!=29 && id<31){
+            if(stage!=23 && stage!=29 && (unsigned)id<31){
                 px=102+map_cursor_pos[id].vx*176/256;
                 py=28+map_cursor_pos[id].vy*165/240;
             }
@@ -301,10 +331,17 @@ static void finds_view(void){
     for(int i=0;i<FIND_TYPES;i++){
         int y=70+i*23;
         int total=progress.available[i],found=progress.collected[i];
+        if(total>found){
+            draw_rect(71,y,239,21,38,78,140,pressed==80+i?245:112);
+            for(int j=0;j<4;j++){
+                box(298+j,y+6+j,2,2,MINT);
+                box(298+j,y+13-j,2,2,MINT);
+            }
+        }
         find_icon(i,76,y);
         label(103,y+1,140,.48f,find_labels[i],total?WHITE:SILVER,0);
         snprintf(s,sizeof(s),"%d / %d",found,total);
-        label(245,y+1,58,.48f,s,!total?SILVER:found==total?MINT:WHITE,1);
+        label(238,y+1,54,.48f,s,!total?SILVER:found==total?MINT:WHITE,1);
     }
     button(68,193,117,41,"Rooms",67);
     if(progress.total>progress.found)button(192,193,121,41,"Next find",75);

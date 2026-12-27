@@ -1,4 +1,4 @@
-# Optional language packs · r11-ui.7 preview
+# Optional language packs · v1.5.0
 
 ## Install
 

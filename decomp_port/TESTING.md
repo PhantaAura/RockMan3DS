@@ -33,3 +33,11 @@ Use a staging directory and keep original cards and saves. The tool verifies all
 ## Hardware comparison still needed
 
 On a New 3DS, keep the same save, region, language, display settings, audio edition and camera route. Capture the Tutorial Ruins HUD, options, cutscene skip and first hallway message with adaptive 60 FPS on. Repeat once with 60 FPS off, then restore the original setting. Record the build ID and keep boot.log from both runs. Compare the same scene on Old 3DS at 30 FPS. Measure loading separately from gameplay. Check HOME and sleep during a line, backlight restoration, original PS1 timing, long sessions and subsequent stage transitions. Use disposable saves for interruption tests.
+
+## Preparing v1.5.0 and later updates
+
+Build with both `--cia` and `--release-artwork`. A successful pair produces a local `release.json` receipt after the packaged title ID, banner, logo and both icons pass validation. Keep the receipt with the exact two files. Test both formats before publication. Back up the whole saves directory first.
+
+Each published update needs a new tag and an increasing revision. Keep old tags and binaries. Publish versioned copies such as `RockMan3DS-v1.5.0-r12.cia` and `RockMan3DS-v1.5.0-r12.3dsx` alongside the normal filenames required by UniStore. Verify the public file sizes and SHA-256 values against the receipt. Only then add a record at the top of docs/releases.js, refresh the stable version in docs/index.html, and update the UniStore feed and docs/update.txt together. The four manifest lines give the project, tag and revision, CIA byte count and digest, 3DSX byte count and digest, then a short release note. Keep the note brief enough for the bottom screen.
+
+In Options → Software Updates, exercise Check now, unavailable network, newer version, Cancel, Back and Confirm. Confirm should only stage the matching package under `sdmc:/3ds/RockMan3DS/updates/`. Check the hash independently. Test interrupted downloads, insufficient space, repeated downloads, HOME, sleep, resume and exit on hardware. Leaving the Updates screen must never confirm a pending offer. No package should be installed automatically.

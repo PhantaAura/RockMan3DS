@@ -200,6 +200,9 @@ def main():
     ap.add_argument("--release-artwork", type=Path,
                     help="Use verified original packaged icon and banner files from this directory")
     args = ap.parse_args()
+    if args.release_artwork and args.cia:
+        receipt = Path(args.out_dir) / 'release.json'
+        receipt.unlink(missing_ok=True)
     artwork = {}
     if args.release_artwork:
         for name, digest in {
@@ -490,6 +493,19 @@ def main():
             "-icon", smdh_path,
             "-banner", banner_bin,
         ], "makerom")
+        if args.release_artwork:
+            from datetime import datetime, timezone
+            import json
+            sys.path.insert(0, str(Path(port_dir) / 'tests'))
+            from check_artwork import verify_release
+            verify_release(Path(args.out_dir))
+            version = re.search(r'#define UI_VERSION "([^"]+)"',
+                                (Path(port_dir) / 'src/psx_botui.h').read_text()).group(1)
+            hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                      for p in map(Path, (cia_path, dsx_path))}
+            receipt.write_text(json.dumps(dict(version=version, built_utc=datetime.now(timezone.utc).isoformat(),
+                                               sha256=hashes), indent=2) + '\n')
+            print("PASS packaged title ID, icon, banner, logo and 3DSX SMDH")
         print(f"SUCCESS: built {cia_path} ({os.path.getsize(cia_path)} bytes)")
 
 

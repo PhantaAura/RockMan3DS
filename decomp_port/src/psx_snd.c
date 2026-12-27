@@ -9,6 +9,7 @@
  *      acting (18.9 kHz mono) and streamed music (37.8 kHz stereo).
  */
 #include <3ds.h>
+#include <errno.h>
 #include "psx_mem.h"
 #include "psyq/libsnd.h"
 #include "psyq/libspu.h"
@@ -862,8 +863,9 @@ int psx_xa_start(const char *path, int32_t base_lba, int32_t start_lba, int32_t 
     if (!g_ndsp_ready || !g_xa_pcm_ring || !path || sectors <= 0) return 0;
     FILE *f = fopen(path, "rb");
     if (!f) {
+        int missing = errno == ENOENT;
         psx_logf("WARN: XA open failed: %s (using real-time silent fallback)", path);
-        return 0;
+        return missing ? -ENOENT : 0;
     }
     if (fseek(f, 0, SEEK_END) == 0) {
         long fbytes = ftell(f);

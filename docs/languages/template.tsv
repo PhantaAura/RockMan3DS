@@ -142,3 +142,20 @@ Right	Right
 Up	Up
 Down	Down
 Confirm	Confirm
+Software Updates	Software Updates
+Latest   %s r%u	Latest   %s r%u
+Check for updates	Check for updates
+Check for release notes. Downloads always require confirmation.	Check for release notes. Downloads always require confirmation.
+Save a verified copy to the updates folder? Nothing will be installed.	Save a verified copy to the updates folder? Nothing will be installed.
+Cancel	Cancel
+Retry download	Retry download
+Check SD / Retry	Check SD / Retry
+Check failed / Retry	Check failed / Retry
+File already exists	File already exists
+Download	Download
+Downloading...	Downloading...
+Saved in /3ds/RockMan3DS/updates/	Saved in /3ds/RockMan3DS/updates/
+Up to date	Up to date
+Alerts on	Alerts on
+Alerts off	Alerts off
+Check now	Check now

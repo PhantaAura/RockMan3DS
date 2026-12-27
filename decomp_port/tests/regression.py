@@ -506,6 +506,13 @@ int Moji_flag,D_80098004,g_3ds_ui_theme,g_3ds_is_n3ds,g_3ds_widescreen,
     g_3ds_60fps,g_3ds_show_fps,notify_updates,bottom_motion=1,bottom_gauges=1,g_3ds_touch_cam_dx,g_3ds_touch_cam_dy,
     g_3ds_lockon_toggle,g_3ds_lockon_latched,export_result,
     g_3ds_swap_arm_req,g_3ds_data_save_req,g_ui_center;
+enum {UPDATE_EXISTS=5};
+int checking,confirm_download,update_result,available,downloads,checks;
+int update_available(void){return available && !checking;}
+void start_update(int download){
+    if(download){assert(confirm_download);downloads++;confirm_download=0;}
+    else checks++;
+}
 void check_updates(void){}
 void psx_settings_save(void){}
 int export_report(void){return 1;}
@@ -520,6 +527,9 @@ int main(void){
     finds.room_count=5;finds.rooms[64]=1u<<2;
     progress=count_finds(&finds,0,0,Sce_flag);
     tap(25,211);assert(tab==FINDS && !find_open);
+    tap(150,80);assert(find_open && find_room==2 && find_page==0);
+    tap(260,21);assert(!find_open);
+    tap(150,106);assert(!find_open);
     tap(265,18);assert(world_view);
     tap(110,211);assert(!find_open);
     tap(245,217);assert(world_view==2);
@@ -542,6 +552,11 @@ int main(void){
     for(int i=0;i<FIND_TYPES;i++){
         assert(counts.available[i]==1 && counts.collected[i]==(i==FIND_PART));
     }
+    int target_page=-1;
+    assert(category_target(&mixed,0,0,FIND_PART,Sce_flag,&target_page)==-1);
+    assert(category_target(&mixed,0,0,FIND_ZENNY,Sce_flag,&target_page)==0 && target_page==1);
+    mixed.room_count=0;
+    assert(category_target(&mixed,0,0,FIND_ZENNY,Sce_flag,&target_page)==-1);
     Sce_flag[0x440/8]=0;
     tap(25,160);tap(177,19);assert(tab==REPORT && psx_ui_modal());
     tap(262,18);assert(tab==OPTIONS);tap(260,19);assert(tab==STATUS);
@@ -591,6 +606,15 @@ int main(void){
     tap(260,95);tap(98,135);
     assert(bottom_gauges && bottom_motion && !g_3ds_60fps);
     tap(120,55);assert(g_3ds_ui_theme==1);
+    tab=OPTIONS;page=HOME;
+    tap(170,214);assert(page==UPDATES);
+    tap(250,210);assert(checks==1 && !downloads);
+    tap(165,162);assert(!confirm_download);
+    available=1;tap(165,162);assert(confirm_download && !downloads);
+    tap(130,210);assert(!confirm_download && !downloads);
+    tap(165,162);tap(265,20);assert(!confirm_download && page==UPDATES);
+    tap(165,162);tap(255,210);assert(downloads==1 && !confirm_download);
+    checking=1;tap(165,162);tap(255,210);assert(downloads==1 && checks==1);
     // A ring read completes between touch-down and the next draw.
     tab=FINDS;page=HOME;Game_work.area_no=2;
     progress=count_finds(&finds,0,2,Sce_flag);
@@ -844,3 +868,110 @@ int main(void){
 }
 ''')
 print('PASS language selection, label fallback and format signatures')
+
+run('static uint8_t g_psx_ram[0x200000];\n' +
+    section('ui_draw.h','static const uint8_t *map_range','static void map_view') + '''
+int main(void){
+    uintptr_t p=(uintptr_t)g_psx_ram+0xbc9b8;
+    assert(map_range(0x800bc9b8,p,2560,2560)==(void*)p);
+    assert(map_range(p+2559,p,2560,1)==(void*)(p+2559));
+    assert(!map_range(0,p,2560,1));
+    assert(!map_range(p-1,p,2560,1));
+    assert(!map_range(p+2559,p,2560,2));
+    assert(!map_range(p,p,2560,2561));
+    assert(!map_range(UINTPTR_MAX,p,2560,2));
+}
+''')
+print('PASS map transitions, raw PS1 pointers and truncated exploration masks')
+
+run(section(cd,'#define MAX_DISC_FILES','/* PsyQ libcd') + '''
+static int starts,stops,result;
+void psx_xa_stop(void){stops++;}
+int psx_xa_start(const char *path,int base,int lba,int n,int f,int c){
+    starts++;psx_xa_stop();return result;
+}
+''' + section(cd,'static void start_xa_at','static int cd_exec_cmd') + '''
+int main(void){
+    language_pack=1;
+    g_file_count=2;
+    g_files[0].lba_start=100;g_files[0].sectors=50;
+    g_files[1].lba_start=150;g_files[1].sectors=20;
+    result=-ENOENT;
+    start_xa_at(100,1,0);start_xa_at(149,1,0);
+    assert(starts==1 && stops==2);
+    result=0;start_xa_at(150,1,0);
+    result=1;start_xa_at(150,1,0);
+    assert(starts==3 && stops==4);
+    start_xa_at(170,1,0);
+    assert(starts==3 && stops==5);
+}
+''')
+print('PASS Compact XA missing file cache, transient retry and unmapped stream stop')
+
+run((ROOT/'src/ui_update.h').read_text().replace('#pragma once','') + '''
+int main(int argc,char **argv){
+    char text[512]={0},name[80];
+    FILE *fp=fopen(argv[1],"rb");assert(fp);
+    assert(fread(text,1,511,fp)>0);fclose(fp);
+    ReleaseInfo r;
+    assert(parse_release(text,&r));
+    package_name(name,sizeof(name),&r,1);assert(strstr(name,".3dsx"));
+    package_name(name,sizeof(name),&r,0);assert(strstr(name,".cia"));
+    assert(!parse_release("RockMan3DS v1.1.0 11",&r));
+    assert(!parse_release("<html>Unavailable</html>",&r));
+    assert(!parse_release(strcat(text,"unexpected"),&r));
+}
+''',ROOT.parent/'docs/update.txt')
+print('PASS published update manifest, missing fields and bad responses')
+
+# Test the real staged writer in a disposable directory with a mock transport.
+run((ROOT/'src/ui_update.h').read_text().replace('#pragma once','') +
+    section('ui_services.h','enum { UPDATE_IDLE','static int update_available') + '''
+typedef unsigned char u8;
+typedef uint32_t u32;
+#define UI_ROOT "./"
+#define R_SUCCEEDED(v) ((v)==0)
+static ReleaseInfo latest;
+static int download_dsx,fail,cancel;
+static int cancelled(void){return cancel;}
+static int update_get(char *url,u8 *data,u32 cap,u32 *received){
+    assert(strstr(url,"/v1.5.1/RockMan3DS-v1.5.1-r13."));
+    memset(data,42,cap);
+    *received=cap-1-(fail==2);
+    return fail!=1;
+}
+typedef int SHA256_CTX;
+static void sha256_init(int *ctx){*ctx=0;}
+static void sha256_update(int *ctx,u8 *data,u32 n){assert(n==1024 && data[0]==42);}
+static void sha256_final(int *ctx,u8 *out){memset(out,fail==3,32);}
+''' + section('ui_services.h','static int download_release','static void update_worker') + '''
+int main(void){
+    strcpy(latest.tag,"v1.5.1");latest.revision=13;
+    for(download_dsx=0;download_dsx<=1;download_dsx++){
+        latest.bytes[download_dsx]=1024;
+        memset(latest.hash[download_dsx],'0',64);
+        fail=1;assert(download_release()==UPDATE_FAILED);
+        fail=2;assert(download_release()==UPDATE_MISMATCH);
+        fail=3;assert(download_release()==UPDATE_MISMATCH);
+        fail=0;cancel=1;assert(download_release()!=UPDATE_SAVED);
+        cancel=0;assert(download_release()==UPDATE_SAVED);
+        assert(download_release()==UPDATE_EXISTS);
+    }
+    assert(access("saves",F_OK) && access("CDDATA",F_OK));
+    assert(!access("updates/RockMan3DS-v1.5.1-r13.cia",F_OK));
+    assert(!access("updates/RockMan3DS-v1.5.1-r13.3dsx",F_OK));
+}
+''')
+print('PASS staged CIA and 3DSX, cancellation, bad digest, truncation, network error and no overwrite')
+
+# Use the same verifier even when FSUSER_UpdateSha256Context is unavailable.
+run((ROOT/'src/sha256.c').read_text().replace('#include "sha256.h"',(ROOT/'src/sha256.h').read_text()) + '''
+int main(void){
+    SHA256_CTX ctx;
+    BYTE digest[32];char hex[65];
+    sha256_init(&ctx);sha256_update(&ctx,(const BYTE*)"abc",3);sha256_final(&ctx,digest);
+    for(int i=0;i<32;i++)snprintf(hex+2*i,3,"%02x",digest[i]);
+    assert(!strcmp(hex,"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+}
+''')
+print('PASS portable update checksum verifier')

@@ -1,4 +1,5 @@
 #include <3ds.h>
+#include <errno.h>
 #include "psx_mem.h"
 #include "psyq/libcd.h"
 #include <stdio.h>
@@ -16,6 +17,7 @@ typedef struct {
     int32_t size;
     int32_t sectors;
     char path[160];
+    int xa_missing;
 } DiscFileEntry;
 
 static char g_base_dir[192] = "sdmc:/3ds/RockMan3DS";
@@ -138,6 +140,7 @@ void psx_cd_init_index(const char *base_dir) {
             memmove(g_files+pos+1, g_files+pos, (g_file_count-pos)*sizeof(*g_files));
             ++g_file_count;
             DiscFileEntry *e = &g_files[pos];
+            e->xa_missing = 0;
             e->lba_start = lba;
             e->size = sz;
             e->sectors = (sz + 2047) / 2048;
@@ -294,6 +297,30 @@ int CdSync(int mode, u_char *result) {
     return CdlComplete;
 }
 
+/* Missing Compact files stay absent until the next disc index load.
+ * Retry transient device errors. Never keep playing a previous request. */
+static void start_xa_at(int32_t lba, uint8_t file, uint8_t channel) {
+    for (int i = 0; i < g_file_count; ++i) {
+        DiscFileEntry *e = &g_files[i];
+        if (lba < e->lba_start || lba >= e->lba_start + e->sectors) continue;
+        if (e->xa_missing) break;
+        char full[384];
+        snprintf(full, sizeof(full), "%s/mods/%s", g_base_dir, e->path);
+        FILE *mod = language_pack ? NULL : fopen(full, "rb");
+        if (mod) {
+            fclose(mod);
+            psx_logf("MOD override XA: %s", e->path);
+        } else {
+            snprintf(full, sizeof(full), "%s/%s", g_base_dir, e->path);
+        }
+        /* psx_xa_start stops the old stream before opening the new one. */
+        int result = psx_xa_start(full, e->lba_start, lba, e->sectors, file, channel);
+        e->xa_missing = result == -ENOENT;
+        return;
+    }
+    psx_xa_stop();
+}
+
 static int cd_exec_cmd(u_char com, u_char *param, u_char *result, int blocking) {
     u_char stat = CdlStatStandby;
     if (g_xa_playing) stat |= CdlStatRead;
@@ -349,23 +376,8 @@ static int cd_exec_cmd(u_char com, u_char *param, u_char *result, int blocking) 
             g_xa_lba = g_cur_lba;
             g_xa_silent_start_lba = g_cur_lba;
             g_xa_silent_start_tick = svcGetSystemTick();
-            for (int i = 0; i < g_file_count; i++) {
-                if (g_cur_lba >= g_files[i].lba_start &&
-                    g_cur_lba < g_files[i].lba_start + g_files[i].sectors) {
-                    char full[384];
-                    snprintf(full, sizeof(full), "%s/mods/%s", g_base_dir, g_files[i].path);
-                    FILE *mf = language_pack ? NULL : fopen(full, "rb");
-                    if (mf) {
-                        fclose(mf);
-                        psx_logf("MOD override XA: %s", g_files[i].path);
-                    } else {
-                        snprintf(full, sizeof(full), "%s/%s", g_base_dir, g_files[i].path);
-                    }
-                    psx_xa_start(full, g_files[i].lba_start, g_cur_lba,
-                                 g_files[i].sectors, g_xa_filter_file, g_xa_filter_chan);
-                    break;
-                }
-            }
+            if (g_xa_silent_paused) g_xa_silent_pause_tick = g_xa_silent_start_tick;
+            start_xa_at(g_cur_lba, g_xa_filter_file, g_xa_filter_chan);
             if (result) result[0] = CdlStatStandby | CdlStatRead;
             break;
 

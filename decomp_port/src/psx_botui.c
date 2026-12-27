@@ -483,6 +483,7 @@ static FindCount progress;
 static Checklist overall;
 void psx_ui_index_finds(int stage,const uint8_t *data,uint32_t size){
     index_finds(&finds,stage,data,size);
+    psx_botui_invalidate();
 }
 #include "ui_touch.h"
 static int energy_slot(const PL_WORK *pl){
@@ -490,7 +491,7 @@ static int energy_slot(const PL_WORK *pl){
     if(sw<2 || sw>13 || !checked_flag(Sce_flag,0x4c0+sw))return 0;
     int level=pl->rec[sw].idx[1];
     uintptr_t addr=(uintptr_t)D_80089EAC[sw],base=(uintptr_t)g_psx_ram;
-    if(level<0 || level>=16 || (addr&1) || addr<base ||
+    if(level<0 || level>max_levels[sw-2][1] || (addr&1) || addr<base ||
        addr-base>sizeof(g_psx_ram)-(level+1)*sizeof(TBL_ROW))return 0;
     return sw;
 }
@@ -500,6 +501,7 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
     (void)slider_3d;
     if (!g_bot_ready || !target) return;
     finish_update(false);
+    if(tab!=MAP && map_asset<0)map_asset=-1;
     int off=g_3ds_ui_theme==3 && !psx_ui_modal();
     bottom_power(off);
     int notice=psx_mc_take_notice();
@@ -508,7 +510,9 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
     int mode=current_ui_mode();
     PL_WORK *pl=Player_work;
     int w=pl->weapon_right_no;
-    progress=count_finds(&finds,Game_work.stage_no,Game_work.area_no,Sce_flag);
+    FindCount now=count_finds(&finds,Game_work.stage_no,Game_work.area_no,Sce_flag);
+    if(tab==FINDS && memcmp(&now,&progress,sizeof(now)))psx_botui_invalidate();
+    progress=now;
     int sw=bottom_gauges?energy_slot(pl):0;
     ProgressState state={.life_max=pl->life_max,.capacity=Game_work.unk07D};
     if(mode==PLAY){
@@ -532,7 +536,7 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
         mode==INVENTORY?Sub_screen_work.routine_0:0,tab==MAP?pl->pos.vx>>9:0,
         tab==MAP?pl->pos.vz>>9:0,tab==MAP?pl->ang.vy>>5:0,tab==MAP?D_80098004:0,
         page==LOG_VIEW?g_log_head:0,tab==REPORT?(int)(frame_count/60):0,
-        checking?0:remote_revision,off};
+        checking,confirm_download,update_result,latest.revision,off};
     static int last[sizeof(key)/sizeof(key[0])];
     static int prefs[OPTION_COUNT];
     for(unsigned i=0;i<OPTION_COUNT;i++)if(prefs[i]!=*options[i].value){
@@ -559,8 +563,8 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
             if(g_3ds_ui_theme==1)draw_rect(0,0,320,240,6,13,32,207);
             else draw_rect(0,0,320,240,23,36,79,139);
             rail();content(mode);
-            if(!psx_ui_modal() && (save_status||(!checking&&notify_updates&&remote_revision>UI_REVISION&&mode==TITLE))){
-                const char *messages[]={"Update available in Options","Backup save loaded","Save could not be read","Save write failed"};
+            if(!psx_ui_modal() && save_status){
+                const char *messages[]={"","Backup save loaded","Save could not be read","Save write failed"};
                 box(65,4,250,24,NAVY);label(68,6,243,.45f,messages[save_status],GOLD,1);
             }
             if(g_3ds_ui_theme==2 && !psx_ui_modal())draw_rect(0,0,320,240,0,0,0,135);

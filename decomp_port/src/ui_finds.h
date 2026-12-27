@@ -187,6 +187,25 @@ static int completion_tenths(Checklist c){
     return c.limit>0?1000*c.total/c.limit:0;
 }
 
+/* Resolve the first missing entry in a category, preferring this room.
+ * Row offsets include collected entries so pagination stays consistent. */
+static int category_target(const FindIndex *idx,int stage,int room,int type,
+                           const uint8_t *flags,int *page){
+    if(idx->stage!=stage || (unsigned)idx->room_count>32 ||
+       (unsigned)room>=(unsigned)idx->room_count || (unsigned)type>=FIND_TYPES)return -1;
+    for(int n=0;n<idx->room_count;n++){
+        int r=(room+n)%idx->room_count,row=0;
+        for(int k=0;k<128;k++)if(idx->rooms[k]&(1u<<r)){
+            if(find_type(idx,k)==type && !checked_flag(flags,0x400+k)){
+                *page=row/4;
+                return r;
+            }
+            row++;
+        }
+    }
+    return -1;
+}
+
 /* The save owns progress. One reward can have spawns in multiple rooms. */
 static FindCount count_finds(const FindIndex *idx,int stage,int room,const uint8_t *flags){
     FindCount count={0};
