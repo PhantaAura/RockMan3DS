@@ -2,7 +2,7 @@
   "storeInfo": {
     "title": "RockMan3DS Store",
     "author": "PhantaAura",
-    "description": "Official Universal-Updater feed for RockMan3DS (Native Nintendo 3DS port of Mega Man Legends via MegaManLegendsDecomp, MIT). Bring your own legal USA disc.",
+    "description": "UniStore feed for RockMan3DS (Native Nintendo 3DS port of Mega Man Legends via MegaManLegendsDecomp, MIT). Bring your own legal USA disc.",
     "url": "https://phantaaura.github.io/RockMan3DS/unistore/rockman3ds.unistore",
     "file": "rockman3ds.unistore",
     "version": 3,

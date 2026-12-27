@@ -271,8 +271,8 @@
   }
 
   function formatBytes(n) {
-    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-    if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MiB`;
+    if (n >= 1024) return `${(n / 1024).toFixed(1)} KiB`;
     return `${n} B`;
   }
 
@@ -324,6 +324,12 @@
       const disc = await inspectDisc(file);
       if (currentFile !== file) return;
       currentDisc = disc;
+      const indexBytes = buildDiscLbaTxt(disc.files).byteLength;
+      for (const full of [true, false]) {
+        const size = getSelectedFiles(disc, full).reduce((sum, file) => sum +
+          (/\.xa$/i.test(file.rel) ? Math.ceil(file.size / 2048) * 2352 : file.size), indexBytes);
+        $(full ? "fullSize" : "compactSize").textContent = formatBytes(size);
+      }
       $("packBuild").disabled = false;
       const modeNote = disc.fmt.isChd
         ? `CHD v5 (${disc.fmt.chd.header.compressors.filter(Boolean).join("/")}, full XA voice & music supported)`
@@ -346,6 +352,7 @@
       $("btnBuildZip").disabled = false;
       if ($("btnWriteSd")) $("btnWriteSd").disabled = false;
     } catch (err) {
+      if (currentFile !== file) return;
       setStatus("err", `<strong>Verification failed:</strong> ${err.message}`);
     }
   }
@@ -467,7 +474,7 @@
 
   document.addEventListener("DOMContentLoaded", () => {
     if ($("qrBox")) {
-      // Render crisp FBI QR Code for RockMan3DS.cia + Universal-Updater UniStore QR Code
+      // Render crisp FBI QR Code for RockMan3DS.cia + RockMan3DS UniStore QR Code
       $("qrBox").innerHTML = global.RockManQR.renderQRToSvg(CIA_URL, 210);
       if ($("qrUniBox")) {
         $("qrUniBox").innerHTML = global.RockManQR.renderQRToSvg(UNISTORE_URL, 175);
@@ -481,6 +488,7 @@
     // Show direct-to-SD button on Chromium/Edge browsers that support File System Access API
     if (typeof window.showDirectoryPicker === "function") {
       $("btnWriteSd").hidden = false;
+      $("sdHint").textContent = "After disc verification, choose the root of your 3DS SD card to write files directly.";
     }
 
     const dropZone = $("dropZone");

@@ -4,114 +4,96 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RockMan3DS — Kattelox 3DS Builder</title>
-  <link rel="shortcut icon" href="/RockMan3DS/favicon.ico?v=2" />
-  <link rel="icon" type="image/x-icon" href="/RockMan3DS/favicon.ico?v=2" />
-  <link rel="icon" type="image/png" sizes="32x32" href="/RockMan3DS/favicon-32x32.png?v=2" />
-  <link rel="icon" type="image/png" sizes="64x64" href="/RockMan3DS/favicon.png?v=2" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/RockMan3DS/apple-touch-icon.png?v=2" />
-  <link rel="stylesheet" href="style.css?v=7" />
+  <link rel="shortcut icon" href="favicon.ico?v=2" />
+  <link rel="icon" type="image/x-icon" href="favicon.ico?v=2" />
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png?v=2" />
+  <link rel="icon" type="image/png" sizes="64x64" href="favicon.png?v=2" />
+  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=2" />
+  <link rel="stylesheet" href="style.css?v=9" />
 </head>
 <body>
-  <div class="wrap">
-    <!-- Top PS1 Subscreen Strip -->
-    <div class="top-strip">
-      <div class="strip-left">
-        <span class="led-dot"></span>
-        <span>ROCKMAN3DS</span>
-      </div>
-      <div class="strip-right">
-        <span class="hud-chip">OLD 3DS + NEW 3DS</span>
-        <span class="hud-chip">30 FPS · 3D · 400×240</span>
-        <span class="hud-chip gold">BYOG · 100% LOCAL</span>
-      </div>
-    </div>
 
-    <!-- Sunny Kattelox Sky Hero Banner -->
-    <header class="hero">
-      <div class="hero-inner">
-        <div class="hero-emblem-row">
-          <!-- Clean-room geometric Refractor Crystal SVG -->
-          <svg width="16" height="18" viewBox="0 0 16 18" aria-hidden="true">
-            <polygon points="8,1 15,6 12,17 4,17 1,6" fill="#ffd038" stroke="#ffffff" stroke-width="1.4"/>
-            <polygon points="8,1 11,6 8,16 5,6" fill="#fff4a8" opacity="0.7"/>
-          </svg>
-          <span>NATIVE NINTENDO 3DS DECOMPILATION PORT</span>
-        </div>
-
-        <h1 class="mml-title">RockMan3DS</h1>
-        <div class="hero-subline">SLUS-00603 · IN-BROWSER EXTRACTOR + FBI QR</div>
-        <p class="subtitle">
-          Play <em>Mega Man Legends</em> natively on Old 3DS &amp; New 3DS with 400×240 widescreen,
-          hardware 3D depth, 8-way analog controls, 24-channel audio, and native touchscreen menus.
-        </p>
-      </div>
-    </header>
-
-    <!-- Authentic 1998 PS1 Radio Dialogue Box -->
-    <div class="dialogue-box">
-      <div class="dialogue-speaker">ROLL · RADIO TRANSMISSION (BYOG)</div>
-      <div>
-        No copyrighted Capcom ROMs, art, models, textures, or audio are hosted here!
-        Drop your own legal <code>SLUS-00603</code> disc image below — everything extracts <strong>100% locally inside your browser</strong> and never uploads anywhere.<span class="blink-tri">▼</span>
-      </div>
-    </div>
-
-    <!-- STEP 01: CLIENT-SIDE DISC EXTRACTOR -->
-    <section class="card">
-      <div class="card-head">
-        <div class="step-num">STEP 01</div>
-        <h2>Extract Your Legal Disc Image (In-Browser)</h2>
-      </div>
-      <p style="margin-top:0;">
-        Drop your own legal <code>Mega Man Legends (USA).chd</code> or <code>(Track 1).bin</code> dump below. Your browser verifies the USA <code>SLUS-00603</code> SHA-1 locally and builds the exact <code>sdmc:/3ds/RockMan3DS/</code> folder for your 3DS SD card.
-      </p>
-
-      <div id="dropZone" class="drop-zone" role="button" tabindex="0" aria-label="Select Mega Man Legends .chd or Track 1 .bin file">
-        <div class="drop-icon">
-          <!-- Clean-room geometric optical disc + Refractor hub SVG -->
-          <svg width="52" height="52" viewBox="0 0 48 48" aria-hidden="true">
-            <circle cx="24" cy="24" r="21" fill="#124ec9" stroke="#092578" stroke-width="2.5"/>
-            <path d="M24 3 A21 21 0 0 1 45 24 L31 24 A7 7 0 0 0 24 17 Z" fill="#42e8d8" opacity="0.75"/>
-            <path d="M24 45 A21 21 0 0 1 3 24 L17 24 A7 7 0 0 0 24 31 Z" fill="#ffd038" opacity="0.6"/>
-            <circle cx="24" cy="24" r="8" fill="#ffffff" stroke="#092578" stroke-width="2"/>
-            <circle cx="24" cy="24" r="3.5" fill="#e83b48"/>
-          </svg>
-        </div>
-        <div class="drop-title">Drop <code>Mega Man Legends (USA).chd</code> or <code>(Track 1).bin</code> here</div>
-        <div class="drop-hint">SUPPORTS .CHD (V5 CDLZ / CDZL / CDZS ZSTD) · .BIN (MODE2/2352) · .ISO · 100% LOCAL</div>
-        <input id="fileInput" type="file" accept=".chd,.bin,.iso" hidden />
-      </div>
-
-      <div id="discStatus" class="status-box" hidden></div>
-
-      <div id="buildActions" class="disabled">
+<nav><div class="row">
+<a class="brand" href="#home"><i></i>RockMan<b>3DS</b></a>
+<a href="#install">Install</a><a href="#gameplay">Screenshots</a><a href="#credits">Credits</a>
+<a class="git" href="https://github.com/PhantaAura/RockMan3DS">GitHub ↗</a>
+<div class="games" role="group" aria-label="Game selector">
+<a href="#home" aria-current="page">Mega Man Legends</a>
+<button type="button" disabled aria-label="Mega Man Legends 2, locked" title="Mega Man Legends 2 · Locked"><svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true"><path d="M3 7V5a4 4 0 0 1 8 0v2" stroke="currentColor" stroke-width="2" fill="none"/><rect y="7" width="14" height="9" rx="2" fill="currentColor"/><path stroke="#17305b" stroke-width="2" d="M7 10v3"/></svg>???</button>
+</div></div></nav>
+<main id="home">
+<header><div class="row intro">
+<div class="lead">
+<div class="tag">Nintendo 3DS &nbsp; / &nbsp; Fan port &nbsp;·&nbsp; <a href="https://github.com/PhantaAura/RockMan3DS/releases/tag/v1.1.0">v1.1.0</a></div>
+<h1>Mega Man<br><span>Legends</span></h1>
+<p>Explore Kattelox Island on Old and New Nintendo 3DS with native widescreen rendering and stereoscopic 3D.</p>
+<a class="btn gold" href="#install">Get started &nbsp; ↓</a>
+<a class="more" href="https://github.com/PhantaAura/RockMan3DS/releases">2 releases · 1 update ↗</a>
+</div>
+<figure aria-label="Azahar screenshot gallery">
+<img id="shot" width="400" height="240" src="frame_b1230.png" alt="Mega Man runs past a green storefront and trees in Uptown">
+<figcaption><div aria-live="polite"><strong id="scene">Uptown</strong><small>Azahar · <span id="count">01</span> / 06</small></div>
+<button id="prev" aria-label="Previous screenshot">‹</button><button id="next" aria-label="Next screenshot">›</button></figcaption>
+</figure></div></header>
+<section id="install">
+<h2>Install RockMan3DS</h2>
+<p>Use your own US disc image (SLUS-00603). Your files stay in this browser.</p>
+<div class="cards">
+<article><h3><b>01</b> Add your disc</h3>
+<div id="dropZone" class="drop-zone" role="button" tabindex="0" aria-label="Choose disc image">
+<div class="disc"></div><strong>Drop your disc image here</strong>
+<small>CHD, Track 1 BIN or ISO</small><span>Choose file</span>
+<input id="fileInput" type="file" accept=".chd,.bin,.iso" hidden></div>
+<div id="discStatus" role="status" hidden></div>
+</article>
+<article><h3><b>02</b> Build SD package</h3>
+<div id="buildActions" class="disabled">
         <div class="options-grid">
           <label class="radio-card">
             <input id="optFull" type="radio" name="packMode" value="full" checked />
             <div>
-              <strong>FULL EDITION (~435 MB)</strong>
-              <small>All 31 stages + SFX + MIDI BGM + all 38 XA voice acting &amp; music tracks (recommended).</small>
+              <strong>Full · <span id="fullSize">~448 MiB</span></strong>
+              <small>Includes XA voices and music.</small>
             </div>
           </label>
           <label class="radio-card">
             <input id="optCompact" type="radio" name="packMode" value="compact" />
             <div>
-              <strong>COMPACT EDITION (~105 MB)</strong>
-              <small>All 31 stages + SFX + MIDI BGM, skipping large XA voice/music files for faster SD copy.</small>
+              <strong>Compact · <span id="compactSize">~94 MiB</span></strong>
+              <small>All stages without XA audio.</small>
             </div>
           </label>
         </div>
 
         <div class="btn-row">
           <button id="btnBuildZip" class="btn btn-primary" disabled>
-            Build &amp; Download SD Package (.zip)
+            Download SD package (.zip)
           </button>
           <button id="btnWriteSd" class="btn btn-gold" disabled hidden>
-            Write Directly to 3DS SD Card
+            Write directly to SD card
           </button>
         </div>
 
-        <details class="language-pack">
+        <small id="sdHint">For direct SD writing, use a browser with folder access. Otherwise, download the ZIP.</small>
+        <div id="progressWrap" class="progress-wrap" hidden>
+          <div class="gauge-head">
+            <span>Building</span>
+            <span></span>
+          </div>
+          <div class="progress-track"><div id="progressBar" class="progress-bar"></div></div>
+          <div id="progressLabel" class="progress-label"></div>
+        </div>
+      </div>
+
+</article>
+<article><h3><b>03</b> Install on 3DS</h3>
+<div class="qr"><div id="qrBox"></div><div>Scan in <strong>FBI</strong> under Remote Install to add the game to your HOME Menu.</div></div>
+<div class="downloads"><a id="ciaDirectLink" class="btn" href="#">↓ .CIA</a><a id="dsxDirectLink" class="btn" href="#">↓ .3DSX</a></div>
+<div hidden id="qrUrlText"></div><small>Release v1.1.0 · SD package required</small>
+</article></div>
+<p class="note">If you downloaded the ZIP, extract it to the SD card root. Keep your existing saves. For Homebrew Launcher, place the .3dsx in <code>3ds/RockMan3DS/</code>. Audio requires <code>3ds/dspfirm.cdc</code>.</p>
+<details><summary>RockMan3DS UniStore</summary><div class="qr"><div id="qrUniBox"></div><div>Open Settings → Select UniStore → + → Scan QR Code.<br><span id="uniUrlText"></span></div></div></details>
+<details class="language-pack">
           <summary>Optional translation pack <small>Beta</small></summary>
           <p>Install the clean SD package first. To translate it, select the original US Track 1 BIN above, then choose an extracted <code>.xdelta</code> patch below. You can also compare a patched disc image with the original. Everything runs locally.</p>
           <label>Translation patch or patched disc
@@ -137,97 +119,30 @@
           <a href="languages/template.tsv" download>Get the UI template</a> · <a href="https://github.com/OmbraRD/DashEditor">DashEditor toolkit</a>
         </details>
 
-        <div id="progressWrap" class="progress-wrap" hidden>
-          <div class="gauge-head">
-            <span>LIFE / ENERGY TRANSFER</span>
-            <span>SDMC:/3DS/ROCKMAN3DS/</span>
-          </div>
-          <div class="progress-track"><div id="progressBar" class="progress-bar"></div></div>
-          <div id="progressLabel" class="progress-label"></div>
-        </div>
-      </div>
-    </section>
 
-    <!-- STEP 02: CIA & FBI QR CODE -->
-    <section class="card">
-      <div class="card-head">
-        <div class="step-num">STEP 02</div>
-        <h2>Install RockMan3DS on 3DS (FBI QR / .CIA / .3DSX)</h2>
-      </div>
-      <div class="qr-layout">
-        <div class="qr-box" id="qrBox" aria-label="FBI Remote Install QR Code for RockMan3DS.cia"></div>
-        <div>
-          <p style="margin-top:0;">
-            Scan this QR code in <strong>FBI → Remote Install → Scan QR Code</strong> to install <strong>RockMan3DS</strong> onto your 3DS HOME Menu (~1.4 MB clean-room binary; requires Step 01's SD files to boot).
-          </p>
-          <div class="btn-row">
-            <a id="ciaDirectLink" class="btn btn-gold" href="#">Download .CIA</a>
-            <a id="dsxDirectLink" class="btn btn-secondary" href="#">Download .3DSX</a>
-          </div>
-          <div class="qr-url" id="qrUrlText"></div>
-        </div>
-      </div>
-
-      <ol class="steps">
-        <li>Copy the extracted <code>3ds/RockMan3DS/</code> folder from Step 01 onto the root of your 3DS SD card (or via FTPD).</li>
-        <li>Make sure your 3DS DSP firmware is dumped at <code>sdmc:/3ds/dspfirm.cdc</code> (via DSP1 or Rosalina) for full 24-channel audio.</li>
-        <li>Scan the QR code in <strong>FBI</strong> to install <code>RockMan3DS.cia</code> (or put <code>RockMan3DS.3dsx</code> in <code>sdmc:/3ds/RockMan3DS/</code> for Homebrew Launcher) and launch!</li>
-        <li><strong>Drop-In Mod Loader:</strong> Drop any modded disc files in <code>sdmc:/3ds/RockMan3DS/mods/</code> to override base files non-destructively.</li>
-      </ol>
-
-      <div style="margin-top:20px;padding-top:16px;border-top:2px dashed #7ba3d4;" class="qr-layout">
-        <div class="qr-box" id="qrUniBox" style="width:196px;height:196px;" aria-label="Universal-Updater UniStore QR Code"></div>
-        <div>
-          <strong style="color:var(--mm-blue-deep);font-size:1.05rem;">Auto-Updates via Universal-Updater (UniStore)</strong>
-          <p style="margin:6px 0 8px;">
-            Open <strong>Universal-Updater</strong> on your 3DS → <em>Settings → Select UniStore → + → Scan QR Code</em> to add the official <strong>RockMan3DS Store</strong> for 1-click future updates!
-          </p>
-          <div class="qr-url" id="uniUrlText"></div>
-        </div>
-      </div>
-    </section>
-
-    <!-- DIGGER EQUIPMENT / FEATURES -->
-    <section class="card">
-      <div class="card-head">
-        <div class="step-num">EQUIP</div>
-        <h2>Digger Equipment &amp; 3DS Enhancements</h2>
-      </div>
-      <div class="features">
-        <div class="feat"><strong>100% NATIVE FULL GAME</strong>All 44 overlays (31 stages, Support Car, 12 Special Weapons) compiled natively to ARM32 with New 3DS 804 MHz + L2 cache &amp; Old 3DS support.</div>
-        <div class="feat"><strong>400×240 WIDESCREEN + 3D</strong>Seamless widescreen gameplay, mirrored ruins title screen, corner-anchored HUD, real hardware 3D depth slider, and 3D Flutter HOME banner.</div>
-        <div class="feat"><strong>KH-STYLE TOUCH CAMERA</strong>Free-orbit 8-way camera + Kingdom Hearts 358/2 Days bottom-screen touch swipe, C-Stick / CPP orbit, L+R re-center, and Gyro aim (L2 Look).</div>
-        <div class="feat"><strong>NATIVE SETTINGS &amp; AUDIO</strong>Async 8-slot XA voice/music thread, loud 24-ch ndsp audio, tabbed Settings UI, Dark/Dim/Off themes, Data Anywhere save, and Mod Loader.</div>
-      </div>
-    </section>
-
-    <!-- CREDITS & AI DISCLOSURE -->
-    <section class="card">
-      <div class="card-head">
-        <div class="step-num">INFO</div>
-        <h2>Credits &amp; AI Transparency Disclosure</h2>
-      </div>
-      <ul style="margin:0;padding-left:20px;color:var(--ink);font-weight:600;">
-        <li style="margin-bottom:6px;"><strong>Project Lead, Direction &amp; Hardware Testing:</strong> <a href="https://github.com/PhantaAura" target="_blank" rel="noopener">PhantaAura</a> — architecture choices, visual/gameplay QA, bug catches (GTE camera/animation accuracy, widescreen HUD/title, controls), and 3DS/Azahar verification.</li>
-        <li style="margin-bottom:6px;"><strong>Matching PS1 Decompilation (MIT):</strong> <a href="https://github.com/rickdgray/MegaManLegendsDecomp" target="_blank" rel="noopener">rickdgray &amp; MegaManLegendsDecomp contributors</a> — all 7,048 decompiled C functions across <code>ROCK_NEO.EXE</code> and all 44 overlays.</li>
-        <li style="margin-bottom:6px;"><strong>3DS Homebrew Ecosystem:</strong> devkitPro (<code>devkitARM</code>, <code>libctru</code>, <code>citro3d</code>, <code>picasso</code>), <code>bannertool</code>, <code>makerom</code>, Universal-Updater, and FBI.</li>
-        <li><strong>AI Usage Disclosure:</strong> AI coding assistants (Google Antigravity / Gemini, with earlier hand-port exploration assisted by Claude) were used heavily for writing and debugging the 3DS hardware shim layer (<code>citro3d</code> PICA200 renderer, GTE math, <code>ndsp</code> audio/XA/SEQ engine, bottom-screen UI, build scripts, and this browser disc extractor), directed, audited, and tested on real 3DS hardware by the human maintainer. <strong>No AI-generated game art</strong> is used anywhere, and this source repository &amp; website contain <strong>zero copyrighted Capcom assets</strong>.</li>
-      </ul>
-    </section>
-
-    <footer>
-      <p>
-        Built on <a href="https://github.com/rickdgray/MegaManLegendsDecomp" target="_blank" rel="noopener">MegaManLegendsDecomp</a> (MIT) by <strong>rickdgray</strong> &amp; contributors ·
-        Source on <a href="https://github.com/PhantaAura/RockMan3DS" target="_blank" rel="noopener">GitHub (PhantaAura/RockMan3DS)</a>
-      </p>
-      <p><em>Mega Man Legends</em> / <em>Rockman DASH</em> is © Capcom. Independent clean-room fan preservation project, unaffiliated with Capcom.</p>
-    </footer>
-  </div>
-
-  <script src="qr.js?v=5"></script>
+</section>
+<section id="gameplay"><h2>Explore Kattelox</h2><p>Both screens from development builds running in Azahar with the Old 3DS profile.</p><div class="pairs">
+<figure><div class="screens"><img src="frame_f0750.png" alt="Mega Man runs between the shops" width="400" height="240"><img src="touch_f0750.png" alt="Finds" width="320" height="240"></div>
+<figcaption><strong>Apple Market</strong>See how many finds are left in each category.</figcaption></figure>
+<figure><div class="screens"><img src="frame_b1020.png" alt="Mega Man on the approach to City Hall" width="400" height="240"><img src="touch_b1020.png" alt="Equipment" width="320" height="240"></div>
+<figcaption><strong>City Hall</strong>Browse Buster Parts and special weapons.</figcaption></figure>
+<figure><div class="screens"><img src="frame_b1200.png" alt="Tree-lined streets of Uptown" width="400" height="240"><img src="touch_b1200.png" alt="Options" width="320" height="240"></div>
+<figcaption><strong>Uptown</strong>Adjust movement and display settings.</figcaption></figure>
+<figure><div class="screens"><img src="frame_b0600.png" alt="Mega Man inside the ruins" width="400" height="240"><img src="touch_b0600.png" alt="Status and area map" width="320" height="240"></div>
+<figcaption><strong>Tutorial Ruins</strong>Check your objective as you explore.</figcaption></figure>
+<figure><div class="screens"><img src="frame_f1020.png" alt="Mega Man runs between the cliffs" width="400" height="240"><img src="touch_f1020.png" alt="Island map" width="320" height="240"></div>
+<figcaption><strong>Cardon Forest</strong>Check your position on the island map.</figcaption></figure>
+<figure><div class="screens"><img src="frame_f1290.png" alt="Mega Man gets knocked down by a truck" width="400" height="240"><img src="touch_f1290.png" alt="Status and gauges" width="320" height="240"></div>
+<figcaption><strong>Downtown</strong>Keep an eye on life and weapon energy.</figcaption></figure></div></section>
+<section id="credits"><h2>Credits</h2>
+<p>Original game © Capcom. RockMan3DS is an independent fan project led by <a href="https://github.com/PhantaAura">PhantaAura</a>, based on <a href="https://github.com/rickdgray/MegaManLegendsDecomp">rickdgray’s matching decompilation</a> and its contributors’ work.</p>
+<p>Built with devkitPro, libctru, citro3d, picasso, bannertool and makerom. AI coding assistants helped develop the port and installer. Screenshots were captured in Azahar.</p></section>
+</main>
+<script src="gallery.js"></script>
+<script src="qr.js?v=5"></script>
   <script src="fzstd.js?v=5"></script>
   <script src="chd.js?v=5"></script>
-  <script src="app.js?v=7"></script>
+  <script src="app.js?v=9"></script>
   <script src="xdelta.js?v=7"></script>
   <script src="language.js?v=7"></script>
 </body>

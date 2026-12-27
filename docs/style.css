@@ -1,605 +1,108 @@
-/* RockMan3DS — Kattelox Sky & 1998 Mega Man Legends Clean-Room UI Theme (v3) */
-@import url("https://fonts.googleapis.com/css2?family=Chakra+Petch:ital,wght@0,600;0,700;1,700&family=Silkscreen:wght@400;700&display=swap");
-
-:root {
-  --sky-zenith: #1676d8;
-  --sky-mid: #47b2f8;
-  --sky-horizon: #c7f0ff;
-
-  --mm-blue: #124ec9;
-  --mm-blue-deep: #092578;
-  --mm-teal: #42e8d8;
-  --mm-teal-dark: #159994;
-  --flutter-red: #e83b48;
-  --refractor: #ffd038;
-  --refractor-hi: #fff2a6;
-  --refractor-lo: #c97208;
-
-  --dlg-navy: #08125c;
-  --dlg-border: #ffffff;
-  --card-bg: #f4fbff;
-  --card-tint: #e3f3ff;
-  --ink: #0a1f4d;
-  --ink-muted: #2d4e85;
-  --steel: #7ba3d4;
-  --ok: #0e9f6e;
-  --err: #d62839;
+*{box-sizing:border-box}
+:root{--gold:#ffd147;--ice:#73e8ef;--line:#325487;--muted:#adc3e4;color-scheme:dark}
+body{margin:0;background:#070f25;color:#f6f9ff;font:16px/1.5 "Avenir Next",system-ui,sans-serif}
+a{color:var(--ice);text-decoration:none}
+a:hover{text-decoration:underline}
+.row,section{width:min(1120px,91%);margin:auto}
+nav{background:#081634;border-bottom:1px solid #375c96}
+.row{display:flex;align-items:center}
+nav .row{min-height:72px;gap:34px;font-size:15px;font-weight:650}
+nav a,.more{color:white}
+.brand,h1,h2,h3{font-family:"Arial Black","Avenir Next",system-ui,sans-serif;font-style:italic;font-weight:1000;line-height:1.1;letter-spacing:-.045em}
+.brand{margin-right:auto;font-size:25px;display:flex;align-items:center}
+.brand i{background:var(--gold);display:inline-block;width:26px;height:26px;clip-path:polygon(25% 5%,75% 5%,100% 50%,75% 95%,25% 95%,0% 50%,25% 5%,38% 30%,25% 50%,38% 70%,62% 70%,75% 50%,62% 30%,38% 30%);margin-right:10px}
+.brand b,.git{color:var(--gold)}
+header{background:linear-gradient(90deg,#8ecaff0b 1px,transparent 1px) center/38px 38px,linear-gradient(#8ecaff0b 1px,transparent 1px) center/38px 38px,radial-gradient(ellipse at 70% 70%,#135cb7,transparent 72%),linear-gradient(115deg,#0a1e4b,#153d87);border-bottom:3px solid #497ec7}
+.intro{padding:55px 0;justify-content:space-between;gap:3%}
+.lead{width:46%}
+.tag{text-transform:uppercase;font-size:13px;font-weight:800;letter-spacing:.15em;color:var(--ice)}
+h1{font-size:clamp(54px,6.55vw,88px);margin:16px 0 24px;line-height:.91;text-shadow:0 5px #09235b}
+h1 span{color:var(--gold)}
+p{color:#c0d3f1;margin:10px 0 24px}
+.lead p{max-width:430px;font-size:18px;color:#e7efff}
+.more{font-weight:650;font-size:14px;margin-left:24px}
+.btn,button,.drop-zone span{cursor:pointer;display:inline-block;text-align:center;border:1px solid #5794e1;background:linear-gradient(#2458a5,#153d7c);border-radius:8px;color:white;padding:10px 16px;font:750 15px/1.35 system-ui;box-shadow:0 3px #05122b}
+.gold{color:#0b1b41;background:linear-gradient(#ffe478,var(--gold));padding:14px 27px;border-color:#ffe888;font-size:17px}
+button:enabled:hover,.btn:hover,.drop-zone:hover span{filter:brightness(1.18);text-decoration:none}
+button:disabled{opacity:.55;cursor:default}
+[hidden]{display:none!important}
+figure{margin:0;width:50%;padding:9px 9px 0;background:linear-gradient(#254f95,#091b40);box-shadow:0 15px 36px #00103485,inset 0 0 0 3px #153365;border:2px solid #659fe6;border-radius:17px}
+img{display:block;width:100%;height:auto;border-radius:7px;image-rendering:pixelated}
+figcaption,.downloads,.qr{display:flex;align-items:center;gap:10px}
+figcaption{padding:10px 6px;line-height:1.3}
+figcaption div{margin-right:auto}
+small{font-size:13px;color:var(--muted);display:block;margin-top:3px}
+figcaption button{font:25px/1 Arial;width:39px;height:35px;padding:0 0 4px}
+section{padding:44px 0}
+h2{font-size:clamp(28px,3vw,39px);margin:0}
+h2:before{content:"";display:inline-block;width:9px;height:.84em;transform:skew(-22deg);margin:0 15px 0 6px;background:var(--gold)}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+article,details{background:linear-gradient(155deg,#142e60,#0b1d40);border:1px solid var(--line);border-radius:13px;padding:21px;min-width:0;overflow-wrap:anywhere}
+h3{font-size:21px;margin:0 0 19px;display:flex;align-items:center;gap:12px}
+h3 b{background:var(--gold);color:#0a1a39;padding:5px 10px;border-radius:5px;font-size:16px;letter-spacing:0}
+.drop-zone{cursor:pointer;background:#081935;border:2px dashed #4477b7;padding:20px 6px;text-align:center;border-radius:10px}
+.drop-zone:hover,.dragover{border-color:var(--ice)}
+.disc{width:54px;height:54px;border-radius:100%;background:radial-gradient(circle,#081935 12%,#e5fbff 13% 18%,#3978ac 19% 22%,transparent 23%),conic-gradient(#87abea,#f8fff3,#6be8ff,#a4adff,#fffad6,#79a3e2,#87abea);margin:0 auto 11px}
+.drop-zone span{margin-top:14px;font-size:13px;padding:7px 20px}
+.radio-card{display:flex;align-items:center;gap:9px;padding:10px;border:1px solid var(--line);background:#091a38;border-radius:8px;margin-bottom:10px;cursor:pointer;font-size:15px}
+.radio-card:has(:checked){border-color:var(--ice);background:#113861}
+input{accent-color:var(--ice)}
+.btn-row button,.downloads a{width:100%;margin-top:8px}
+.qr{font-size:14px;gap:16px;margin-bottom:12px;color:#d1e0ff}
+.qr svg{width:115px;height:auto;display:block;background:white;padding:4px}
+.downloads+div+small{margin-top:13px}
+.note,#credits p{font-size:14px;margin-top:20px}
+details{margin:12px 0;padding:15px 20px}
+summary{cursor:pointer;font-weight:700}
+summary small{display:inline;color:var(--gold)}
+details .qr,details p,label{margin-top:12px}
+details label{display:block}
+input,select{max-width:100%}
+.status-box,.progress-wrap{margin-top:12px;font-size:14px}
+.status-err{color:#ffa79b}
+.progress-track{height:9px;background:#08142c}
+.progress-bar{height:100%;background:var(--ice)}
+#credits{border-top:1px solid var(--line)}
+@media(max-width:1000px){.cards{grid-template-columns:1fr 1fr}.cards article:last-child{grid-column:1/-1}.lead p{font-size:16px}.more{margin-left:10px}.intro{padding:36px 0}}
+@media(max-width:760px){nav .row{gap:15px;font-size:13px;min-height:58px}.brand{font-size:19px}.brand i{width:20px;height:20px;margin-right:6px}nav a:nth-child(2),nav a:nth-child(4){display:none}.intro{display:block;max-width:540px}.lead,figure{width:100%}h1{font-size:clamp(48px,13vw,72px);margin:14px 0 18px}.tag{font-size:11px}.gold{padding:12px 19px}figure{margin-top:30px}.cards{grid-template-columns:1fr}section{padding:32px 0}.qr{flex-wrap:wrap}.qr>div:last-child{flex:1;min-width:110px}.qr svg{width:105px}}
+.pairs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+.pairs figure{width:100%;margin:0;border:1px solid #315188;background:#10244a;padding:0;border-radius:12px;box-shadow:none;overflow:hidden}
+.screens{padding:10px;background:#050d20}
+.screens img{border-radius:2px}
+.screens img+img{width:80%;margin:6px auto 0}
+.pairs figcaption{display:block;text-align:center;font-size:14px;color:#cadaef;padding:14px 10px 17px}
+.pairs strong{display:block;font-size:17px;color:white;margin-bottom:4px}
+#install{border-top:1px solid var(--line)}
+@media(max-width:930px){.pairs{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){nav a:nth-child(2){display:block}nav .git{display:none}}
+@media(max-width:540px){.pairs{grid-template-columns:1fr;max-width:420px;margin:auto}}
+@media(max-width:365px){nav .row{gap:8px;font-size:12px}.brand{font-size:16px}}
+nav .row{gap:clamp(16px,2vw,30px);min-height:66px}
+.games,.games button{display:flex;align-items:center;gap:8px}
+.games a,.games button{font:750 14px/20px system-ui;padding:7px 13px;border-radius:7px}
+.games a{background:var(--gold);color:#091b40}
+.games button:disabled{opacity:1;color:#b1c1da;background:#152b51;border-color:#3b5582;cursor:not-allowed;box-shadow:none}
+.tag a{color:var(--gold);text-transform:none;letter-spacing:.04em}
+.intro{padding:28px 0}
+.intro figure{width:46%}
+.lead{width:50%}
+h1{font-size:clamp(54px,6.2vw,82px);margin:12px 0 18px}
+.lead p{margin-bottom:18px}
+#install{padding-top:32px;border-top:0}
+#gameplay{border-top:1px solid var(--line)}
+#btnWriteSd{background:var(--gold);color:#081935;border-color:#ffe992}
+#sdHint{margin-top:11px;line-height:1.4}
+@media(max-width:950px){nav .git,nav a[href="#credits"]{display:none}}
+@media(max-width:760px){
+ nav .row{flex-wrap:wrap;gap:10px 16px;padding:13px 0}
+ nav a[href="#gameplay"]{display:block}
+ .games{width:100%}
+ .games a,.games button{padding:4px 10px;font-size:13px}
+ .intro{padding:23px 0}
+ .lead,.intro figure{width:100%}
+ .intro figure{margin-top:22px}
+ h1{font-size:clamp(46px,13vw,72px)}
+ .tag{letter-spacing:.09em}
 }
-
-* { box-sizing: border-box; }
-
-body {
-  margin: 0;
-  color: var(--ink);
-  font-family: "Chakra Petch", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  /* Bright sunny Kattelox Island daytime sky + subtle PS1 subscreen diagonal grid */
-  background-color: #2993eb;
-  background-image:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1200' height='420' viewBox='0 0 1200 420'%3E%3Cg fill='%23ffffff' fill-opacity='0.88'%3E%3Cellipse cx='120' cy='310' rx='160' ry='62'/%3E%3Cellipse cx='250' cy='335' rx='130' ry='55'/%3E%3Cellipse cx='470' cy='275' rx='120' ry='46'/%3E%3Cellipse cx='565' cy='295' rx='95' ry='42'/%3E%3Cellipse cx='860' cy='255' rx='150' ry='52'/%3E%3Cellipse cx='990' cy='280' rx='135' ry='48'/%3E%3Cellipse cx='1130' cy='320' rx='160' ry='65'/%3E%3C/g%3E%3Cg fill='%23dff6ff' fill-opacity='0.65'%3E%3Cellipse cx='200' cy='370' rx='260' ry='78'/%3E%3Cellipse cx='640' cy='360' rx='300' ry='72'/%3E%3Cellipse cx='1040' cy='380' rx='260' ry='80'/%3E%3C/g%3E%3C/svg%3E"),
-    repeating-linear-gradient(
-      45deg,
-      rgba(255, 255, 255, 0.06) 0px,
-      rgba(255, 255, 255, 0.06) 24px,
-      transparent 24px,
-      transparent 48px
-    ),
-    linear-gradient(180deg, #1065c8 0%, #3aa8f5 32%, #8cd9ff 62%, #1b5eb8 100%);
-  background-repeat: repeat-x, repeat, no-repeat;
-  background-position: top center, 0 0, 0 0;
-  background-size: 1200px 420px, 68px 68px, 100% 100%;
-  background-attachment: fixed;
-  line-height: 1.5;
-  min-height: 100vh;
-}
-
-.wrap {
-  max-width: 940px;
-  margin: 0 auto;
-  padding: 18px 16px 64px;
-}
-
-/* --- PS1 Mega Man Legends Subscreen Top Bar --- */
-.top-strip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 9px 14px;
-  margin-bottom: 18px;
-  background: linear-gradient(180deg, #1559d6 0%, #0b3496 100%);
-  border: 3px solid #ffffff;
-  border-radius: 6px;
-  box-shadow: 0 4px 0 #071d5c, 0 10px 22px rgba(7, 32, 92, 0.35);
-  color: #fff;
-  font-family: "Silkscreen", ui-monospace, monospace;
-  font-size: 11px;
-  letter-spacing: 0.04em;
-}
-
-.strip-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  text-shadow: 2px 2px 0 #071952;
-}
-
-.led-dot {
-  width: 11px;
-  height: 11px;
-  background: var(--mm-teal);
-  border: 2px solid #fff;
-  box-shadow: 0 0 10px var(--mm-teal);
-}
-
-.strip-right {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-}
-
-.hud-chip {
-  padding: 3px 8px;
-  background: #071a59;
-  border: 2px solid var(--mm-teal);
-  border-radius: 3px;
-  color: #d6fffb;
-  font-size: 10px;
-}
-
-.hud-chip.gold {
-  background: var(--refractor);
-  border-color: #fff;
-  color: #1c1000;
-  font-weight: 700;
-}
-
-/* --- Sunny Kattelox Hero Banner --- */
-header.hero {
-  position: relative;
-  text-align: center;
-  padding: 28px 22px 26px;
-  margin-bottom: 20px;
-  border-radius: 12px;
-  border: 4px solid #ffffff;
-  background:
-    radial-gradient(circle at 50% 15%, rgba(255, 245, 185, 0.45), transparent 55%),
-    linear-gradient(180deg, #1b82eb 0%, #3cb5ff 55%, #b3ecff 100%);
-  box-shadow:
-    inset 0 0 0 3px var(--mm-blue),
-    0 6px 0 #0b2d80,
-    0 16px 34px rgba(8, 36, 98, 0.35);
-  overflow: hidden;
-}
-
-/* Teal armor trim stripe along bottom of hero */
-header.hero::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 10px;
-  background: repeating-linear-gradient(
-    90deg,
-    var(--mm-blue) 0 42px,
-    var(--mm-teal) 42px 84px,
-    var(--refractor) 84px 96px
-  );
-  border-top: 2px solid #fff;
-}
-
-.hero-inner { position: relative; z-index: 1; }
-
-.hero-emblem-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 5px 14px;
-  margin-bottom: 10px;
-  background: var(--flutter-red);
-  border: 2px solid #fff;
-  border-radius: 4px;
-  box-shadow: 0 3px 0 #8a1622;
-  color: #fff;
-  font-family: "Silkscreen", ui-monospace, monospace;
-  font-size: 11px;
-  letter-spacing: 0.05em;
-}
-
-h1.mml-title {
-  margin: 0;
-  font-size: clamp(2.5rem, 6.8vw, 4.1rem);
-  font-weight: 700;
-  font-style: italic;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  line-height: 1.02;
-  background: linear-gradient(180deg, #ffffff 0%, #f5fbff 42%, #87d6ff 55%, #ffffff 74%, #c2dcf7 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  filter:
-    drop-shadow(0 4px 0 #0a2d82)
-    drop-shadow(0 0 2px #0a2d82)
-    drop-shadow(0 8px 18px rgba(8, 36, 108, 0.4));
-}
-
-.hero-subline {
-  display: inline-block;
-  margin: 10px 0 12px;
-  padding: 4px 14px;
-  background: var(--mm-blue-deep);
-  border: 2px solid var(--mm-teal);
-  border-radius: 4px;
-  font-family: "Silkscreen", ui-monospace, monospace;
-  font-size: 11px;
-  color: var(--refractor-hi);
-  letter-spacing: 0.06em;
-}
-
-.subtitle {
-  margin: 0 auto;
-  max-width: 680px;
-  color: #09245e;
-  font-weight: 700;
-  font-size: 1.02rem;
-  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.85);
-}
-
-/* --- Authentic 1998 PS1 Mega Man Legends Dialogue Box --- */
-.dialogue-box {
-  position: relative;
-  background: linear-gradient(180deg, #102080 0%, #070f4f 100%);
-  border: 3px solid #ffffff;
-  border-radius: 6px;
-  padding: 15px 18px;
-  margin-bottom: 22px;
-  box-shadow:
-    inset 0 0 0 2px #2c67e8,
-    0 5px 0 #050a33,
-    0 12px 24px rgba(6, 18, 66, 0.4);
-  color: #ffffff;
-  font-size: 0.98rem;
-  text-shadow: 2px 2px 0 #030726;
-}
-
-.dialogue-speaker {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
-  padding: 2px 10px;
-  background: var(--refractor);
-  border: 2px solid #fff;
-  border-radius: 3px;
-  color: #1a1000;
-  font-family: "Silkscreen", ui-monospace, monospace;
-  font-size: 11px;
-  font-weight: 700;
-  text-shadow: none;
-}
-
-.blink-tri {
-  display: inline-block;
-  margin-left: 8px;
-  color: var(--refractor);
-  animation: blink 0.9s steps(2, start) infinite;
-}
-@keyframes blink { 50% { opacity: 0; } }
-
-/* --- Crisp Mega Man Armor Cards (Ice-White Interior + Royal Cobalt Header Bar) --- */
-.card {
-  position: relative;
-  background: linear-gradient(180deg, var(--card-bg) 0%, var(--card-tint) 100%);
-  border: 3px solid var(--mm-blue);
-  border-radius: 10px;
-  padding: 0 22px 22px;
-  margin-bottom: 24px;
-  box-shadow:
-    inset 0 0 0 2px #ffffff,
-    0 6px 0 var(--mm-blue-deep),
-    0 16px 32px rgba(8, 34, 96, 0.32);
-  overflow: hidden;
-}
-
-.card-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: 0 -22px 16px;
-  padding: 12px 18px;
-  background: linear-gradient(180deg, #1962e0 0%, #0e3ea8 100%);
-  border-bottom: 4px solid var(--mm-teal);
-  color: #ffffff;
-}
-
-.step-num {
-  padding: 4px 10px;
-  border-radius: 4px;
-  font-family: "Silkscreen", ui-monospace, monospace;
-  font-weight: 700;
-  font-size: 12px;
-  background: var(--refractor);
-  border: 2px solid #ffffff;
-  color: #1a1000;
-  box-shadow: 0 2px 0 var(--refractor-lo);
-  flex-shrink: 0;
-}
-
-.card h2 {
-  margin: 0;
-  font-size: 1.18rem;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  text-shadow: 2px 2px 0 #071e5c;
-}
-
-.card p { color: var(--ink-muted); font-weight: 600; }
-
-/* --- Ruins Scanner Drop Zone --- */
-.drop-zone {
-  border: 3px dashed var(--mm-blue);
-  border-radius: 8px;
-  background:
-    repeating-linear-gradient(
-      -45deg,
-      rgba(66, 232, 216, 0.09) 0px,
-      rgba(66, 232, 216, 0.09) 14px,
-      transparent 14px,
-      transparent 28px
-    ),
-    #ffffff;
-  padding: 28px 18px;
-  text-align: center;
-  cursor: pointer;
-  transition: border-color 0.15s, transform 0.1s, box-shadow 0.15s;
-}
-
-.drop-zone:hover, .drop-zone.dragover {
-  border-color: var(--flutter-red);
-  box-shadow: 0 0 0 4px rgba(255, 208, 56, 0.45);
-  transform: translateY(-1px);
-}
-
-.drop-icon { display: inline-flex; margin-bottom: 8px; }
-
-.drop-title {
-  font-weight: 700;
-  font-size: 1.1rem;
-  color: var(--mm-blue-deep);
-  margin-bottom: 4px;
-}
-
-.drop-hint {
-  color: var(--ink-muted);
-  font-size: 11px;
-  font-family: "Silkscreen", ui-monospace, monospace;
-}
-
-/* --- Status Readout --- */
-.status-box {
-  margin-top: 14px;
-  padding: 12px 14px;
-  border-radius: 6px;
-  font-size: 0.9rem;
-  word-break: break-word;
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
-  font-weight: 600;
-}
-.status-info { background: #dff2ff; border: 2px solid var(--mm-blue); color: #092578; }
-.status-ok   { background: #dcfce7; border: 2px solid var(--ok); color: #064e3b; }
-.status-err  { background: #ffe4e6; border: 2px solid var(--err); color: #881337; }
-
-/* --- Radio Cards --- */
-.options-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 12px;
-  margin: 16px 0;
-}
-
-.radio-card {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  padding: 13px 14px;
-  border-radius: 8px;
-  background: #ffffff;
-  border: 2px solid var(--steel);
-  cursor: pointer;
-  transition: border-color 0.15s, box-shadow 0.15s;
-}
-
-.radio-card:has(input:checked) {
-  border-color: var(--mm-blue);
-  background: #e6f9ff;
-  box-shadow: inset 4px 0 0 var(--mm-teal), 0 3px 0 #a3c8f0;
-}
-
-.radio-card input { margin-top: 4px; accent-color: var(--mm-blue); }
-.radio-card strong { color: var(--mm-blue-deep); }
-.radio-card small { display: block; color: var(--ink-muted); margin-top: 2px; font-size: 0.88rem; }
-
-/* --- Chunky Console Buttons --- */
-.btn-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-top: 14px;
-}
-
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 12px 20px;
-  border-radius: 6px;
-  border: 3px solid #ffffff;
-  font-family: "Silkscreen", ui-monospace, monospace;
-  font-weight: 700;
-  font-size: 12px;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  cursor: pointer;
-  text-decoration: none;
-  transition: transform 0.08s, filter 0.15s;
-}
-
-.btn:hover:not(:disabled) { filter: brightness(1.07); transform: translateY(-2px); }
-.btn:active:not(:disabled) { transform: translateY(1px); }
-.btn:disabled { opacity: 0.45; cursor: not-allowed; }
-
-.btn-primary {
-  background: linear-gradient(180deg, #1b70f5 0%, #0d43b5 100%);
-  box-shadow: 0 4px 0 #07226b;
-  color: #ffffff;
-}
-
-.btn-gold {
-  background: linear-gradient(180deg, #ffdd57 0%, #f09e0f 100%);
-  box-shadow: 0 4px 0 #9e5800;
-  color: #1c1000;
-}
-
-.btn-secondary {
-  background: linear-gradient(180deg, #25b8b0 0%, #107d7c 100%);
-  box-shadow: 0 4px 0 #084a4c;
-  color: #ffffff;
-}
-
-.disabled { opacity: 0.6; }
-
-/* --- Mega Man Legends Segmented Energy / Life Gauge Progress Bar --- */
-.progress-wrap {
-  margin-top: 16px;
-  padding: 12px 14px;
-  background: var(--dlg-navy);
-  border: 3px solid #ffffff;
-  border-radius: 8px;
-  box-shadow: 0 4px 0 #040933;
-}
-
-.gauge-head {
-  display: flex;
-  justify-content: space-between;
-  font-family: "Silkscreen", ui-monospace, monospace;
-  font-size: 10px;
-  color: var(--refractor-hi);
-  margin-bottom: 7px;
-}
-
-.progress-track {
-  height: 18px;
-  border-radius: 4px;
-  background: #040a29;
-  border: 2px solid var(--mm-teal);
-  overflow: hidden;
-}
-
-.progress-bar {
-  height: 100%;
-  width: 0%;
-  background:
-    repeating-linear-gradient(
-      90deg,
-      transparent 0px,
-      transparent 20px,
-      #08125c 20px,
-      #08125c 24px
-    ),
-    linear-gradient(180deg, #fff5a8 0%, #ffbe2e 50%, #eb6b00 100%);
-  box-shadow: 0 0 12px rgba(255, 208, 56, 0.7);
-  transition: width 0.12s linear;
-}
-
-.progress-label {
-  margin-top: 7px;
-  font-size: 0.84rem;
-  color: #cde8ff;
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
-}
-
-/* --- FBI QR Box --- */
-.qr-layout {
-  display: grid;
-  grid-template-columns: 236px 1fr;
-  gap: 22px;
-  align-items: center;
-}
-
-@media (max-width: 660px) {
-  .qr-layout { grid-template-columns: 1fr; text-align: center; }
-  .qr-box { margin: 0 auto; }
-}
-
-.qr-box {
-  background: #ffffff;
-  padding: 10px;
-  border-radius: 8px;
-  border: 4px solid var(--mm-blue);
-  width: 236px;
-  height: 236px;
-  display: grid;
-  place-items: center;
-  box-shadow: 0 5px 0 var(--mm-blue-deep), 0 0 0 2px var(--mm-teal);
-}
-
-.qr-url {
-  display: inline-block;
-  margin-top: 10px;
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
-  font-size: 0.78rem;
-  color: var(--ink-muted);
-  word-break: break-all;
-}
-
-/* --- Digger Equipment Feature Grid --- */
-.features {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 12px;
-}
-
-.feat {
-  background: #ffffff;
-  border: 2px solid var(--mm-blue);
-  border-top: 5px solid var(--mm-teal);
-  border-radius: 8px;
-  padding: 13px 14px;
-  font-size: 0.92rem;
-  color: var(--ink-muted);
-  box-shadow: 0 3px 0 #bad7f5;
-}
-
-.feat strong {
-  color: var(--mm-blue-deep);
-  display: block;
-  margin-bottom: 4px;
-  font-family: "Silkscreen", ui-monospace, monospace;
-  font-size: 11px;
-}
-
-code {
-  background: #0a2268;
-  color: #a8f8ff;
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
-  font-size: 0.86em;
-}
-
-.dialogue-box code {
-  background: #1b36a8;
-  color: var(--refractor-hi);
-  border: 1px solid rgba(255, 255, 255, 0.35);
-}
-
-ol.steps {
-  padding-left: 22px;
-  margin: 16px 0 0;
-  color: var(--ink);
-  font-weight: 600;
-}
-ol.steps li { margin-bottom: 7px; }
-
-footer {
-  text-align: center;
-  margin-top: 26px;
-  padding: 16px;
-  background: rgba(8, 22, 74, 0.88);
-  border: 2px solid #ffffff;
-  border-radius: 8px;
-  color: #d6ecff;
-  font-size: 0.88rem;
-}
-
-footer a {
-  color: var(--refractor-hi);
-  font-weight: 700;
-}
-
-.language-pack {
-  margin-top: 1.1rem;
-  padding: 1rem;
-  background: var(--card-tint);
-  border: 2px solid var(--steel);
-  border-radius: .6rem;
-  overflow-wrap: anywhere;
-}
-.language-pack summary { font-weight: 700; color: var(--mm-blue-deep); cursor: pointer; }
-.language-pack small { margin-left: .5rem; color: var(--ink-muted); }
-.language-pack label:not([hidden]) { display: block; margin: .8rem 0; font-weight: 700; }
-.language-pack input, .language-pack select {
-  display: block;
-  width: 100%;
-  padding: .6rem;
-  margin-top: .3rem;
-  color: var(--ink);
-  background: white;
-  border: 1px solid var(--steel);
-  border-radius: .35rem;
-  font: inherit;
-}
-#packStatus { font-weight: 700; }
+@media(max-width:410px){nav .row{gap:9px}.brand{font-size:17px}nav .row{font-size:12px}}
+@media(max-width:345px){nav a[href="#gameplay"]{display:none}}
