@@ -106,3 +106,17 @@ h1{font-size:clamp(54px,6.2vw,82px);margin:12px 0 18px}
 }
 @media(max-width:410px){nav .row{gap:9px}.brand{font-size:17px}nav .row{font-size:12px}}
 @media(max-width:345px){nav a[href="#gameplay"]{display:none}}
+#archive{display:grid;gap:14px}
+#archive article{display:grid;grid-template-columns:1fr 120px minmax(230px,28%);gap:24px;align-items:center}
+#archive h3{margin:5px 0 8px}
+#archive p,#archive .qr{margin:0}
+#archive article>div:first-child small,.rollback{color:var(--gold);font-weight:700}
+.rollback{font-size:14px;display:block;margin-top:6px}
+#stableBuild{margin-top:12px}
+#rollback{scroll-margin-top:20px}
+@media(max-width:760px){
+ #archive article{grid-template-columns:86px minmax(0,1fr);gap:14px;padding:16px}
+ #archive article>div:first-child{grid-column:1/-1}
+ #archive .qr svg{width:86px}
+ #archive .downloads{flex-wrap:wrap;gap:0}
+}

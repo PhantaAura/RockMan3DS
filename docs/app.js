@@ -11,9 +11,8 @@
   "use strict";
 
   const EXPECTED_ROCK_NEO_SHA1 = "ffc08fd2b6113e84dc0e75ba63a4feaca0eb1d46";
-  const RELEASE_BASE = "https://github.com/PhantaAura/RockMan3DS/releases/latest/download";
-  const CIA_URL = `${RELEASE_BASE}/RockMan3DS.cia`;
-  const DSX_URL = `${RELEASE_BASE}/RockMan3DS.3dsx`;
+  const CIA_URL = global.RockManReleases?.current.cia;
+  const DSX_URL = global.RockManReleases?.current['3dsx'];
   const UNISTORE_URL = "https://phantaaura.github.io/RockMan3DS/unistore/rockman3ds.unistore";
 
   /* --- CRC32 for standard ZIP files --- */
@@ -475,14 +474,11 @@
   document.addEventListener("DOMContentLoaded", () => {
     if ($("qrBox")) {
       // Render crisp FBI QR Code for RockMan3DS.cia + RockMan3DS UniStore QR Code
-      $("qrBox").innerHTML = global.RockManQR.renderQRToSvg(CIA_URL, 210);
+      global.RockManReleases.init();
       if ($("qrUniBox")) {
         $("qrUniBox").innerHTML = global.RockManQR.renderQRToSvg(UNISTORE_URL, 175);
         $("uniUrlText").textContent = UNISTORE_URL;
       }
-      $("ciaDirectLink").href = CIA_URL;
-      $("dsxDirectLink").href = DSX_URL;
-      $("qrUrlText").textContent = CIA_URL;
     }
 
     // Show direct-to-SD button on Chromium/Edge browsers that support File System Access API

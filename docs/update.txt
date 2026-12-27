@@ -1,0 +1,4 @@
+RockMan3DS v1.1.0 11
+1739200 6eaab0bd6aaadb3551caffd1735b0e2459a741af92036ddd757b37bf1ef7de0a
+2535824 b8dc2f8fbaf4d49560b82cba7f6bf262221eafb357b80074c47b542e548b1d50
+Improves XA playback, CD reads, texture memory and recovery of backed-up settings.
