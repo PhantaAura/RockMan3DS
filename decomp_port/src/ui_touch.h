@@ -83,7 +83,8 @@ static int hit(int x,int y,int mode){
     }
     if(tab==FINDS && !find_open){
         if(y<35 && x>=225)return 76;
-        if(world_view || !progress.total || y<192 || (x>=190 && progress.total==progress.found))return -1;
+        if(world_view)return y>=195 && x>=178?77:-1;
+        if(!progress.total || y<192 || (x>=190 && progress.total==progress.found))return -1;
         return x<190?67:75;
     }
     if(tab==FINDS && find_open){
@@ -199,7 +200,8 @@ static uint16_t touch_event(int held,int down,int up,int x,int y){
     else if(b==64){g_3ds_lockon_toggle^=1;g_3ds_lockon_latched=0;psx_settings_save();}
     else if(b==65 && psx_can_save_now())g_3ds_data_save_req=1;
     else if(b==66)g_ui_center=1;
-    else if(b==76)world_view^=1;
+    else if(b==76)world_view=!world_view;
+    else if(b==77)world_view=3-world_view;
     else if(b==73){tab=REPORT;export_result=0;}
     else if(b==74){tab=OPTIONS;page=HOME;}
     else if(b>=80 && b<=83){

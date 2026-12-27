@@ -400,6 +400,8 @@ int main(void){
     tap(25,211);assert(tab==FINDS && !find_open);
     tap(265,18);assert(world_view);
     tap(110,211);assert(!find_open);
+    tap(245,217);assert(world_view==2);
+    tap(245,217);assert(world_view==1);
     tap(265,18);assert(!world_view);
     tap(110,211);assert(find_open && find_room==0);
     tap(180,207);assert(find_room==2);
@@ -501,11 +503,103 @@ int main(void){
 }
 ''')
 print('PASS duplicate spawns, room changes, save flag rollback and short overlays')
+run((ROOT/'src/ui_finds.h').read_text().replace('#pragma once','')+'''
+static uint8_t bits[256];
+static ProgressState state;
+static void put(int n){bits[n/8]|=128u>>(n%8);}
+static Checklist count(void){return global_count(bits,&state);}
+int main(int argc,char **argv){
+    int limit=0;
+    for(int i=0;i<CHECK_GROUPS;i++)limit+=check_limits[i];
+    assert(limit==GLOBAL_TOTAL && count().total==0);
+    for(int limit=GLOBAL_TOTAL;limit<=GLOBAL_TOTAL+1;limit++){
+        for(int n=0;n<=limit;n++){
+            Checklist c={.total=n,.limit=limit};
+            assert((completion_tenths(c)==1000)==(n==limit));
+            if(n>0)assert(completion_tenths(c)>0);
+        }
+    }
+    for(int i=0;i<2048;i++){
+        put(i);
+        Checklist c=count();
+        for(int k=0;k<CHECK_GROUPS;k++)assert(c.done[k]<=check_limits[k]);
+        if(i>=0x600 || (i>=0x318 && i<0x320))assert(!c.total);
+        memset(bits,0,sizeof bits);
+    }
+    /* Actual normal new-game flags, stock, optional starting bonus. */
+    put(0x527);put(0x4c0);
+    for(int i=0x580;i<=0x58f;i++)put(i);
+    put(0x5a3);put(0x5a4);put(0x5c0);
+    assert(!count().total);
+    put(0x590);assert(!count().total && count().limit==GLOBAL_TOTAL+1);
+    put(0x510);assert(count().total==1 && count().limit==GLOBAL_TOTAL+1);
+    put(0x206);put(0x207);assert(!count().done[QUESTS_WORLD]);
+    put(0x205);assert(count().done[QUESTS_WORLD]==1);
+    put(0x54b);assert(!count().done[DONATIONS_WORLD]);
+    put(0x38);assert(count().done[DONATIONS_WORLD]==1);
+    put(0x21e);assert(count().done[QUESTS_WORLD]==2);
+    put(0x569);assert(count().done[QUESTS_WORLD]==2);
+    memset(bits,0,sizeof bits);
+    int input=0x559;
+    for(unsigned r=0;r<sizeof(recipes)/sizeof(*recipes);r++){
+        memset(bits,0,sizeof bits);
+        for(int j=0;j<recipes[r].size;j++)put(input++);
+        assert(count().done[MATERIALS_WORLD]==recipes[r].size);
+        memset(bits,0,sizeof bits);
+        put(0x2f4+r);assert(count().done[MATERIALS_WORLD]==recipes[r].size);
+        memset(bits,0,sizeof bits);
+        put(recipes[r].result);assert(count().done[MATERIALS_WORLD]==recipes[r].size);
+    }
+    assert(input==0x57d);
+    /* Late-game fixture with only the necessary bits. No inventory
+     * materials, pending trades, shop bits or temporary flags. */
+    memset(bits,0,sizeof bits);
+    for(unsigned i=0;i<sizeof(global_rewards);i++)put(0x400+global_rewards[i]);
+    for(int i=0x320;i<=0x33f;i++)put(i);
+    for(int i=0x500;i<=0x53d;i++)if(i!=0x510 && i!=0x527)put(i);
+    for(int i=0x4c2;i<=0x4cd;i++)put(i);
+    for(int i=0x38;i<=0x3f;i++)put(i);
+    for(int i=0x50;i<=0x5c;i++)put(i);
+    int milestones[]={0x34a,0x201,0x202,0x203,0x314,0x315,0x205,0x207,0x211,0x213,
+                      0x214,0x21b,0x234,0x37,0x2f,0x1e0,0x1e1,0x1e2};
+    for(unsigned i=0;i<sizeof(milestones)/sizeof(int);i++)put(milestones[i]);
+    state.life_max=160;state.capacity=99;state.restored=1;
+    memcpy(state.levels,max_levels,sizeof(max_levels));
+    for(int i=0;i<2048;i++)if(checked_flag(bits,i)){
+        bits[i/8]^=128u>>(i%8);
+        assert(completion_tenths(count())<1000);
+        put(i);
+    }
+    for(int w=0;w<12;w++)for(int j=0;j<5;j++)if(state.levels[w][j]){
+        state.levels[w][j]--;assert(count().total==GLOBAL_TOTAL-1);
+        state.levels[w][j]++;
+    }
+    state.restored=0;assert(count().total==GLOBAL_TOTAL-1);state.restored=1;
+    state.capacity=98;assert(count().total==GLOBAL_TOTAL-1);state.capacity=99;
+    state.life_max=144;assert(count().total==GLOBAL_TOTAL-1);state.life_max=160;
+    Checklist all=count();
+    for(int k=0;k<CHECK_GROUPS;k++)assert(all.done[k]==check_limits[k]);
+    assert(all.total==GLOBAL_TOTAL && completion_tenths(all)==1000);
+    put(0x590);assert(completion_tenths(count())<1000);
+    put(0x510);assert(completion_tenths(count())==1000);
+    bits[0x590/8]&=127;
+    bits[0x510/8]&=127;
+    state.levels[0][0]--;
+    assert(count().total==GLOBAL_TOTAL-1);
+    state.levels[0][0]++;
+    bits[0x55/8]&=~(128u>>(0x55%8));
+    assert(count().total==GLOBAL_TOTAL-1);
+    memset(bits,0,sizeof bits);
+    memset(&state,0,sizeof state);
+    assert(!count().total);
+}
+''')
+print("PASS all 2048 isolated scene bits, crafting, quest outcomes, donations, upgrades, 100% threshold and rollback")
 if args.sd:
     run((ROOT/'src/ui_finds.h').read_text().replace('#pragma once','')+'''
     int main(int argc,char **argv){
         static uint8_t data[0x100000],flags[256],seen[128];
-        assert(GLOBAL_TOTAL==74 && global_count(flags).total==0);
+
         for(unsigned i=0;i<sizeof(find_layouts)/sizeof(*find_layouts);i++){
             int stage=find_layouts[i].stage;
             char path[2048];
@@ -534,17 +628,43 @@ if args.sd:
             seen[global_rewards[i]]=0;
         }
         for(int i=0;i<128;i++)assert(!seen[i]);
-        flags[0x440/8]=0x80;
-        flags[0x4c0/8]=0xe0;
-        flags[0x318/8]=0x82;
-        Checklist c=global_count(flags);
-        assert(c.finds==1 && c.weapons==1 && c.locations==1 && c.total==3);
-        memset(flags,255,sizeof flags);
-        assert(global_count(flags).total==GLOBAL_TOTAL);
-        flags[0x440/8]&=127;
-        assert(global_count(flags).total==GLOBAL_TOTAL-1);
-        memset(flags,0,sizeof flags);
-        assert(!global_count(flags).total);
+        ProgressState state={0};
+        assert(global_count(flags,&state).total==0);
+        char path[2048];
+        snprintf(path,sizeof(path),"%s/SUPPORT.BIN",argv[1]);
+        FILE *support=fopen(path,"rb");assert(support);
+        assert(fseek(support,0x4690,SEEK_SET)==0);
+        int next=0x59;
+        for(unsigned i=0;i<sizeof(recipes)/sizeof(*recipes);i++){
+            uint8_t row[8];assert(fread(row,1,8,support)==8);
+            for(int j=0;j<3;j++)assert(row[j]==(j<recipes[i].size?next++:255));
+            assert(row[4]==i && row[5]==0 && row[6]==0 && row[7]==0);
+            assert(recipes[i].result==(row[3]>=128?0x4c0+row[3]-128:0x500+row[3]));
+        }
+        assert(fgetc(support)==255 && next==0x7d);
+        fclose(support);
+        snprintf(path,sizeof(path),"%s/../../ROCK_NEO.EXE",argv[1]);
+        FILE *exe=fopen(path,"rb");assert(exe);
+        assert(fseek(exe,0x8d8ec-0xf800+40,SEEK_SET)==0);
+        for(int w=0;w<12;w++)for(int j=0;j<5;j++){
+            uint16_t costs[4];assert(fread(costs,2,4,exe)==4);
+            for(int i=0;i<4;i++)assert(!!costs[i]==(i<max_levels[w][j]));
+        }
+        fclose(exe);
     }
     ''',(args.sd/'CDDATA/DAT').resolve())
     print('PASS original stage reward tables and invalid room pointers')
+    # Inspect only game message blocks. A random opcode in a texture is not evidence.
+    expected={0x320:('ST0E',4),0x324:('ST14',5),0x329:('ST13_00',6),
+              0x32f:('ST1A_00',4),0x333:('ST09_00',13),0x34a:('ST03_05',1)}
+    for first,(stage,n) in expected.items():
+        raw=(args.sd/'CDDATA/DAT'/(stage+'.BIN')).read_bytes()
+        blocks=[raw[i+2048:i+2048+size] for i in range(0,len(raw),2048)
+                for kind,size,_,addr in [struct.unpack_from('<4I',raw,i)]
+                if kind==0 and addr==0x80153000 and i+2048+size<=len(raw)]
+        assert len(blocks)==1
+        for flag in range(first,first+n):
+            field=struct.pack('<H',flag)
+            assert re.search(b'\x9c'+re.escape(field)+b'.\xff\x9a'+re.escape(field),blocks[0],re.S)
+            assert b'\x9b'+field not in blocks[0]
+    print('PASS US script guards for 33 one-time finds, all 22 recipes and 60 upgrade price rows')

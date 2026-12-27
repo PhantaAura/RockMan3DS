@@ -233,27 +233,43 @@ static void map_view(void){
         button(65,198,80,37,"Prev",41);button(149,198,80,37,"Locate",42);button(233,198,82,37,"Next",43);
     }else label(66,206,247,.52f,stage_display_name(stage),WHITE,1);
 }
+static void percent_text(char *s,size_t size){
+    int n=completion_tenths(overall);
+    if(n%10)snprintf(s,size,"%d.%d%%",n/10,n%10);
+    else snprintf(s,size,"%d%%",n/10);
+}
+static int progress_width(int width){
+    if(!overall.total || !overall.limit)return 0;
+    int pixels=width*overall.total/overall.limit;
+    return pixels?pixels:1;
+}
 static void finds_view(void){
     char s[64];
     button(229,4,84,29,world_view?"Area":"Overall",76);
     if(world_view){
         label(69,5,155,.60f,"Completion",WHITE,0);
         draw_rect(68,40,245,154,17,29,58,206);
-        snprintf(s,sizeof(s),"%d / %d",overall.total,GLOBAL_TOTAL);
+        snprintf(s,sizeof(s),"%d / %d",overall.total,overall.limit);
         label(78,46,128,.56f,s,WHITE,0);
-        snprintf(s,sizeof(s),"%d%%",100*overall.total/GLOBAL_TOTAL);
+        percent_text(s,sizeof(s));
         label(246,46,57,.56f,s,MINT,1);
         box(78,73,225,7,STEEL);
-        if(overall.total)box(78,73,225*overall.total/GLOBAL_TOTAL,7,MINT);
-        const char *types[]={"Permanent finds","Special weapons","Locations unlocked"};
-        int values[]={overall.finds,overall.weapons,overall.locations};
-        int totals[]={sizeof(global_rewards),12,sizeof(location_flags)/sizeof(location_flags[0])};
-        for(int i=0;i<3;i++){
-            label(78,92+i*32,161,.51f,types[i],WHITE,0);
-            snprintf(s,sizeof(s),"%d / %d",values[i],totals[i]);
-            label(241,92+i*32,62,.51f,s,MINT,1);
+        if(overall.total)box(78,73,progress_width(225),7,MINT);
+        static const char *types[CHECK_GROUPS]={
+            "Hidden finds","Buster parts","Special weapons","Materials","Gear and keys",
+            "Side quests","Donations","Mini-games","Max upgrades","Story"
+        };
+        int first=world_view==1?0:5;
+        for(int i=first;i<first+5;i++){
+            int y=84+(i-first)*21;
+            int done=overall.done[i],limit=check_limits[i];
+            if(i==PARTS_WORLD)limit+=overall.limit-GLOBAL_TOTAL;
+            label(78,y,154,.48f,types[i],WHITE,0);
+            snprintf(s,sizeof(s),"%d / %d",done,limit);
+            label(235,y,68,.48f,s,done==limit?MINT:SILVER,1);
         }
-        label(68,204,245,.45f,"Each check counts equally",SILVER,1);
+        label(69,205,103,.46f,world_view==1?"Page 1 / 2":"Page 2 / 2",SILVER,1);
+        button(182,199,131,35,world_view==1?"More":"Previous",77);
         return;
     }
     label(69,5,155,.59f,stage_display_name(Game_work.stage_no),WHITE,0);
@@ -263,7 +279,7 @@ static void finds_view(void){
         return;
     }
     draw_rect(68,33,245,110,17,29,58,206);
-    label(77,39,162,.51f,"Found in this area",WHITE,0);
+    label(77,39,162,.51f,"Room finds in area",WHITE,0);
     snprintf(s,sizeof(s),"%d / %d",progress.found,progress.total);
     label(239,37,66,.55f,s,MINT,1);
     box(77,63,226,7,STEEL);
@@ -324,10 +340,11 @@ static void room_view(void){
         int taken=Sce_flag[(0x400+i)>>3]&(128>>(i&7));
         static const char *sources[]={"Hidden","Chest","Box"};
         char reward[48];
-        reward_name(i,reward);
+        if(taken)reward_name(i,reward);
+        else snprintf(reward,sizeof(reward),"Find %02d",n);
         draw_rect(68,y,245,26,17,29,58,191);
         label(73,y+5,47,.40f,sources[finds.source[i]],SILVER,0);
-        label(124,y+4,135,.47f,reward,finds.money[i]?GOLD:WHITE,0);
+        label(124,y+4,135,.47f,reward,taken && finds.money[i]?GOLD:WHITE,0);
         if(taken)label(261,y+5,49,.42f,"Found",MINT,1);
         else button(260,y,52,26,pinned==i?"Unpin":"Track",80+row);
     }
@@ -372,11 +389,11 @@ static void objective_view(void){
     else snprintf(text,sizeof(text),"Room %02u",Game_work.area_no);
     label(238,150,69,.41f,text,SILVER,1);
     if(pinned>=0 && pin_stage==Game_work.stage_no){
-        char name[48];
-        reward_name(pinned,name);
-        snprintf(text,sizeof(text),"Room %02d   Find %s",pin_room,name);
+        int ordinal=1;
+        for(int i=0;i<pinned;i++)if(finds.rooms[i]&(1u<<pin_room))ordinal++;
+        snprintf(text,sizeof(text),"Room %02d    Find %02d",pin_room,ordinal);
     }else if(Game_work.stage_no==0)
-        strcpy(text,Game_work.area_no==3?"Get past the guardian":"Escape the ruins");
+        strcpy(text,"Escape the ruins");
     else if(progress.left)snprintf(text,sizeof(text),"Search Room %02u for hidden items",Game_work.area_no);
     else snprintf(text,sizeof(text),"Explore %s",stage_display_name(Game_work.stage_no));
     label(77,167,227,.49f,text,WHITE,0);
@@ -411,8 +428,8 @@ static void status_view(void){
     box(77,105,226,1,STEEL);
     label(77,113,95,.47f,"Completion",WHITE,0);
     box(168,118,89,10,0x080f21);
-    if(overall.total)box(170,120,85*overall.total/GLOBAL_TOTAL,6,MINT);
-    snprintf(s,sizeof(s),"%d%%",100*overall.total/GLOBAL_TOTAL);
+    if(overall.total)box(170,120,progress_width(85),6,MINT);
+    percent_text(s,sizeof(s));
     label(259,111,48,.52f,s,MINT,1);
     objective_view();
     if(psx_can_save_now())panel(69,199,121,35,pressed==65);

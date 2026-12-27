@@ -463,6 +463,7 @@ static void draw_text(float x,float y,float scale,const char *s,uint8_t r,uint8_
 }
 
 #include "ui_finds.h"
+#include "code_8003AC24.h"
 static const char *stage_display_name(uint8_t stage){
     static char name[48];
     if(!stage)return "Tutorial Ruins";
@@ -502,8 +503,22 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
     int w=pl->weapon_right_no;
     progress=count_finds(&finds,Game_work.stage_no,Game_work.area_no,Sce_flag);
     int sw=energy_slot(pl);
-    overall=global_count(Sce_flag);
-    int key[]={world_view,overall.finds,overall.weapons,overall.locations,pl->life,pl->life_max,sw,sw?pl->rec[sw].val:0,sw?pl->rec[sw].idx[1]:0,pinned,pin_room,find_open,find_room,find_page,progress.found,progress.total,progress.left,mode,tab,page,pressed,map_page,touch_look,export_result,save_status,progress.items,progress.item_total,progress.room_total,
+    ProgressState state={.life_max=pl->life_max,.capacity=Game_work.unk07D};
+    if(mode==PLAY){
+        /* Same four buildings and two damage counters as func_8010EB68.
+         * Check the actual condition, not the transient donation menu. */
+        state.restored=!Game_work.unk062[4] && !Game_work.unk062[5] &&
+            func_8003B2D4(6,0x205)==3 && func_8003B2D4(6,0xfc)==3 &&
+            func_8003B2D4(6,0x120)==3 && func_8003B2D4(5,0x26)==3;
+        for(int w=0;w<12;w++){
+            memcpy(state.levels[w],pl->rec[w+2].idx,4);
+            state.levels[w][4]=pl->rec[w+2].sp_perform;
+        }
+        Checklist result=global_count(Sce_flag,&state);
+        if(memcmp(result.done,overall.done,sizeof(result.done)))psx_botui_invalidate();
+        overall=result;
+    }
+    int key[]={world_view,overall.limit,overall.total,pl->life,pl->life_max,sw,sw?pl->rec[sw].val:0,sw?pl->rec[sw].idx[1]:0,pinned,pin_room,find_open,find_room,find_page,progress.found,progress.total,progress.left,mode,tab,page,pressed,map_page,touch_look,export_result,save_status,progress.items,progress.item_total,progress.room_total,
         Game_work.stage_no,Game_work.area_no,Game_work.sce_no,Game_work.money,Game_work.unk07C,
         w,pl->tbl_sel,pl->unk44E,
         g_3ds_lockon_latched,psx_can_save_now(),g_3ds_show_fps?g_3ds_fps_x10:0,

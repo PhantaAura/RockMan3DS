@@ -67,30 +67,109 @@ static void index_finds(FindIndex *idx,int stage,const uint8_t *data,uint32_t si
     idx->stage=stage;
 }
 
-/* Global checklist, independent of the loaded overlay. The disc regression
- * reconstructs this union from all supported spawn tables. The other bits
- * are the original special weapon menu slots (excluding the starting arm)
- * and the seven distinct location gates in func_8005FDE4. */
+/* US stage reward IDs, deduplicated across rooms. */
 static const uint8_t global_rewards[]={
     1,2,3,4,5,7,9,10,13,14,15,17,22,23,25,27,
     64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,
     84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101,102
 };
-static const uint16_t location_flags[]={0x318,0x319,0x31a,0x31b,0x31c,0x31d,0x31f};
-enum { GLOBAL_TOTAL=sizeof(global_rewards)+12+sizeof(location_flags)/sizeof(location_flags[0]) };
+/* The item shop also uses 580..5ff for its stock. Those bits alone
+ * are NOT acquisition history. Keep the US slot map and test it against
+ * SUPPORT.BIN and ROCK_NEO.EXE in the disc-backed regression. */
+enum {
+    FINDS_WORLD, PARTS_WORLD, ARMS_WORLD, MATERIALS_WORLD, GEAR_WORLD,
+    QUESTS_WORLD, DONATIONS_WORLD, GAMES_WORLD, UPGRADES_WORLD, STORY_WORLD,
+    CHECK_GROUPS
+};
+enum { DISC_FINDS=sizeof(global_rewards)+32+1, GLOBAL_TOTAL=DISC_FINDS+31+12+37+29+14+8+5+14+13 };
+static const uint8_t check_limits[CHECK_GROUPS]={DISC_FINDS,31,12,37,29,14,8,5,14,13};
+typedef struct { int done[CHECK_GROUPS],total,limit; } Checklist;
+typedef struct {
+    int life_max,capacity,restored;
+    uint8_t levels[12][5];
+} ProgressState;
+
 static int checked_flag(const uint8_t *flags,int id){
     return !!(flags[id>>3]&(128u>>(id&7)));
 }
-typedef struct { int finds,weapons,locations,total; } Checklist;
-static Checklist global_count(const uint8_t *flags){
+static int count_range(const uint8_t *f,int first,int n){
+    int count=0;
+    for(int i=0;i<n;i++)count+=checked_flag(f,first+i);
+    return count;
+}
+
+/* One row per SUPPORT combo, in the order used by func_801DB43C.
+ * The script sets the result and clears the pending bit when delivered.
+ * Recipe inputs are consecutive from 559 through 57c. */
+typedef struct {uint16_t result; uint8_t size;} Recipe;
+static const Recipe recipes[]={
+    {0x4c3,1},{0x4c5,1},{0x4c2,1},{0x4cc,2},{0x4c7,3},{0x4ca,1},
+    {0x4c4,1},{0x4c8,1},{0x4c9,2},{0x4c6,3},{0x4cd,3},{0x521,1},
+    {0x520,1},{0x522,2},{0x526,1},{0x514,3},{0x51c,1},{0x51b,1},
+    {0x51a,1},{0x518,2},{0x515,2},{0x516,2}
+};
+/* Count nonzero purchase prices in each of the five SUPPORT columns. */
+static const uint8_t max_levels[12][5]={
+    {2,3,1,2,2},{2,1,3,0,0},{2,2,0,0,0},{1,3,2,2,0},
+    {2,2,1,0,2},{0,1,2,0,3},{3,3,3,3,3},{2,2,3,0,0},
+    {1,2,2,0,0},{1,2,0,0,0},{0,3,0,0,1},{3,3,2,0,0}
+};
+static Checklist global_count(const uint8_t *f,const ProgressState *state){
     Checklist c={0};
-    int n=0;
-    for(unsigned i=0;i<sizeof(global_rewards);i++)n+=checked_flag(flags,0x400+global_rewards[i]);
-    c.finds=n;
-    for(int i=2;i<=13;i++)c.weapons+=checked_flag(flags,0x4c0+i);
-    for(unsigned i=0;i<sizeof(location_flags)/sizeof(location_flags[0]);i++)c.locations+=checked_flag(flags,location_flags[i]);
-    c.total=c.finds+c.weapons+c.locations;
+    int *d=c.done;
+    for(unsigned i=0;i<sizeof(global_rewards);i++)
+        d[FINDS_WORLD]+=checked_flag(f,0x400+global_rewards[i]);
+    d[FINDS_WORLD]+=count_range(f,0x320,32)+checked_flag(f,0x34a);
+    /* 510 is a mode-specific starting bonus. Never require it or allow
+     * it to substitute for a missing part in a regular playthrough. */
+    /* 590 persists after selling 510. Ordinary shop stock never sets it. */
+    c.limit=GLOBAL_TOTAL+(checked_flag(f,0x510)||checked_flag(f,0x590));
+    d[PARTS_WORLD]=count_range(f,0x500,32);
+    for(int w=0;w<12;w++)if(checked_flag(f,0x4c2+w)){
+        d[ARMS_WORLD]++;
+        d[UPGRADES_WORLD]+=!memcmp(state->levels[w],max_levels[w],5);
+    }
+    d[UPGRADES_WORLD]+=(state->life_max==160)+(state->capacity==99);
+    /* 527 is granted on boot. 53e/53f are unused. */
+    d[GEAR_WORLD]=count_range(f,0x520,7)+count_range(f,0x528,22);
+    d[MATERIALS_WORLD]=checked_flag(f,0x558)||checked_flag(f,0x4cb);
+    int id=0x559;
+    for(unsigned r=0;r<sizeof(recipes)/sizeof(*recipes);r++){
+        int result=recipes[r].result;
+        int made=checked_flag(f,result)||checked_flag(f,0x2f4+r);
+        /* Developed parts can be sold. Only these recipe-specific stock
+         * bits are set exclusively by receiving the corresponding part. */
+        if(result>=0x500 && result<0x520)made|=checked_flag(f,result+0x80);
+        for(int j=0;j<recipes[r].size;j++,id++)
+            d[MATERIALS_WORLD]+=made||checked_flag(f,id);
+    }
+    d[DONATIONS_WORLD]=count_range(f,0x38,8);
+    d[GAMES_WORLD]=count_range(f,0x201,3)+count_range(f,0x314,2);
+    /* Separate accepted jobs from successful conclusions. 206 can
+     * also mean a timeout. Both completed robbery branches are valid. */
+    int q=checked_flag(f,0x205)&&checked_flag(f,0x207);
+    q+=checked_flag(f,0x211);
+    q+=checked_flag(f,0x213)&&checked_flag(f,0x214);
+    q+=checked_flag(f,0x21b);
+    q+=checked_flag(f,0x234);
+    q+=checked_flag(f,0x37);
+    q+=checked_flag(f,0x2f);
+    q+=checked_flag(f,0x52c)&&state->restored;
+    q+=count_range(f,0x1e0,3);
+    /* Three trades clear the offered items. Their pending bits clear
+     * again on pickup, leaving the awarded items or their successors. */
+    q+=checked_flag(f,0x21d)||checked_flag(f,0x54c)||checked_flag(f,0x39);
+    q+=checked_flag(f,0x21e)||checked_flag(f,0x569)||checked_flag(f,0x2fe)||checked_flag(f,0x4cd);
+    q+=checked_flag(f,0x21f)||checked_flag(f,0x571)||checked_flag(f,0x303)||checked_flag(f,0x514)||checked_flag(f,0x594);
+    d[QUESTS_WORLD]=q;
+    /* Persistent encounter and gate milestones. 055 is the ending
+     * transition. 05f is a temporary interaction and is excluded. */
+    d[STORY_WORLD]=count_range(f,0x50,13);
+    for(int i=0;i<CHECK_GROUPS;i++)c.total+=d[i];
     return c;
+}
+static int completion_tenths(Checklist c){
+    return c.limit>0?1000*c.total/c.limit:0;
 }
 
 /* The save owns progress. One reward can have spawns in multiple rooms. */
