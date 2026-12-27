@@ -365,3 +365,140 @@ int main(void) {
 }
 ''')
 print('PASS texture pressure recovery, 128 pinned slots and safe exhaustion')
+
+# Exercise the same gesture recognizer used by the 3DS poll loop.
+run('''
+struct { int routine_0,routine_1,stage_no,sce_no; } Game_work={3,2};
+struct { int unk00; } Scene_work;
+struct { int tbl_sel,unk44E; } Player_work[1];
+struct { int active_0; } D_80098910;
+enum { PAD_LEFT=1,PAD_UP,PAD_RIGHT,PAD_TRIANGLE,PAD_DOWN,PAD_CROSS,PAD_L1,
+       PAD_START,PAD_R1,PAD_R2=16,PAD_L2=32 };
+int Moji_flag,D_80098004,g_3ds_ui_theme,g_3ds_is_n3ds,g_3ds_widescreen,
+    g_3ds_modern_move,g_3ds_eight_way,g_3ds_btn_preset,g_3ds_shoulder_mode,
+    g_3ds_cstick_inv_x,g_3ds_gyro_aim,g_3ds_fast_text,g_3ds_smooth_tex,
+    g_3ds_60fps,g_3ds_show_fps,notify_updates,g_3ds_touch_cam_dx,g_3ds_touch_cam_dy,
+    g_3ds_lockon_toggle,g_3ds_lockon_latched,export_result,
+    g_3ds_swap_arm_req,g_3ds_data_save_req,g_ui_center;
+void check_updates(void){}
+void psx_settings_save(void){}
+int export_report(void){return 1;}
+int psx_can_save_now(void){return 1;}
+''' + (ROOT/'src/ui_touch.h').read_text().split('#include "code_8005C258.h"')[1] + '''
+#define poll psx_botui_handle_touch
+int tap(int x,int y){
+    poll(1,1,0,x,y);
+    return poll(0,0,1,0,0);
+}
+int main(void){
+    poll(1,1,0,143,150);
+    poll(1,0,0,250,215);
+    assert(!poll(0,0,1,0,0) && g_3ds_touch_cam_dx==107 && !g_ui_center);
+    Player_work[0].tbl_sel=2;Player_work[0].unk44E=1;
+    poll(1,1,0,155,45);
+    poll(1,0,0,180,127);
+    assert(!poll(0,0,1,0,0) && !g_3ds_swap_arm_req);
+    tap(255,44);
+    assert(g_3ds_swap_arm_req);
+    g_3ds_swap_arm_req=0;
+    poll(1,1,0,108,215);
+    poll(1,0,0,155,215);
+    assert(!poll(0,0,1,0,0) && !g_3ds_data_save_req);
+    Scene_work.unk00=1;
+    poll(1,1,0,230,205);
+    Scene_work.unk00=0;
+    assert(!poll(0,0,1,0,0) && !g_ui_center);
+    assert(!tap(125,150) && tap(125,150)==PAD_L2);
+    assert(!tap(238,216) && g_ui_center);
+    g_ui_center=0;
+    poll(1,1,0,120,145);
+    for(int i=0;i<10;i++)assert(!poll(1,0,0,120,145));
+    assert(poll(1,0,0,120,145)==PAD_R2);
+    assert(!poll(0,0,1,0,0));
+    tap(25,120);
+    assert(tab==EQUIP && tap(125,118)==PAD_START);
+    assert(psx_touch_submenu()==2 && !psx_touch_submenu());
+    tap(25,160);
+    assert(psx_ui_modal());
+    tap(75,55);
+    assert(g_3ds_widescreen);
+    tap(295,55);
+    assert(!g_3ds_widescreen);
+    tap(130,165);
+    tap(130,132);
+    assert(g_3ds_show_fps && !g_3ds_60fps);
+}
+''')
+print('PASS touch gestures, scene transitions, inventory routing and Old 3DS options')
+
+run('''
+typedef unsigned long u_long;
+typedef struct { int y; } DRAWENV;
+typedef struct { int y; } DISPENV;
+static DRAWENV g_draw_env;
+static DISPENV g_disp_env;
+static int expected;
+static void DrawOTag(u_long *ot){
+    assert(g_draw_env.y==expected && g_disp_env.y==256-expected);
+    assert((int)*ot-g_draw_env.y+1==240);
+}
+''' + (ROOT/'src/psx_gpu.c').read_text().split('/* The game switches PS1 draw pages')[1].split('*/',1)[1] + '''
+int main(void){
+    for(int i=0;i<2;i++){
+        expected=i*256;
+        g_draw_env.y=256-expected; g_disp_env.y=expected;
+        DRAWENV draw={expected};
+        DISPENV disp={256-expected};
+        u_long bottom=expected+239;
+        psx_draw_midframe(&bottom,&draw,&disp);
+        assert(g_draw_env.y==256-expected && g_disp_env.y==expected);
+    }
+}
+''')
+print('PASS interpolated HUD uses the current PS1 page and restores the display state')
+
+run((ROOT/'src/ui_finds.h').read_text().replace('#pragma once','')+'''
+int main(void){
+    uint8_t flags[256]={0};
+    FindIndex idx={0};
+    idx.rooms[64]=(1u<<1)|(1u<<2);
+    idx.rooms[65]=1u<<2;idx.money[65]=1;
+    FindCount c=count_finds(&idx,0,1,flags);
+    assert(c.total==2 && c.found==0 && c.left==1);
+    flags[0x440/8]=0x80;
+    c=count_finds(&idx,0,2,flags);
+    assert(c.total==2 && c.found==1 && c.left==1 && c.items==1 && c.item_total==1 && c.room_total==2);
+    assert(!count_finds(&idx,0,1,flags).left);
+    assert(!count_finds(&idx,1,1,flags).total);
+    flags[0x440/8]=0;
+    assert(count_finds(&idx,0,2,flags).left==2);
+    index_finds(&idx,0,flags,sizeof(flags));
+    assert(idx.stage==-1);
+}
+''')
+print('PASS duplicate spawns, room changes, save flag rollback and short overlays')
+if args.sd:
+    run((ROOT/'src/ui_finds.h').read_text().replace('#pragma once','')+'''
+    int main(int argc,char **argv){
+        static uint8_t data[0x100000],flags[256];
+        for(unsigned i=0;i<sizeof(find_layouts)/sizeof(*find_layouts);i++){
+            int stage=find_layouts[i].stage;
+            char path[2048];
+            snprintf(path,sizeof(path),"%s/ST%02X.BIN",argv[1],stage);
+            FILE *f=fopen(path,"rb");assert(f);
+            uint32_t h[512];
+            assert(fread(h,1,sizeof h,f)==sizeof h && h[1]<=sizeof(data));
+            assert(fread(data,1,h[1],f)==h[1]);fclose(f);
+            FindIndex idx;
+            index_finds(&idx,stage,data,h[1]);
+            FindCount c=count_finds(&idx,stage,2,flags);
+            assert(idx.stage==stage && c.total>0);
+            if(stage==0)assert(c.total==2 && c.left==2 && c.item_total==1);
+            if(stage==4)assert(c.total==4);
+            if(stage==5)assert(c.total==5);
+            memset(data+find_layouts[i].spawns,255,4);
+            index_finds(&idx,stage,data,h[1]);assert(idx.stage==-1);
+        }
+    }
+    ''',(args.sd/'CDDATA/DAT').resolve())
+    print('PASS original stage reward tables and invalid room pointers')

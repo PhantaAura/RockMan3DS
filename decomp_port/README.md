@@ -26,12 +26,16 @@ A native ARM32 Nintendo 3DS / Old 3DS XL port of *Mega Man Legends* (PlayStation
 - **Native 400×240 Widescreen** (live toggleable to original 4:3 anytime, with unstretched centered 2D HUD & widened 2D/3D backdrops).
 - **Hardware Stereoscopic 3D:** Real 3DS 3D depth slider support using per-Ordering-Table-depth hardware vertex-shader parallax (with 2D HUD locked cleanly at screen depth).
 - **Real 24-Channel 3DS `ndsp` Audio:** PS1 4-bit SPU ADPCM VAB/VAG SFX, 14-channel `.SEQ`/`.SEP` MIDI BGM synth, and real-time CD-XA ADPCM voice acting & stereo music streaming.
-- **Custom Mega Man Legends Bottom-Screen UI:** Hardware-rendered *Flutter Tactical Link* panel with live segmented Life Gauge, Special Weapon readout, Zenny, Canteen count, location name, and touch shortcuts.
-- **3DS Quality-of-Life Features (all live-toggleable):**
-  - **Data Anywhere:** Tap `CALL DATA (SAVE)` to open Capcom's official save menu from anywhere to SD Memory Card Slot 1 (no remote heal — healing still requires visiting Data).
+- **Touchscreen** — Status, Map, Equip, Options and Report Bug run at 320×240. The player’s local disc files supply the portrait, item icons, weapon previews and maps.
+  - Swipe across the area progress panel to look around. Double tap for first person or hold still to lock on. Lock mode is in Options → Controls.
+  - **Found in this area** counts persistent items and Zenny caches in supported stage spawn tables. A shared reward counts once. Room counts follow the game's area number. Scripted rewards, repeatable drops and quest completion are outside this count.
+  - The life and weapon gauges remain on the upper screen. Adjust an option by tapping anywhere on its row. Arrows open submenus.
+  - Report Bug saves a text file locally. Scan the QR code to open GitHub Issues and review what to share. Update alerts are optional and read release information only.
+- **3DS Quality-of-Life Features**
+  - **Data Anywhere:** Tap `Call Data` when available to open the original save menu for SD Memory Card Slot 1 (no remote heal — healing still requires visiting Data).
   - **8-Way / 360° Camera-Relative Analog Controls:** Smooth Circle Pad steering relative to camera yaw (toggleable back to 1998 PS1 Tank Controls anytime) + New 3DS C-Stick / Circle Pad Pro camera.
-  - **Quick-Swap Special Weapon:** Tap the `ARM:` readout on the bottom screen to equip/unequip your developed special weapon without pausing.
-  - **Fast Text, Lock-On Toggle, Smooth Texture Filter (`TEX:CRSP`/`TEX:SMTH`), and First-Playthrough Cutscene Skip (`START`).**
+  - Tap the weapon preview to swap an available special weapon. Use Equip for the game’s original menus.
+  - **Fast Text, Lock-On Toggle, Smooth Texture Filter, and First-Playthrough Cutscene Skip (`START`).**
   - **Persistent Settings & Sleep-Mode Resilience:** All QoL toggles save automatically to `sdmc:/3ds/RockMan3DS/settings.cfg`, and closing the 3DS lid or tapping HOME cleanly pauses/resumes `ndsp` audio.
 - **Built-In Drop-In Mod Support:** Drop modded game files into `sdmc:/3ds/RockMan3DS/mods/` mirroring the disc structure (e.g., `mods/CDDATA/DAT/HEAD01.BIN`, `mods/CDDATA/XA/XA1806E.XA`, or `mods/ROCK_NEO.EXE`). Any file present in `mods/` automatically overrides the base disc file without modifying your original rip!
 

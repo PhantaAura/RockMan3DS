@@ -106,7 +106,13 @@ int main(int argc, char **argv) {
     (void)argc; (void)argv;
     osSetSpeedupEnable(true); /* Enable New 3DS 804 MHz + L2 cache (safe no-op on Old 3DS) */
     gfxInitDefault();
-    gfxSet3D(true);
+    u8 model = 0xff;
+    if (R_SUCCEEDED(cfguInit())) {
+        CFGU_GetSystemModel(&model);
+        cfguExit();
+    }
+    g_3ds_stereo_enabled = model != CFG_MODEL_2DS && model != CFG_MODEL_N2DSXL;
+    gfxSet3D(g_3ds_stereo_enabled);
     aptHook(&g_apt_hook, on_apt_hook, NULL);
     g_apt_hooked = 1;
 
@@ -129,7 +135,7 @@ int main(int argc, char **argv) {
 
     bool is_n3ds = false;
     APT_CheckNew3DS(&is_n3ds);
-    psx_logf("=== RockMan3DS 27eab98-audit.1 ===");
+    psx_logf("=== RockMan3DS " UI_VERSION " ===");
     psx_logf("Model: %s | linearFree=%u KB", is_n3ds ? "New 3DS (804MHz+L2)" : "Old 3DS (268MHz)",
              (unsigned)(linearSpaceFree() / 1024u));
     psx_logf("g_psx_ram = %p .. %p (24-bit OT safe: %s)",

@@ -111,6 +111,14 @@ def rewrite_psx_literals(src_text):
         pattern = rf'if \(psx_mc_{op}\(fd, buf, size\) == -1\)\s*\{{\s*return {error};\s*\}}\s*psx_mc_close\(fd\);'
         out = re.sub(pattern, f'if (psx_mc_{op}(fd, buf, size) == -1) {{ psx_mc_close(fd); return {error}; }} '
                               f'if (psx_mc_close(fd) == -1) return {error};', out)
+    # Enter a requested category only after the game's normal START transition,
+    # snapshot and sound setup. The original sub-screen owns all item mutations.
+    if 'wp->routine_1 += Sub_screen_task();' in out:
+        out = out.replace('wp->routine_1 += Sub_screen_task();',
+            '{ extern int psx_touch_submenu(void); int category = psx_touch_submenu(); '
+            'if (category && Sub_screen_work.routine_0 == 0) { '
+            '*(uint32 *)&Sub_screen_work.routine_0 = category; } '
+            'wp->routine_1 += Sub_screen_task(); }')
     out = out.replace('Pad_update(&Joy1);', '{ extern void psx_pad_poll(void); psx_pad_poll(); } Pad_update(&Joy1);')
     out = RE_TAIL_ONE.sub('{ static u_long _psx_dummy_tail = 0; tail = &_psx_dummy_tail; }', out)
     out = RE_VSYNC_SPIN.sub(lambda m: m.group(0)[:-1] + ' extern void psx_vsync_wait_step(void); psx_vsync_wait_step(); }', out)

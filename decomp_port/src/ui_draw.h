@@ -1,0 +1,347 @@
+#pragma once
+#include "code_8005C258.h"
+#include "code_80037534.h"
+#include "sub_scrn.h"
+#include <math.h>
+extern sint32 D_8009878C,D_80098794;
+extern uint8 *D_8009882C;
+#define INDIGO 0x17244f
+#define NAVY 0x111d3a
+#define STEEL 0x365879
+#define SILVER 0xa7b7cb
+#define WHITE 0xf0f2f5
+#define COBALT 0x325ebd
+#define GOLD 0xe6b94c
+#define MINT 0x70af99
+static void box(int x,int y,int w,int h,unsigned c){
+    draw_rect(x,y,w,h,c>>16,c>>8,c,255);
+}
+static void label(int x,int y,int w,float size,const char *s,unsigned c,int centered){
+    size*=1.15f;
+    float width=measure_text(size,s);
+    if(width>w && width>0){size*=w/width;width=w;}
+    float tx=x+(centered?(w-width)*.5f:0);
+    draw_text_raw(tx,y-1,size,s,c>>16,c>>8,c,255);
+    if(size>.4f)draw_text_raw(tx+.55f,y-1,size,s,c>>16,c>>8,c,160);
+}
+static void window_frame(int x,int y,int w,int h,unsigned fill,int opacity,int selected){
+    unsigned edge=selected?WHITE:SILVER;
+    draw_rect(x+1,y+1,w-2,h-2,fill>>16,fill>>8,fill,opacity);
+    box(x+2,y,w-4,1,edge);
+    box(x+2,y+h-1,w-4,1,edge);
+    box(x,y+2,1,h-4,edge);
+    box(x+w-1,y+2,1,h-4,edge);
+    for(int i=0;i<4;i++)box(x+((i&1)?w-2:1),y+((i&2)?h-2:1),1,1,edge);
+}
+static void panel(int x,int y,int w,int h,int down){
+    window_frame(x,y,w,h,down?0x203755:STEEL,255,0);
+    box(x+2,y+1,w-4,1,down?NAVY:0x6485a3);
+    box(x+1,y+2,1,h-4,down?NAVY:0x6485a3);
+    box(x+2,y+h-3,w-4,2,down?STEEL:0x1b314d);
+    box(x+w-3,y+2,2,h-5,down?STEEL:0x1b314d);
+}
+static void button(int x,int y,int w,int h,const char *s,int id){
+    panel(x,y,w,h,pressed==id);
+    label(x+4,y+(h-18)/2,w-8,.51f,s,WHITE,1);
+}
+static const char *weapon_name(int slot){
+    static const char *names[]={"Mega Buster","Normal Arm","Machine Buster","Powered Buster",
+        "Drill Arm","Grenade Arm","Spread Buster","Vacuum Arm","Active Buster","Blade Arm",
+        "Grand Grenade","Splash Mine","Shield Arm","Shining Laser"};
+    return slot>=0&&slot<14?names[slot]:"Special Weapon";
+}
+static void rail(void){
+    static const char *names[]={"Status","Map","Equip","Options","Report Bug"};
+    for(int i=0;i<5;i++){
+        int y=4+i*47;
+        if(i==tab)window_frame(4,y,55,44,COBALT,255,1);
+        else panel(4,y,55,44,pressed==i+1);
+        if(i==tab){
+            box(10,y+5,1,9,WHITE);
+            box(7,y+9,7,1,WHITE);
+            box(9,y+8,3,3,WHITE);
+        }
+        if(i==4){label(7,y+19,49,.41f,"Report",WHITE,1);label(7,y+30,49,.41f,"Bug",WHITE,1);}
+        else label(7,y+25,49,.46f,names[i],WHITE,1);
+        if(i==0)sprite(HEAD,18,y,27,27,0,0,64,64);
+        if(i==1)symbol(FOLD,16,y,31);
+        if(i==2)arm_picture(1,12,y,39,28);
+        if(i==3)symbol(COG,16,y,30);
+        if(i==4)symbol(BUG,19,y-1,25);
+    }
+}
+static void options_view(void){
+    static const char *title[]={"Options","Controls","Display and text","Updates","Recent log"};
+    static const char *rows[][5]={{"Screen","8-directional movement","Controls","Display and text","Update alerts"},
+        {"Buttons","Movement","Shoulders","Invert camera X","Gyro aim"},
+        {"Text speed","Textures","Frame rate","FPS counter","Bottom screen"}};
+    const char *yes[]={"Off","On"},*themes[]={"Blue","Dark","Dim","Off"},*presets[]={"Standard","Swap A/B","Shooter"};
+    const char *values[][5]={{g_3ds_widescreen?"Wide 400x240":"Original 320x240",yes[g_3ds_eight_way&&g_3ds_modern_move],">",">",notify_updates?"On >":"Off >"},
+        {presets[g_3ds_btn_preset],g_3ds_modern_move?"Camera":"Classic",g_3ds_shoulder_mode?"Strafe":"Orbit",yes[g_3ds_cstick_inv_x],yes[g_3ds_gyro_aim]},
+        {g_3ds_fast_text?"Fast":"Normal",g_3ds_smooth_tex?"Smooth":"Sharp",g_3ds_60fps?"60 FPS":"30 FPS",yes[g_3ds_show_fps],themes[g_3ds_ui_theme]}};
+    label(68,7,159,.56f,title[page],WHITE,0);
+    button(240,4,76,29,page?"Back":"Close",10);
+    if(page==LOG_VIEW){
+        for(int i=0;i<12;i++)label(67,39+i*16,245,.39f,g_log_ring[(g_log_head+LOG_RING_LINES-12+i)%LOG_RING_LINES],WHITE,0);
+        return;
+    }
+    if(page==UPDATES){
+        char s[96];
+        int rev=checking?0:remote_revision;
+        snprintf(s,sizeof(s),"Installed   %s",UI_VERSION);
+        label(68,40,240,.48f,s,SILVER,0);
+        if(rev>0)snprintf(s,sizeof(s),rev>UI_REVISION?"Update available   rev %d":"Latest release   rev %d",rev);
+        else snprintf(s,sizeof(s),"%s",checking?"Checking...":rev<0?"Offline  /  check unavailable":"Startup notification is off");
+        label(68,62,240,.46f,s,WHITE,0);
+        const char *text=rev>0 && *change_note?change_note:"New touch menus, live maps, equipment controls and local bug reports. Alerts read the public release feed only.";
+        for(int i=0;i<6 && *text;i++){
+            int len=0,space=0;
+            while(text[len] && len<48){
+                if(text[len]==' ')space=len;
+                s[len]=text[len];s[len+1]=0;
+                if(measure_text(.39f,s)>240)break;
+                len++;
+            }
+            if(text[len]&&space)len=space;
+            memcpy(s,text,len);s[len]=0;
+            label(68,87+16*i,242,.39f,s,WHITE,0);text+=len;if(*text==' ')text++;
+        }
+        button(65,193,250,40,notify_updates?"Turn alerts off":"Enable alerts and check",11);
+        return;
+    }
+    int y=36;
+    for(int i=0;i<5;i++){
+        if(page==VIDEO && i==2 && !g_3ds_is_n3ds)continue;
+        if(page==CONTROLS && i==4){
+            panel(65,y,121,37,pressed==15);
+            panel(190,y,125,37,pressed==64);
+            label(70,y+9,111,.45f,g_3ds_gyro_aim?"Gyro on":"Gyro off",WHITE,1);
+            label(195,y+9,115,.43f,g_3ds_lockon_toggle?"Lock: toggle":"Lock: hold",WHITE,1);
+            continue;
+        }
+        int id=11+(y-36)/40;
+        int submenu=page==HOME && i>=2;
+        int w=page==HOME?(i==0?129:53):94;
+        draw_rect(68,y+1,244,36,17,29,58,pressed==id?247:169);
+        label(75,y+8,submenu?205:230-w,.51f,rows[page][i],WHITE,0);
+        if(submenu){
+            for(int j=0;j<8;j++){
+                box(294+j,y+10+j,3,2,pressed==id?MINT:WHITE);
+                box(294+j,y+24-j,3,2,pressed==id?MINT:WHITE);
+            }
+        }else{
+            panel(310-w,y+3,w,32,pressed==id);
+            label(314-w,y+9,w-8,.47f,values[page][i],WHITE,1);
+        }
+        y+=40;
+    }
+}
+static void report_view(void){
+    char s[96];
+    label(68,6,242,.54f,"Report Bug",WHITE,0);
+    snprintf(s,sizeof(s),"%s   %s",UI_VERSION,console_name());
+    label(68,31,244,.45f,s,SILVER,0);
+    snprintf(s,sizeof(s),"Stage %02X / %02X",Game_work.stage_no,Game_work.area_no);
+    label(68,56,114,.42f,s,WHITE,0);
+    snprintf(s,sizeof(s),"%lu KB free",(unsigned long)linearSpaceFree()/1024);
+    label(68,75,114,.42f,s,WHITE,0);
+    snprintf(s,sizeof(s),"DSP %s  UR %lu",psx_snd_is_ready()?"on":"off",(unsigned long)psx_snd_get_underruns());
+    label(68,94,114,.42f,s,WHITE,0);
+    label(68,119,114,.41f,"Scan to open",WHITE,0);
+    label(68,137,114,.41f,"GitHub Issues",WHITE,0);
+    label(68,165,245,.39f,export_result>0?"Saved in /3ds/RockMan3DS/":export_result<0?"Save failed. Check SD card.":"Review before sharing. Local only.",SILVER,0);
+    box(190,41,123,123,0xffffff);
+    for(int y=0;y<ISSUE_QR_SIZE;y++)for(int x=0;x<ISSUE_QR_SIZE;x++)
+        if(issue_qr[y][x]=='1')box(202+x*3,53+y*3,3,3,0);
+    button(65,195,127,40,"Export report",20);button(196,195,119,40,"View log",21);
+}
+static void map_view(void){
+    int local=(D_80098004&2)!=0;
+    int stage=Game_work.stage_no,area=Game_work.area_no,scenario=Game_work.sce_no>=9;
+    int count=(stage<3||stage==26||Game_work.unk083)?1:2+scenario+local;
+    if(map_page>=count)map_page=0;
+    char s[64];
+    if(count>1)snprintf(s,sizeof(s),"%s    %d / %d",local&&!map_page?"Area Map":"Island Map",map_page+1,count);else strcpy(s,"Area Map");
+    label(67,5,245,.54f,s,WHITE,0);
+    int px=-1,py=-1;
+    if(local && !map_page){
+        if((unsigned)D_80098794<64){
+            AREA_ENT *e=&D_8008D19C[D_80098794];
+            int w=e->width,h=e->height;
+            uintptr_t cells=(uint32_t)D_8009878C,base=(uintptr_t)g_psx_ram;
+            if(cells>=0x80000000u && cells<0x80200000u)cells=base+(cells&0x1fffff);
+            if(w && h && w*h<=3000 && e->stage_no==stage && e->area_no==area &&
+               cells>=base && cells-base<=sizeof(g_psx_ram)-w*h && D_8009882C){
+                /* Fit only discovered cells. Never expose hidden room boundaries. */
+                int left=w,right=-1,bottom=h,top=-1;
+                for(int j=0;j<h;j++)for(int i=0;i<w;i++){
+                    if(D_8009882C[(j*w+i)>>3]&(128>>(i&7)))continue;
+                    if(i<left)left=i;
+                    if(i>right)right=i;
+                    if(j<bottom)bottom=j;
+                    if(j>top)top=j;
+                }
+                if(right<0){left=bottom=0;right=w-1;top=h-1;}
+                float scale=fminf(24.f,fminf(230.f/(right-left+1),150.f/(top-bottom+1)));
+                float ox=190-scale*(left+right+1)/2,oy=111+scale*(bottom+top+1)/2;
+                for(int j=0;j<h;j++)for(int i=0;i<w;i++){
+                    int k=j*w+i;
+                    if(D_8009882C[k>>3]&(128>>(i&7)))continue;
+                    int tile=((uint8_t*)cells)[k];
+                    if(tile>19)tile=0;
+                    int u=tile%10;
+                    if(u<2)u=1-u;
+                    sprite(GAUGE,ox+i*scale,oy-(j+1)*scale,scale,scale,1+8*u,129+8*(tile/10),6,6);
+                }
+                px=ox+(((Player_work[0].pos.vx-e->x)>>9)+.5f)*scale;
+                py=oy-(((Player_work[0].pos.vz-e->z)>>9)+.5f)*scale;
+            }
+        }
+    }else if(stage>=3 && stage!=26 && !Game_work.unk083){
+        int index=map_page-local+scenario*2;
+        if(index!=map_asset){
+            static const char *names[]={"MAP_A1","MAP_A2","MAP_B1","MAP_B2","MAP_B3"};
+            UiTim *tmp=malloc(sizeof(*tmp));
+            if(tmp && art_read(tmp,names[index],0,1) && art_upload(WORLD,tmp,NULL))map_asset=index;
+            else map_asset=-2;
+            free(tmp);
+        }
+        if(map_asset==index){
+            sprite(WORLD,102,28,176,165,0,0,256,240);
+            int id=stage;
+            if(stage==3||stage==27)id=area<3?area:3;
+            if(stage==15)id=6;
+            if(stage==19)id=10;
+            if(stage==28)id=8;
+            if(stage!=23 && stage!=29 && id<31){
+                px=102+map_cursor_pos[id].vx*176/256;
+                py=28+map_cursor_pos[id].vy*165/240;
+            }
+        }
+    }
+    if(px>=69 && px<=310 && py>=31 && py<=190){
+        float a=-Player_work[0].ang.vy*.0015339808f;
+        for(int i=-4;i<=6;i++){
+            int r=(7-i)/3;
+            box(px+roundf(sinf(a)*i)-r,py+roundf(cosf(a)*i)-r,2*r+1,2*r+1,i<0?0xe34d25:GOLD);
+        }
+    }else if((local&&!map_page)||stage<3||stage==26||Game_work.unk083||map_asset<0)
+        label(67,100,243,.47f,"No map for this area",WHITE,1);
+    if(count>1){
+        button(65,198,80,37,"Prev",41);button(149,198,80,37,"Locate",42);button(233,198,82,37,"Next",43);
+    }else label(66,206,247,.52f,stage_display_name(stage),WHITE,1);
+}
+/* This whole read-only window doubles as the touch camera surface.
+ * Count Zenny caches, not the number of coins in them. */
+static void finds_view(void){
+    char s[64];
+    draw_rect(69,96,242,96,17,29,58,196);
+    label(77,98,168,.51f,"Found in this area",WHITE,0);
+    if(!progress.total){
+        label(78,131,224,.47f,"No tracking data here",SILVER,1);
+        return;
+    }
+    snprintf(s,sizeof(s),"%d / %d",progress.found,progress.total);
+    label(246,98,59,.51f,s,MINT,1);
+    box(77,119,226,6,STEEL);
+    if(progress.found)box(77,119,226*progress.found/progress.total,6,MINT);
+    for(int i=0;i<2;i++){
+        int y=128+i*19;
+        int total=i?progress.total-progress.item_total:progress.item_total;
+        int found=i?progress.found-progress.items:progress.items;
+        label(79,y,97,.46f,i?"Zenny caches":"Items",WHITE,0);
+        int cells=total<8?total:8;
+        for(int k=0;k<cells;k++){
+            int x=182+k*9;
+            box(x,y+6,7,7,STEEL);
+            int fill=(found*cells-k*total)*7/total;
+            if(fill>0)box(x,y+6,fill>7?7:fill,7,i?GOLD:MINT);
+        }
+        snprintf(s,sizeof(s),"%d / %d",found,total);
+        label(257,y,46,.46f,s,WHITE,1);
+    }
+    box(78,168,224,1,STEEL);
+    if(progress.room_total)snprintf(s,sizeof(s),"This room: %d of %d left",progress.left,progress.room_total);
+    else strcpy(s,"This room: none to collect");
+    label(75,171,230,.46f,s,progress.left?WHITE:SILVER,1);
+}
+static void status_view(void){
+    PL_WORK *pl=Player_work;
+    char s[80];
+    int w=pl->weapon_right_no;
+    symbol(PIN,66,2,25);
+    label(94,2,g_3ds_show_fps?142:214,.65f,stage_display_name(Game_work.stage_no),WHITE,0);
+    if(g_3ds_show_fps){
+        snprintf(s,sizeof(s),"%d.%d FPS",g_3ds_fps_x10/10,g_3ds_fps_x10%10);
+        label(244,6,67,.42f,s,SILVER,1);
+    }
+    box(69,26,241,1,SILVER);
+    int swap=pl->tbl_sel!=0 && pl->unk44E>0;
+    draw_rect(69,30,242,34,17,29,58,165);
+    const char *name=weapon_name(w);
+    int width=swap?123:177;
+    int name_w=(int)measure_text(.49f*1.15f,name)+1;
+    if(name_w>width)name_w=width;
+    int start=(swap?158:190)-(45+name_w)/2;
+    arm_picture(w,start,31,41,31);
+    label(start+45,38,name_w,.49f,name,WHITE,1);
+    if(swap)button(249,30,62,34,"Swap",60);
+    draw_rect(69,67,242,25,17,29,58,155);
+    box(190,71,1,17,STEEL);
+    sprite(GAUGE,83,73,42,13,0,177,48,14);
+    snprintf(s,sizeof(s),"%lu",(unsigned long)Game_work.money);
+    label(128,71,52,.48f,s,GOLD,1);
+    sprite(ITEMS,202,68,22,22,64,64,32,32);
+    label(228,72,51,.42f,"Canteen",SILVER,0);
+    snprintf(s,sizeof(s),"%u",Game_work.unk07C);
+    label(279,71,22,.48f,s,WHITE,1);
+    finds_view();
+    if(psx_can_save_now())panel(69,199,121,35,pressed==65);
+    else draw_rect(69,199,121,35,17,29,58,176);
+    symbol(RADIO,75,202,28);
+    label(105,206,81,.51f,psx_can_save_now()?"Call Data":"Data busy",WHITE,0);
+    panel(203,199,108,35,pressed==66);
+    symbol(TARGET,211,204,24);
+    label(240,207,65,.48f,"Center",WHITE,0);
+}
+static void content(int mode){
+    if(tab==OPTIONS){options_view();return;}
+    if(tab==REPORT){report_view();return;}
+    if(mode==MENU || mode==INVENTORY){
+        const char *categories[]={"Equipment","Menu","Items","Key Items","Buster Parts","Special Weapons","Options","Confirm","Return"};
+        int cat=mode==INVENTORY?Sub_screen_work.routine_0:1;
+        label(68,15,240,.64f,categories[cat<9?cat:0],WHITE,1);
+        label(68,48,240,.43f,"Choose on the upper screen",SILVER,1);
+        const char *keys[]={"Left","Up","Right","Back","Down","OK","L","Start","R"};
+        for(int i=0;i<9;i++){
+            int x=68+i%3*83,y=83+i/3*50;
+            button(x,y,78,44,keys[i],30+i);
+        }
+    }else if(mode!=PLAY){
+        label(67,66,245,.68f,mode==TITLE?"RockMan3DS":mode==TALK?"Dialogue":"Cutscene",WHITE,1);
+        if(mode==TITLE)label(68,104,242,.45f,UI_VERSION,SILVER,1);
+        button(92,176,196,46,mode==MOVIE?"Skip":mode==TALK?"Next":"Start",40);
+    }else if(tab==MAP)map_view();
+    else if(tab==EQUIP){
+        const char *names[]={"Buster Parts","Special Weapons","Items"};
+        for(int i=0;i<3;i++){
+            int y=10+45*i;
+            if(i==2){
+                panel(65,y,123,42,pressed==52);
+                panel(192,y,123,42,pressed==53);
+                sprite(ITEMS,70,y+5,32,32,64,64,32,32);
+                sprite(ITEMS,195,y+5,32,32,0,32,32,32);
+                label(106,y+11,76,.5f,"Items",WHITE,0);
+                label(229,y+11,81,.45f,"Key Items",WHITE,0);
+                continue;
+            }
+            panel(65,y,250,42,pressed==50+i);
+            arm_picture(i?Player_work[0].tbl_sel:1,69,y+4,45,33);
+            label(119,y+10,171,.53f,names[i],WHITE,0);label(291,y+10,19,.5f,">",WHITE,0);
+        }
+        box(68,155,244,1,0x7084a2);
+        arm_picture(Player_work[0].weapon_right_no,71,162,86,63);
+        label(162,169,147,.43f,"Equipped",MINT,0);
+        label(162,191,147,.54f,weapon_name(Player_work[0].weapon_right_no),WHITE,0);
+    }else status_view();
+}

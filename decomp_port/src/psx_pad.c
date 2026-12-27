@@ -202,7 +202,12 @@ void psx_pad_poll(void) {
     int free_gp = in_free_gameplay();
     g_cam_cstick_x = free_gp ? cstk_x : 0;
     g_cam_lr_turn = 0;
-    g_cam_recenter = 0;
+    static int center_ticks;
+    if (g_ui_center && free_gp) center_ticks = 16;
+    g_ui_center = 0;
+    if (!free_gp || cstk_x || (k & (KEY_L|KEY_R))) center_ticks = 0;
+    g_cam_recenter = center_ticks > 0;
+    if (center_ticks) --center_ticks;
 
     if (g_3ds_lockon_toggle && free_gp) {
         if (kdown & KEY_ZR) g_3ds_lockon_latched = !g_3ds_lockon_latched;
@@ -317,6 +322,7 @@ void psx_pad_poll(void) {
             /* In player.c (func_80042154), turning RIGHT increases ang.vy (+), LEFT decreases (-). */
             float rad = atan2f((float)cpad.dx, (float)cpad.dy);
             int stick_off = (int)lroundf(rad * (4096.0f / (2.0f * (float)M_PI)));
+            if (g_3ds_eight_way) stick_off = ((stick_off+0x100)&0xE00);
             int desired = (cam_fwd + stick_off) & 0xFFF;
             int cur_ang = Player_work[0].ang.vy & 0xFFF;
             int diff = ((desired - cur_ang + 0x800) & 0xFFF) - 0x800;

@@ -1,13 +1,16 @@
 #ifndef PSX_BOTUI_H
 #define PSX_BOTUI_H
 
+#define UI_VERSION "r11-ui.2"
+
 #include <3ds.h>
 #include <citro3d.h>
 #include <stdint.h>
 
 /* Shared QoL, performance & customizable controls flags (persisted in settings.cfg) */
+extern int g_ui_center, g_3ds_eight_way;
 extern int g_3ds_widescreen;      /* 1 = Native 400x240 widescreen, 0 = 4:3 original */
-extern int g_3ds_stereo_enabled;  /* 1 = Follow 3DS 3D depth slider, 0 = Force 2D */
+extern int g_3ds_stereo_enabled;  /* Hardware supports stereo output */
 extern int g_3ds_modern_move;     /* 1 = Camera-relative 8-way Circle Pad, 0 = PS1 Tank */
 extern int g_3ds_fast_text;       /* 1 = Instant non-voiced dialogue reveal, 0 = PS1 speed */
 extern int g_3ds_lockon_toggle;   /* 1 = Tap R2/ZR to toggle Lock-On, 0 = Hold (PS1) */
@@ -21,7 +24,6 @@ extern int g_3ds_gyro_aim;        /* 0 = Off, 1 = Gyroscope aim assist during L2
 extern int g_3ds_60fps;           /* 1 = Interpolated 60 FPS (New 3DS), 0 = Original 30 FPS */
 extern int g_3ds_show_fps;        /* 0 = Clean native header (default), 1 = Show FPS pill */
 extern int g_3ds_is_n3ds;         /* 1 = New 3DS / New 2DS XL (804 MHz), 0 = Old 3DS */
-extern int g_3ds_show_log;        /* 0 = Normal UI, 1 = Debug Log */
 extern int g_3ds_data_save_req;   /* Set to 1 when user taps Call Data (Save Anywhere) */
 extern int g_3ds_swap_arm_req;    /* Set to 1 when user taps Equipped Arm quick-swap */
 extern int g_3ds_fps_x10;         /* Live measured FPS * 10 from psx_gpu.c */
@@ -43,7 +45,7 @@ void psx_settings_save(void);
 /* Process touchscreen input on the 320x240 bottom screen; returns synthesized PS1 pad bits */
 uint16_t psx_botui_handle_touch(int held, int down, int up, int tx, int ty);
 
-/* Render the RockMan3DS Flutter Tactical Link UI onto the 320x240 bottom target */
+/* Render the native user interface onto the 320x240 bottom target */
 void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_count);
 void psx_botui_invalidate(void);
 

@@ -265,8 +265,13 @@ void psx_comb_data_finish(void) {
         psx_activate_r3_shl(id_word);
         return;
     }
-    /* Skip stage executable overlays (activated by bootstrap trampoline) and message text files (.MSG) */
-    if (dest == 0x80100000u || dest == 0x80153000u || dest == 0x801E4000u) {
+    if(dest==0x80100000u){
+        extern void psx_ui_index_finds(int,const uint8_t *,uint32_t);
+        psx_ui_index_finds(Game_work.stage_no,g_psx_ram+0x100000u,sz);
+        return;
+    }
+    /* Skip message text files (.MSG) */
+    if (dest == 0x80153000u || dest == 0x801E4000u) {
         return;
     }
 

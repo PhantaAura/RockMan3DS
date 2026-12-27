@@ -32,6 +32,7 @@
 extern volatile uint32 Vsync_count;
 extern int g_psx_in_interp_frame;
 extern void psx_vsync_wait_step(void);
+extern void psx_draw_midframe(u_long *, const DRAWENV *, const DISPENV *);
 
 static VECTOR g_rec_cam_pos;
 static sint32 g_rec_cam_dist  = 0;
@@ -397,7 +398,7 @@ void psx_interp60_midframe(void) {
         ((P_TAG *)(D_800A4D40[buf]))->addr = (u_long)(((P_TAG *)(&Disp_env_ptr->ot[4]))->addr);
         ((P_TAG *)(&Disp_env_ptr->ot[4]))->addr = (u_long)(&D_800A4D40[buf][0x1000] - 1);
 
-        DrawOTag(&Disp_env_ptr->ot[7]);
+        psx_draw_midframe(&Disp_env_ptr->ot[7], &Disp_env_ptr->draw, &Disp_env_ptr->disp);
         g_psx_in_interp_frame = 0;
 
         /* Restore exact Tick T transforms, camera, skybox, billboard queue, and OT state */

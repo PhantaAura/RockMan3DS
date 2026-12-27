@@ -1389,7 +1389,7 @@ void DrawOTag(u_long *ot) {
             }
         }
 
-        /* Render Mega Man Legends Bottom-Screen Tactical Link UI (skip on interpolated 60Hz mid-frames) */
+        /* Refresh the touch panel once per simulation tick. */
         if (!g_psx_in_interp_frame) {
             psx_botui_draw(g_bot_target, slider, g_frame_count);
         }
@@ -1436,4 +1436,17 @@ void DrawOTag(u_long *ot) {
         extern void psx_app_exit_clean(void);
         psx_app_exit_clean();
     }
+}
+
+/* The game switches PS1 draw pages before building the next OT, but calls
+ * PutDrawEnv only after game_frame_exec. E3/E4 packets already use the
+ * new page. Resolve them against that page for this submission alone. */
+void psx_draw_midframe(u_long *ot, const DRAWENV *draw, const DISPENV *disp) {
+    DRAWENV previous_draw = g_draw_env;
+    DISPENV previous_disp = g_disp_env;
+    g_draw_env = *draw;
+    g_disp_env = *disp;
+    DrawOTag(ot);
+    g_draw_env = previous_draw;
+    g_disp_env = previous_disp;
 }
