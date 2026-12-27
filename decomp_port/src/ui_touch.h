@@ -1,7 +1,7 @@
 #pragma once
 #include "code_8005C258.h"
 enum { STATUS, MAP, EQUIP, OPTIONS, FINDS, REPORT };
-enum { HOME, CONTROLS, VIDEO, UPDATES, LOG_VIEW };
+enum { HOME, CONTROLS, VIDEO, BOTTOM, UPDATES, LOG_VIEW };
 enum { TITLE, MOVIE, PLAY, MENU, TALK, INVENTORY };
 static int world_view,touch_look,find_open,find_room,find_page,find_stage,find_origin;
 static int pinned=-1,pin_stage=-1,pin_room;
@@ -64,6 +64,7 @@ static int hit(int x,int y,int mode){
         if(y<35)return page==HOME && x>=146 && x<238?73:10;
         if(page==UPDATES)return y>=192?11:-1;
         int row=(y-35)/40;
+        if(page==BOTTOM && row>=3)return -1;
         if(page==CONTROLS && row==4 && x>=189)return 64;
         return row<5?11+row:-1;
     }
@@ -101,7 +102,7 @@ static int hit(int x,int y,int mode){
 static void option_press(int row){
     if(page==LOG_VIEW){tab=REPORT;page=HOME;return;}
     if(page==VIDEO && !g_3ds_is_n3ds && row>=2){if(row==4)return;row++;}
-    if(row<0){if(page)page=HOME;else tab=STATUS;return;}
+    if(row<0){if(page==BOTTOM)page=VIDEO;else if(page)page=HOME;else tab=STATUS;return;}
     if(page==HOME){
         switch(row){
             case 0:g_3ds_widescreen^=1;break;
@@ -124,7 +125,13 @@ static void option_press(int row){
             case 1:g_3ds_smooth_tex^=1;break;
             case 2:if(g_3ds_is_n3ds)g_3ds_60fps^=1;break;
             case 3:g_3ds_show_fps^=1;break;
-            case 4:g_3ds_ui_theme=(g_3ds_ui_theme+1)%4;break;
+            case 4:page=BOTTOM;return;
+        }
+    }else if(page==BOTTOM){
+        switch(row){
+            case 0:g_3ds_ui_theme=(g_3ds_ui_theme+1)%4;break;
+            case 1:bottom_gauges^=1;break;
+            case 2:bottom_motion^=1;break;
         }
     }else if(page==UPDATES){
         notify_updates^=1;

@@ -1,7 +1,7 @@
 #ifndef PSX_BOTUI_H
 #define PSX_BOTUI_H
 
-#define UI_VERSION "r11-ui.5"
+#define UI_VERSION "r11-ui.6"
 
 #include <3ds.h>
 #include <citro3d.h>

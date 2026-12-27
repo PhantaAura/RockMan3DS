@@ -71,14 +71,16 @@ static void rail(void){
     }
 }
 static void options_view(void){
-    static const char *title[]={"Options","Controls","Display and text","Updates","Recent log"};
+    static const char *title[]={"Options","Controls","Display and text","Bottom screen","Updates","Recent log"};
     static const char *rows[][5]={{"Screen","8-directional movement","Controls","Display and text","Update alerts"},
         {"Buttons","Movement","Shoulders","Invert camera X","Gyro aim"},
-        {"Text speed","Textures","Frame rate","FPS counter","Bottom screen"}};
+        {"Text speed","Textures","Frame rate","FPS counter","Bottom screen"},
+        {"Theme","LIFE and ENERGY","Animate background"}};
     const char *yes[]={"Off","On"},*themes[]={"Blue","Dark","Dim","Off"},*presets[]={"Standard","Swap A/B","Shooter"};
     const char *values[][5]={{g_3ds_widescreen?"Wide 400x240":"Original 320x240",yes[g_3ds_eight_way&&g_3ds_modern_move],">",">",notify_updates?"On >":"Off >"},
         {presets[g_3ds_btn_preset],g_3ds_modern_move?"Camera":"Classic",g_3ds_shoulder_mode?"Strafe":"Orbit",yes[g_3ds_cstick_inv_x],yes[g_3ds_gyro_aim]},
-        {g_3ds_fast_text?"Fast":"Normal",g_3ds_smooth_tex?"Smooth":"Sharp",g_3ds_60fps?"60 FPS":"30 FPS",yes[g_3ds_show_fps],themes[g_3ds_ui_theme]}};
+        {g_3ds_fast_text?"Fast":"Normal",g_3ds_smooth_tex?"Smooth":"Sharp",g_3ds_60fps?"60 FPS":"30 FPS",yes[g_3ds_show_fps],">"},
+        {themes[g_3ds_ui_theme],yes[bottom_gauges],yes[bottom_motion]}};
     label(68,7,page?159:76,.56f,title[page],WHITE,0);
     if(page==HOME)button(147,4,89,29,"Report Bug",73);
     button(240,4,76,29,page?"Back":"Close",10);
@@ -111,7 +113,7 @@ static void options_view(void){
         return;
     }
     int y=36;
-    for(int i=0;i<5;i++){
+    for(int i=0;i<(page==BOTTOM?3:5);i++){
         if(page==VIDEO && i==2 && !g_3ds_is_n3ds)continue;
         if(page==CONTROLS && i==4){
             panel(65,y,121,37,pressed==15);
@@ -121,8 +123,8 @@ static void options_view(void){
             continue;
         }
         int id=11+(y-36)/40;
-        int submenu=page==HOME && i>=2;
-        int w=page==HOME?(i==0?129:53):94;
+        int submenu=(page==HOME && i>=2)||(page==VIDEO && i==4);
+        int w=page==HOME?(i==0?129:53):page==BOTTOM?65:94;
         draw_rect(68,y+1,244,36,17,29,58,pressed==id?247:169);
         label(75,y+8,submenu?205:230-w,.51f,rows[page][i],WHITE,0);
         if(submenu){
@@ -243,6 +245,11 @@ static int progress_width(int width){
     int pixels=width*overall.total/overall.limit;
     return pixels?pixels:1;
 }
+static void completion_bar(int x,int y,int w){
+    box(x,y,w,10,0x7792ad);
+    box(x+1,y+1,w-2,8,0x405f80);
+    if(overall.total)box(x+1,y+1,progress_width(w-2),8,0x82dec0);
+}
 static void finds_view(void){
     char s[64];
     button(229,4,84,29,world_view?"Area":"Overall",76);
@@ -253,8 +260,7 @@ static void finds_view(void){
         label(78,46,128,.56f,s,WHITE,0);
         percent_text(s,sizeof(s));
         label(246,46,57,.56f,s,MINT,1);
-        box(78,73,225,7,STEEL);
-        if(overall.total)box(78,73,progress_width(225),7,MINT);
+        completion_bar(78,71,225);
         static const char *types[CHECK_GROUPS]={
             "Hidden finds","Buster parts","Special weapons","Materials","Gear and keys",
             "Side quests","Donations","Mini-games","Max upgrades","Story"
@@ -383,11 +389,10 @@ static void status_gauge(int y,const char *name,int value,int max,int energy){
 }
 static void objective_view(void){
     char text[88];
-    draw_rect(68,147,245,45,17,29,58,195);
-    label(77,148,157,.47f,"Current Objective",MINT,0);
-    if(g_3ds_show_fps)snprintf(text,sizeof(text),"%d.%d FPS",g_3ds_fps_x10/10,g_3ds_fps_x10%10);
-    else snprintf(text,sizeof(text),"Room %02u",Game_work.area_no);
-    label(238,150,69,.41f,text,SILVER,1);
+    int y=bottom_gauges?133:121;
+    window_frame(68,y,245,192-y,NAVY,199,0);
+    int top=y+(192-y-55)/2;
+    label(76,top,229,.48f,"Current Objective",MINT,1);
     if(pinned>=0 && pin_stage==Game_work.stage_no){
         int ordinal=1;
         for(int i=0;i<pinned;i++)if(finds.rooms[i]&(1u<<pin_room))ordinal++;
@@ -396,7 +401,10 @@ static void objective_view(void){
         strcpy(text,"Escape the ruins");
     else if(progress.left)snprintf(text,sizeof(text),"Search Room %02u for hidden items",Game_work.area_no);
     else snprintf(text,sizeof(text),"Explore %s",stage_display_name(Game_work.stage_no));
-    label(77,167,227,.49f,text,WHITE,0);
+    label(76,top+18,229,.51f,text,WHITE,1);
+    if(g_3ds_show_fps)snprintf(text,sizeof(text),"%d.%d FPS",g_3ds_fps_x10/10,g_3ds_fps_x10%10);
+    else snprintf(text,sizeof(text),"Room %02u",Game_work.area_no);
+    label(76,top+37,229,.40f,text,SILVER,1);
 }
 static void status_view(void){
     PL_WORK *pl=Player_work;
@@ -414,7 +422,7 @@ static void status_view(void){
             for(int i=0;i<n;i++)sprite(GAUGE,263+7*(6-n+i),10,8,8,96+8*(s[i]-'0'),176,8,8);
         }else label(260,6,46,.4f,s,WHITE,1);
     }else label(217,4,96,.48f,s,GOLD,1);
-    window_frame(68,29,245,113,NAVY,199,0);
+    window_frame(68,29,245,bottom_gauges?98:86,NAVY,199,0);
     int swap=pl->tbl_sel!=0 && pl->unk44E>0;
     arm_picture(w,73,31,41,31);
     label(117,36,swap?90:137,.55f,weapon_name(w),WHITE,0);
@@ -422,15 +430,21 @@ static void status_view(void){
     sprite(ITEMS,261,34,25,25,64,64,32,32);
     snprintf(s,sizeof(s),"%u",Game_work.unk07C);
     label(286,37,22,.49f,s,WHITE,1);
-    status_gauge(65,"LIFE",pl->life,pl->life_max,0);
-    int sw=energy_slot(pl);
-    status_gauge(84,"ENERGY",sw?pl->rec[sw].val:0,sw?Player_weapon_bullet_calc(pl,sw):0,1);
-    box(77,105,226,1,STEEL);
-    label(77,113,95,.47f,"Completion",WHITE,0);
-    box(168,118,89,10,0x080f21);
-    if(overall.total)box(170,120,progress_width(85),6,MINT);
     percent_text(s,sizeof(s));
-    label(259,111,48,.52f,s,MINT,1);
+    if(bottom_gauges){
+        status_gauge(63,"LIFE",pl->life,pl->life_max,0);
+        int sw=energy_slot(pl);
+        status_gauge(81,"ENERGY",sw?pl->rec[sw].val:0,sw?Player_weapon_bullet_calc(pl,sw):0,1);
+        box(77,100,226,1,STEEL);
+        label(77,104,84,.45f,"Completion",WHITE,0);
+        completion_bar(162,108,94);
+        label(259,103,48,.49f,s,MINT,1);
+    }else{
+        box(77,66,226,1,STEEL);
+        label(77,70,165,.50f,"Completion",WHITE,0);
+        label(245,69,60,.52f,s,MINT,1);
+        completion_bar(77,95,226);
+    }
     objective_view();
     if(psx_can_save_now())panel(69,199,121,35,pressed==65);
     else draw_rect(69,199,121,35,17,29,58,176);

@@ -270,14 +270,20 @@ int main(void) {
     FILE *f=fopen(kSettingsPath,"w");
     fputs("fps60=1\nui_theme=2\n",f); fclose(f);
     psx_settings_load();
-    assert(g_3ds_ui_theme==2 && !g_3ds_60fps);
+    assert(g_3ds_ui_theme==2 && !g_3ds_60fps && bottom_motion && bottom_gauges);
+    bottom_gauges=bottom_motion=0;
     psx_settings_save();
+    bottom_gauges=bottom_motion=1;
+    psx_settings_load();
+    assert(!bottom_gauges && !bottom_motion);
+    psx_settings_save(); /* rotate the new schema into the backup */
     assert(read_settings(kSettingsPath,false,true));
     f=fopen(kSettingsPath,"w");
     fputs("widescreen=0\nbtn_preset=",f); fclose(f);
-    g_3ds_ui_theme=0;
+    g_3ds_ui_theme=0;bottom_gauges=bottom_motion=1;
     psx_settings_load();
     assert(g_3ds_widescreen && g_3ds_ui_theme==2);
+    assert(!bottom_gauges && !bottom_motion);
     g_3ds_ui_theme=3;
     psx_settings_save();
     assert(read_settings(kSettingsPath,false,true));
@@ -381,7 +387,7 @@ enum { PAD_LEFT=1,PAD_UP,PAD_RIGHT,PAD_TRIANGLE,PAD_DOWN,PAD_CROSS,PAD_L1,
 int Moji_flag,D_80098004,g_3ds_ui_theme,g_3ds_is_n3ds,g_3ds_widescreen,
     g_3ds_modern_move,g_3ds_eight_way,g_3ds_btn_preset,g_3ds_shoulder_mode,
     g_3ds_cstick_inv_x,g_3ds_gyro_aim,g_3ds_fast_text,g_3ds_smooth_tex,
-    g_3ds_60fps,g_3ds_show_fps,notify_updates,g_3ds_touch_cam_dx,g_3ds_touch_cam_dy,
+    g_3ds_60fps,g_3ds_show_fps,notify_updates,bottom_motion=1,bottom_gauges=1,g_3ds_touch_cam_dx,g_3ds_touch_cam_dy,
     g_3ds_lockon_toggle,g_3ds_lockon_latched,export_result,
     g_3ds_swap_arm_req,g_3ds_data_save_req,g_ui_center;
 void check_updates(void){}
@@ -450,6 +456,15 @@ int main(void){
     tap(130,165);
     tap(130,132);
     assert(g_3ds_show_fps && !g_3ds_60fps);
+    tap(120,175);assert(page==BOTTOM);
+    tap(90,95);tap(260,135);
+    assert(!bottom_motion && !bottom_gauges);
+    tap(250,18);assert(page==VIDEO);
+    g_3ds_is_n3ds=1;
+    tap(170,214);assert(page==BOTTOM);
+    tap(260,95);tap(98,135);
+    assert(bottom_gauges && bottom_motion && !g_3ds_60fps);
+    tap(120,55);assert(g_3ds_ui_theme==1);
 }
 ''')
 print('PASS touch gestures, scene transitions, inventory routing and Old 3DS options')

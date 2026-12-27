@@ -39,6 +39,7 @@ int g_3ds_touch_cam_dy   = 0;
 
 int g_ui_center, g_3ds_eight_way;
 static int notify_updates;
+static int bottom_gauges=1, bottom_motion=1;
 
 static const char *kSettingsPath = "sdmc:/3ds/RockMan3DS/settings.cfg";
 
@@ -58,6 +59,8 @@ static const struct { const char *key; int *value; int max; } options[] = {
     {"gyro_aim", &g_3ds_gyro_aim, 1},
     {"fps60", &g_3ds_60fps, 1},
     {"show_fps", &g_3ds_show_fps, 1},
+    {"bottom_gauges", &bottom_gauges, 1},
+    {"bottom_motion", &bottom_motion, 1},
 };
 #define OPTION_COUNT (sizeof(options) / sizeof(options[0]))
 
@@ -343,6 +346,7 @@ bool psx_botui_init(shaderProgram_s *prog, int u_proj, int u_eye) {
     if(R_SUCCEEDED(cfguInit())) {CFGU_GetSystemModel(&model_id);cfguExit();}
     check_updates();
     lcd_ready = R_SUCCEEDED(gspLcdInit());
+    psx_botui_invalidate();
     g_bot_ready = 1;
     return true;
 }
@@ -502,7 +506,7 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
     PL_WORK *pl=Player_work;
     int w=pl->weapon_right_no;
     progress=count_finds(&finds,Game_work.stage_no,Game_work.area_no,Sce_flag);
-    int sw=energy_slot(pl);
+    int sw=bottom_gauges?energy_slot(pl):0;
     ProgressState state={.life_max=pl->life_max,.capacity=Game_work.unk07D};
     if(mode==PLAY){
         /* Same four buildings and two damage counters as func_8010EB68.
@@ -518,7 +522,7 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
         if(memcmp(result.done,overall.done,sizeof(result.done)))psx_botui_invalidate();
         overall=result;
     }
-    int key[]={world_view,overall.limit,overall.total,pl->life,pl->life_max,sw,sw?pl->rec[sw].val:0,sw?pl->rec[sw].idx[1]:0,pinned,pin_room,find_open,find_room,find_page,progress.found,progress.total,progress.left,mode,tab,page,pressed,map_page,touch_look,export_result,save_status,progress.items,progress.item_total,progress.room_total,
+    int key[]={world_view,overall.limit,overall.total,bottom_gauges?pl->life:0,pl->life_max,sw,sw?pl->rec[sw].val:0,sw?pl->rec[sw].idx[1]:0,pinned,pin_room,find_open,find_room,find_page,progress.found,progress.total,progress.left,mode,tab,page,pressed,map_page,touch_look,export_result,save_status,progress.items,progress.item_total,progress.room_total,
         Game_work.stage_no,Game_work.area_no,Game_work.sce_no,Game_work.money,Game_work.unk07C,
         w,pl->tbl_sel,pl->unk44E,
         g_3ds_lockon_latched,psx_can_save_now(),g_3ds_show_fps?g_3ds_fps_x10:0,
@@ -532,25 +536,43 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
         prefs[i]=*options[i].value;psx_botui_invalidate();
     }
     if(memcmp(last,key,sizeof(key))){memcpy(last,key,sizeof(key));psx_botui_invalidate();}
-    if(g_bot_force_redraw<=0)return;
-    --g_bot_force_redraw;
-    g_bot_verts=g_bot_span_count=0;
-    if(!off){
-        box(0,0,320,240,INDIGO);
-        for(int y=0;y<240;y+=64)for(int x=0;x<320;x+=64)
-            sprite(GAUGE,x,y,64,64,192,136,64,64);
-        if(g_3ds_ui_theme==1)draw_rect(0,0,320,240,6,13,32,207);
-        else draw_rect(0,0,320,240,23,36,79,139);
-        rail();content(mode);
-        if(!psx_ui_modal() && (save_status||(!checking&&notify_updates&&remote_revision>UI_REVISION&&mode==TITLE))){
-            const char *messages[]={"Update available in Options","Backup save loaded","Save could not be read","Save write failed"};
-            box(65,4,250,24,NAVY);label(68,6,243,.45f,messages[save_status],GOLD,1);
+    /* Sub_screen_back_ground_set scrolls a 64px tile down and right
+     * using System_timer. The bottom draw runs only on simulation ticks.
+     * Keep the foreground spans intact when only the pattern moves. */
+    static uint32_t first_tile,end_tile;
+    static int previous_phase;
+    int phase=bottom_motion && !off ? (g_psx_scratchpad[2]&63) : 0;
+    if(g_bot_force_redraw>0){
+        --g_bot_force_redraw;
+        g_bot_verts=g_bot_span_count=0;
+        first_tile=end_tile=0;
+        if(!off){
+            box(0,0,320,240,INDIGO);
+            first_tile=g_bot_verts;
+            for(int y=phase-64;y<256+phase;y+=64)
+                for(int x=phase-64;x<320+phase;x+=64)
+                    sprite(GAUGE,x,y,64,64,192,136,64,64);
+            end_tile=g_bot_verts;
+            if(g_3ds_ui_theme==1)draw_rect(0,0,320,240,6,13,32,207);
+            else draw_rect(0,0,320,240,23,36,79,139);
+            rail();content(mode);
+            if(!psx_ui_modal() && (save_status||(!checking&&notify_updates&&remote_revision>UI_REVISION&&mode==TITLE))){
+                const char *messages[]={"Update available in Options","Backup save loaded","Save could not be read","Save write failed"};
+                box(65,4,250,24,NAVY);label(68,6,243,.45f,messages[save_status],GOLD,1);
+            }
+            if(g_3ds_ui_theme==2 && !psx_ui_modal())draw_rect(0,0,320,240,0,0,0,135);
         }
-        if(g_3ds_ui_theme==2 && !psx_ui_modal())draw_rect(0,0,320,240,0,0,0,135);
+        if(g_bot_verts)GSPGPU_FlushDataCache(g_bot_vbo,g_bot_verts*sizeof(BotVert));
+    }else{
+        if(phase==previous_phase || first_tile==end_tile)return;
+        int delta=phase-previous_phase;
+        for(uint32_t i=first_tile;i<end_tile;i++){
+            g_bot_vbo[i].x+=delta;
+            g_bot_vbo[i].y+=delta;
+        }
+        GSPGPU_FlushDataCache(g_bot_vbo+first_tile,(end_tile-first_tile)*sizeof(BotVert));
     }
-    if (g_bot_verts > 0) {
-        GSPGPU_FlushDataCache(g_bot_vbo, g_bot_verts * sizeof(BotVert));
-    }
+    previous_phase=phase;
 
     C3D_RenderTargetClear(target, C3D_CLEAR_COLOR, 0x060D20FFu, 0);
     C3D_FrameDrawOn(target);
