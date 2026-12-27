@@ -1,4 +1,4 @@
-RockMan3DS v1.1.0 11
-1739200 6eaab0bd6aaadb3551caffd1735b0e2459a741af92036ddd757b37bf1ef7de0a
-2535824 b8dc2f8fbaf4d49560b82cba7f6bf262221eafb357b80074c47b542e548b1d50
-Improves XA playback, CD reads, texture memory and recovery of backed-up settings.
+RockMan3DS v1.5.0 12
+1776064 a2e19e38283470c32731eb8f697d5a6f1bb83ee82e9498cd6189d6422d0bce81
+2584824 7c16fdd766f8f59182a8eef32e9b9c6f6b3ea0cdd7214d85a7f650a2a458b340
+Adds touch menus, area Finds and manual downloads. Fixes room transitions and reduces texture pressure.

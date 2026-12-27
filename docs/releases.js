@@ -3,6 +3,16 @@
   "use strict";
   const builds = [
   {
+    "tag": "v1.5.0",
+    "revision": 12,
+    "built": "2026-12-27",
+    "notes": "Adds touch menus, area Finds and manual downloads. Fixes room transitions and reduces texture pressure.",
+    "sha256": {
+      "cia": "a2e19e38283470c32731eb8f697d5a6f1bb83ee82e9498cd6189d6422d0bce81",
+      "3dsx": "7c16fdd766f8f59182a8eef32e9b9c6f6b3ea0cdd7214d85a7f650a2a458b340"
+    }
+  },
+  {
     "tag": "v1.1.0",
     "revision": 11,
     "built": "2026-12-26",
