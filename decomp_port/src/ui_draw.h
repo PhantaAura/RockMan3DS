@@ -247,9 +247,9 @@ static int progress_width(int width){
     return pixels?pixels:1;
 }
 static void completion_bar(int x,int y,int w){
-    box(x,y,w,10,0x7792ad);
-    box(x+1,y+1,w-2,8,0x405f80);
-    if(overall.total)box(x+1,y+1,progress_width(w-2),8,0x82dec0);
+    box(x,y,w,10,0x729be2);
+    box(x+1,y+1,w-2,8,0x244887);
+    if(overall.total)box(x+1,y+1,progress_width(w-2),8,0x32efc0);
 }
 static void finds_view(void){
     char s[64];
@@ -390,10 +390,13 @@ static void status_gauge(int y,const char *name,int value,int max,int energy){
 }
 static void objective_view(void){
     char text[88];
-    int y=bottom_gauges?133:121;
-    window_frame(68,y,245,192-y,NAVY,199,0);
-    int top=y+(192-y-55)/2;
-    label(76,top,229,.48f,"Current Objective",MINT,1);
+    int y=bottom_gauges?147:121;
+    int top=bottom_gauges?148:132;
+    draw_rect(68,y,245,192-y,17,29,58,195);
+    label(77,top,157,.47f,"Current Objective",MINT,0);
+    if(g_3ds_show_fps)snprintf(text,sizeof(text),ui_tr("%d.%d FPS"),g_3ds_fps_x10/10,g_3ds_fps_x10%10);
+    else snprintf(text,sizeof(text),ui_tr("Room %02u"),Game_work.area_no);
+    label(238,top+2,69,.41f,text,SILVER,1);
     if(pinned>=0 && pin_stage==Game_work.stage_no){
         int ordinal=1;
         for(int i=0;i<pinned;i++)if(finds.rooms[i]&(1u<<pin_room))ordinal++;
@@ -402,10 +405,7 @@ static void objective_view(void){
         strcpy(text,"Escape the ruins");
     else if(progress.left)snprintf(text,sizeof(text),ui_tr("Search Room %02u for hidden items"),Game_work.area_no);
     else snprintf(text,sizeof(text),ui_tr("Explore %s"),ui_tr(stage_display_name(Game_work.stage_no)));
-    label(76,top+18,229,.51f,text,WHITE,1);
-    if(g_3ds_show_fps)snprintf(text,sizeof(text),ui_tr("%d.%d FPS"),g_3ds_fps_x10/10,g_3ds_fps_x10%10);
-    else snprintf(text,sizeof(text),ui_tr("Room %02u"),Game_work.area_no);
-    label(76,top+37,229,.40f,text,SILVER,1);
+    label(77,top+19,227,.49f,text,WHITE,0);
 }
 static void status_view(void){
     PL_WORK *pl=Player_work;
@@ -423,7 +423,7 @@ static void status_view(void){
             for(int i=0;i<n;i++)sprite(GAUGE,263+7*(6-n+i),10,8,8,96+8*(s[i]-'0'),176,8,8);
         }else label(260,6,46,.4f,s,WHITE,1);
     }else label(217,4,96,.48f,s,GOLD,1);
-    window_frame(68,29,245,bottom_gauges?98:86,NAVY,199,0);
+    window_frame(68,29,245,bottom_gauges?113:86,NAVY,199,0);
     int swap=pl->tbl_sel!=0 && pl->unk44E>0;
     arm_picture(w,73,31,41,31);
     label(117,36,swap?90:137,.55f,weapon_name(w),WHITE,0);
@@ -433,13 +433,13 @@ static void status_view(void){
     label(286,37,22,.49f,s,WHITE,1);
     percent_text(s,sizeof(s));
     if(bottom_gauges){
-        status_gauge(63,"LIFE",pl->life,pl->life_max,0);
+        status_gauge(65,"LIFE",pl->life,pl->life_max,0);
         int sw=energy_slot(pl);
-        status_gauge(81,"ENERGY",sw?pl->rec[sw].val:0,sw?Player_weapon_bullet_calc(pl,sw):0,1);
-        box(77,100,226,1,STEEL);
-        label(77,104,84,.45f,"Completion",WHITE,0);
-        completion_bar(162,108,94);
-        label(259,103,48,.49f,s,MINT,1);
+        status_gauge(84,"ENERGY",sw?pl->rec[sw].val:0,sw?Player_weapon_bullet_calc(pl,sw):0,1);
+        box(77,105,226,1,STEEL);
+        label(77,113,89,.47f,"Completion",WHITE,0);
+        completion_bar(168,118,89);
+        label(259,111,48,.52f,s,MINT,1);
     }else{
         box(77,66,226,1,STEEL);
         label(77,70,165,.50f,"Completion",WHITE,0);
