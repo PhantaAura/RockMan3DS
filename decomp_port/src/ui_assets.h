@@ -19,6 +19,7 @@ static bool art_upload(int id,UiTim *tim,const uint32_t *portrait) {
         if(id==GAUGE){
             if(y>=128 && x<80)pal=1;
             if(y>=144 && x<96)pal=2;
+            if(y>=176 && y<184 && x>=96 && x<176)pal=2;
             if(y<8 && x>=136 && x<160)pal=5;
             if(x>=192 && y>=136)pal=7;
         }
@@ -48,6 +49,22 @@ static void art_init(void){
         if(head && render_head(head,tmp))
             for(int y=0;y<64;y++)memcpy(pixels+y*256,head+y*64,256);
         free(head);
+        /* GAUGE contains Data's face and one ear in palette 5. Cache the
+         * original pieces in the free part of the portrait texture. */
+        if(art_read(tmp,"GAUGE",0,0)){
+            for(int y=0;y<22;y++)for(int x=0;x<22;x++){
+                uint32_t c=art_pixel(tmp,191+x,45+y,5);
+                if(c){
+                    pixels[(y+7)*256+64+x]=c;
+                    pixels[(y+7)*256+127-x]=c;
+                }
+            }
+            for(int y=0;y<44;y++)for(int x=0;x<43;x++){
+                int dx=x-21,dy=y-22;
+                if(dx*dx+dy*dy<=22*22)
+                    pixels[y*256+74+x]=art_pixel(tmp,213+x,13+y,5);
+            }
+        }
         for(int id=0;id<8;id++)for(int y=0;y<64;y++)for(int x=0;x<64;x++)
             pixels[(64+64*(id/4)+y)*256+64*(id%4)+x]=symbol_pixel(id,x-32,y-32);
         art_upload(HEAD,tmp,pixels);

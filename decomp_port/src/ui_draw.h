@@ -22,7 +22,7 @@ static void label(int x,int y,int w,float size,const char *s,unsigned c,int cent
     if(width>w && width>0){size*=w/width;width=w;}
     float tx=x+(centered?(w-width)*.5f:0);
     draw_text_raw(tx,y-1,size,s,c>>16,c>>8,c,255);
-    if(size>.4f)draw_text_raw(tx+.55f,y-1,size,s,c>>16,c>>8,c,160);
+    if(size>.50f)draw_text_raw(tx+(size>.60f?.82f:.48f),y-1,size,s,c>>16,c>>8,c,size>.60f?203:140);
 }
 static void window_frame(int x,int y,int w,int h,unsigned fill,int opacity,int selected){
     unsigned edge=selected?WHITE:SILVER;
@@ -51,23 +51,23 @@ static const char *weapon_name(int slot){
     return slot>=0&&slot<14?names[slot]:"Special Weapon";
 }
 static void rail(void){
-    static const char *names[]={"Status","Map","Equip","Options","Report Bug"};
+    static const char *names[]={"Status","Map","Equip","Options","Finds"};
     for(int i=0;i<5;i++){
         int y=4+i*47;
-        if(i==tab)window_frame(4,y,55,44,COBALT,255,1);
-        else panel(4,y,55,44,pressed==i+1);
-        if(i==tab){
+        int selected=i==(tab==REPORT?OPTIONS:tab);
+        if(selected)window_frame(4,y,55,44,COBALT,255,1);
+        else window_frame(4,y,55,44,pressed==i+1?STEEL:NAVY,222,0);
+        if(selected){
             box(10,y+5,1,9,WHITE);
             box(7,y+9,7,1,WHITE);
             box(9,y+8,3,3,WHITE);
         }
-        if(i==4){label(7,y+19,49,.41f,"Report",WHITE,1);label(7,y+30,49,.41f,"Bug",WHITE,1);}
-        else label(7,y+25,49,.46f,names[i],WHITE,1);
+        label(7,y+25,49,.46f,names[i],selected?WHITE:0xd6e1f0,1);
         if(i==0)sprite(HEAD,18,y,27,27,0,0,64,64);
         if(i==1)symbol(FOLD,16,y,31);
         if(i==2)arm_picture(1,12,y,39,28);
         if(i==3)symbol(COG,16,y,30);
-        if(i==4)symbol(BUG,19,y-1,25);
+        if(i==4)sprite(ITEMS,18,y,27,27,128,32,32,32);
     }
 }
 static void options_view(void){
@@ -79,7 +79,8 @@ static void options_view(void){
     const char *values[][5]={{g_3ds_widescreen?"Wide 400x240":"Original 320x240",yes[g_3ds_eight_way&&g_3ds_modern_move],">",">",notify_updates?"On >":"Off >"},
         {presets[g_3ds_btn_preset],g_3ds_modern_move?"Camera":"Classic",g_3ds_shoulder_mode?"Strafe":"Orbit",yes[g_3ds_cstick_inv_x],yes[g_3ds_gyro_aim]},
         {g_3ds_fast_text?"Fast":"Normal",g_3ds_smooth_tex?"Smooth":"Sharp",g_3ds_60fps?"60 FPS":"30 FPS",yes[g_3ds_show_fps],themes[g_3ds_ui_theme]}};
-    label(68,7,159,.56f,title[page],WHITE,0);
+    label(68,7,page?159:76,.56f,title[page],WHITE,0);
+    if(page==HOME)button(147,4,89,29,"Report Bug",73);
     button(240,4,76,29,page?"Back":"Close",10);
     if(page==LOG_VIEW){
         for(int i=0;i<12;i++)label(67,39+i*16,245,.39f,g_log_ring[(g_log_head+LOG_RING_LINES-12+i)%LOG_RING_LINES],WHITE,0);
@@ -138,7 +139,8 @@ static void options_view(void){
 }
 static void report_view(void){
     char s[96];
-    label(68,6,242,.54f,"Report Bug",WHITE,0);
+    label(68,6,162,.54f,"Report Bug",WHITE,0);
+    button(240,4,76,29,"Back",74);
     snprintf(s,sizeof(s),"%s   %s",UI_VERSION,console_name());
     label(68,31,244,.45f,s,SILVER,0);
     snprintf(s,sizeof(s),"Stage %02X / %02X",Game_work.stage_no,Game_work.area_no);
@@ -231,46 +233,65 @@ static void map_view(void){
         button(65,198,80,37,"Prev",41);button(149,198,80,37,"Locate",42);button(233,198,82,37,"Next",43);
     }else label(66,206,247,.52f,stage_display_name(stage),WHITE,1);
 }
-/* This whole read-only window doubles as the touch camera surface.
- * Count Zenny caches, not the number of coins in them. */
 static void finds_view(void){
     char s[64];
-    draw_rect(69,96,242,96,17,29,58,196);
-    if(progress.total){
-        panel(69,95,242,30,pressed==67);
-        for(int j=0;j<6;j++){
-            box(294+j,103+j,3,2,WHITE);
-            box(294+j,113-j,3,2,WHITE);
+    button(229,4,84,29,world_view?"Area":"Overall",76);
+    if(world_view){
+        label(69,5,155,.60f,"Completion",WHITE,0);
+        draw_rect(68,40,245,154,17,29,58,206);
+        snprintf(s,sizeof(s),"%d / %d",overall.total,GLOBAL_TOTAL);
+        label(78,46,128,.56f,s,WHITE,0);
+        snprintf(s,sizeof(s),"%d%%",100*overall.total/GLOBAL_TOTAL);
+        label(246,46,57,.56f,s,MINT,1);
+        box(78,73,225,7,STEEL);
+        if(overall.total)box(78,73,225*overall.total/GLOBAL_TOTAL,7,MINT);
+        const char *types[]={"Permanent finds","Special weapons","Locations unlocked"};
+        int values[]={overall.finds,overall.weapons,overall.locations};
+        int totals[]={sizeof(global_rewards),12,sizeof(location_flags)/sizeof(location_flags[0])};
+        for(int i=0;i<3;i++){
+            label(78,92+i*32,161,.51f,types[i],WHITE,0);
+            snprintf(s,sizeof(s),"%d / %d",values[i],totals[i]);
+            label(241,92+i*32,62,.51f,s,MINT,1);
         }
-    }
-    label(77,99,151,.50f,"Found in this area",WHITE,0);
-    if(!progress.total){
-        label(78,131,224,.47f,"No tracking data here",SILVER,1);
+        label(68,204,245,.45f,"Each check counts equally",SILVER,1);
         return;
     }
+    label(69,5,155,.59f,stage_display_name(Game_work.stage_no),WHITE,0);
+    if(!progress.total){
+        draw_rect(68,41,245,139,17,29,58,195);
+        label(78,92,225,.49f,"No tracked finds in this area",SILVER,1);
+        return;
+    }
+    draw_rect(68,33,245,110,17,29,58,206);
+    label(77,39,162,.51f,"Found in this area",WHITE,0);
     snprintf(s,sizeof(s),"%d / %d",progress.found,progress.total);
-    label(227,99,60,.51f,s,WHITE,1);
-    box(77,127,226,4,STEEL);
-    if(progress.found)box(77,127,226*progress.found/progress.total,4,MINT);
+    label(239,37,66,.55f,s,MINT,1);
+    box(77,63,226,7,STEEL);
+    if(progress.found)box(77,63,226*progress.found/progress.total,7,MINT);
     for(int i=0;i<2;i++){
-        int y=132+i*17;
+        int y=81+i*29;
         int total=i?progress.total-progress.item_total:progress.item_total;
         int found=i?progress.found-progress.items:progress.items;
-        label(79,y,97,.46f,i?"Zenny caches":"Items",WHITE,0);
+        label(77,y,100,.49f,i?"Zenny caches":"Items",WHITE,0);
         int cells=total<8?total:8;
         for(int k=0;k<cells;k++){
-            int x=182+k*9;
-            box(x,y+6,7,7,STEEL);
+            int x=179+k*9;
+            box(x,y+6,7,8,STEEL);
             int fill=(found*cells-k*total)*7/total;
-            if(fill>0)box(x,y+6,fill>7?7:fill,7,i?GOLD:MINT);
+            if(fill>0)box(x,y+6,fill>7?7:fill,8,i?GOLD:MINT);
         }
         snprintf(s,sizeof(s),"%d / %d",found,total);
-        label(257,y,46,.46f,s,WHITE,1);
+        label(256,y,48,.48f,s,WHITE,1);
     }
-    box(78,168,224,1,STEEL);
-    if(progress.room_total)snprintf(s,sizeof(s),"Room %02u    %d of %d left",Game_work.area_no,progress.left,progress.room_total);
-    else snprintf(s,sizeof(s),"Room %02u    No tracked finds",Game_work.area_no);
-    label(75,171,230,.46f,s,progress.left?WHITE:SILVER,1);
+    draw_rect(68,147,245,37,17,29,58,183);
+    snprintf(s,sizeof(s),"Room %02u",Game_work.area_no);
+    label(77,155,83,.50f,s,WHITE,0);
+    if(progress.room_total)snprintf(s,sizeof(s),"%d of %d left",progress.left,progress.room_total);
+    else strcpy(s,"No tracked finds");
+    label(160,155,146,.46f,s,progress.left?MINT:SILVER,1);
+    button(68,193,117,41,"Rooms",67);
+    if(progress.total>progress.found)button(192,193,121,41,"Next find",75);
+    else label(193,202,118,.49f,"All found",MINT,1);
 }
 /* Resolve item text just as the original pickup dialogue does. Accept
  * either a relocated RAM pointer or its original PS1 address. */
@@ -307,7 +328,8 @@ static void room_view(void){
         draw_rect(68,y,245,26,17,29,58,191);
         label(73,y+5,47,.40f,sources[finds.source[i]],SILVER,0);
         label(124,y+4,135,.47f,reward,finds.money[i]?GOLD:WHITE,0);
-        label(261,y+5,49,.42f,taken?"Found":"Missing",taken?MINT:WHITE,1);
+        if(taken)label(261,y+5,49,.42f,"Found",MINT,1);
+        else button(260,y,52,26,pinned==i?"Unpin":"Track",80+row);
     }
     if(!c.room_total){
         draw_rect(68,80,245,104,17,29,58,172);
@@ -326,43 +348,77 @@ static void room_view(void){
     else label(141,205,96,.49f,"All found",MINT,1);
     button(242,196,73,39,(find_page+1)*4<c.room_total?"More":"Next",71);
 }
+static void status_gauge(int y,const char *name,int value,int max,int energy){
+    char s[32];
+    int unlimited=energy && max==0x7fff;
+    if(value<0)value=0;
+    if(value>max && max>0)value=max;
+    label(77,y,59,.43f,name,SILVER,0);
+    box(139,y+4,116,10,0x080f21);
+    int fill=max>0?(unlimited?112:112*value/max):0;
+    if(fill>0)box(141,y+6,fill,6,energy?0x5dd5e6:GOLD);
+    for(int i=1;i<8;i++)box(140+14*i,y+5,1,8,NAVY);
+    if(max<=0)strcpy(s,"None");
+    else if(unlimited)strcpy(s,"Infinite");
+    else if(energy)snprintf(s,sizeof(s),"%d%%",100*value/max);
+    else snprintf(s,sizeof(s),"%d/%d",value,max);
+    label(258,y,49,.43f,s,WHITE,1);
+}
+static void objective_view(void){
+    char text[88];
+    draw_rect(68,147,245,45,17,29,58,195);
+    label(77,148,157,.47f,"Current Objective",MINT,0);
+    if(g_3ds_show_fps)snprintf(text,sizeof(text),"%d.%d FPS",g_3ds_fps_x10/10,g_3ds_fps_x10%10);
+    else snprintf(text,sizeof(text),"Room %02u",Game_work.area_no);
+    label(238,150,69,.41f,text,SILVER,1);
+    if(pinned>=0 && pin_stage==Game_work.stage_no){
+        char name[48];
+        reward_name(pinned,name);
+        snprintf(text,sizeof(text),"Room %02d   Find %s",pin_room,name);
+    }else if(Game_work.stage_no==0)
+        strcpy(text,Game_work.area_no==3?"Get past the guardian":"Escape the ruins");
+    else if(progress.left)snprintf(text,sizeof(text),"Search Room %02u for hidden items",Game_work.area_no);
+    else snprintf(text,sizeof(text),"Explore %s",stage_display_name(Game_work.stage_no));
+    label(77,167,227,.49f,text,WHITE,0);
+}
 static void status_view(void){
-    if(find_open){room_view();return;}
-
     PL_WORK *pl=Player_work;
-    char s[80];
+    char s[64];
     int w=pl->weapon_right_no;
-    symbol(PIN,66,2,25);
-    label(94,2,g_3ds_show_fps?142:214,.65f,stage_display_name(Game_work.stage_no),WHITE,0);
-    if(g_3ds_show_fps){
-        snprintf(s,sizeof(s),"%d.%d FPS",g_3ds_fps_x10/10,g_3ds_fps_x10%10);
-        label(244,6,67,.42f,s,SILVER,1);
-    }
-    box(69,26,241,1,SILVER);
-    int swap=pl->tbl_sel!=0 && pl->unk44E>0;
-    draw_rect(69,30,242,34,17,29,58,165);
-    const char *name=weapon_name(w);
-    int width=swap?123:177;
-    int name_w=(int)measure_text(.49f*1.15f,name)+1;
-    if(name_w>width)name_w=width;
-    int start=(swap?158:190)-(45+name_w)/2;
-    arm_picture(w,start,31,41,31);
-    label(start+45,38,name_w,.49f,name,WHITE,1);
-    if(swap)button(249,30,62,34,"Swap",60);
-    draw_rect(69,67,242,25,17,29,58,155);
-    box(190,71,1,17,STEEL);
-    sprite(GAUGE,83,73,42,13,0,177,48,14);
+    symbol(PIN,66,2,23);
+    label(91,2,122,.59f,stage_display_name(Game_work.stage_no),WHITE,0);
+    /* GAUGE's complete framed counter and Sub_screen_basic_param_set_sub
+     * digits, with the original seven-pixel advance. */
     snprintf(s,sizeof(s),"%lu",(unsigned long)Game_work.money);
-    label(128,71,52,.48f,s,GOLD,1);
-    sprite(ITEMS,202,68,22,22,64,64,32,32);
-    label(228,72,51,.42f,"Canteen",SILVER,0);
+    if(art[GAUGE].data){
+        sprite(GAUGE,217,6,96,16,0,176,96,16);
+        int n=strlen(s);
+        if(n<=6){
+            for(int i=0;i<n;i++)sprite(GAUGE,263+7*(6-n+i),10,8,8,96+8*(s[i]-'0'),176,8,8);
+        }else label(260,6,46,.4f,s,WHITE,1);
+    }else label(217,4,96,.48f,s,GOLD,1);
+    window_frame(68,29,245,113,NAVY,199,0);
+    int swap=pl->tbl_sel!=0 && pl->unk44E>0;
+    arm_picture(w,73,31,41,31);
+    label(117,36,swap?90:137,.55f,weapon_name(w),WHITE,0);
+    if(swap)button(211,32,47,30,"Swap",60);
+    sprite(ITEMS,261,34,25,25,64,64,32,32);
     snprintf(s,sizeof(s),"%u",Game_work.unk07C);
-    label(279,71,22,.48f,s,WHITE,1);
-    finds_view();
+    label(286,37,22,.49f,s,WHITE,1);
+    status_gauge(65,"LIFE",pl->life,pl->life_max,0);
+    int sw=energy_slot(pl);
+    status_gauge(84,"ENERGY",sw?pl->rec[sw].val:0,sw?Player_weapon_bullet_calc(pl,sw):0,1);
+    box(77,105,226,1,STEEL);
+    label(77,113,95,.47f,"Completion",WHITE,0);
+    box(168,118,89,10,0x080f21);
+    if(overall.total)box(170,120,85*overall.total/GLOBAL_TOTAL,6,MINT);
+    snprintf(s,sizeof(s),"%d%%",100*overall.total/GLOBAL_TOTAL);
+    label(259,111,48,.52f,s,MINT,1);
+    objective_view();
     if(psx_can_save_now())panel(69,199,121,35,pressed==65);
     else draw_rect(69,199,121,35,17,29,58,176);
-    symbol(RADIO,75,202,28);
-    label(105,206,81,.51f,psx_can_save_now()?"Call Data":"Data busy",WHITE,0);
+    sprite(HEAD,74,204,31,24,64,0,64,44);
+    label(110,206,76,.50f,psx_can_save_now()?"Call Data":"Data busy",WHITE,0);
     panel(203,199,108,35,pressed==66);
     symbol(TARGET,211,204,24);
     label(240,207,65,.48f,"Center",WHITE,0);
@@ -384,7 +440,8 @@ static void content(int mode){
         label(67,66,245,.68f,mode==TITLE?"RockMan3DS":mode==TALK?"Dialogue":"Cutscene",WHITE,1);
         if(mode==TITLE)label(68,104,242,.45f,UI_VERSION,SILVER,1);
         button(92,176,196,46,mode==MOVIE?"Skip":mode==TALK?"Next":"Start",40);
-    }else if(tab==MAP)map_view();
+    }else if(tab==FINDS){if(find_open)room_view();else finds_view();}
+    else if(tab==MAP)map_view();
     else if(tab==EQUIP){
         const char *names[]={"Buster Parts","Special Weapons","Items"};
         for(int i=0;i<3;i++){

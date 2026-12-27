@@ -397,10 +397,20 @@ int tap(int x,int y){
 int main(void){
     finds.room_count=5;finds.rooms[64]=1u<<2;
     progress=count_finds(&finds,0,0,Sce_flag);
-    tap(180,110);assert(find_open && find_room==0);
+    tap(25,211);assert(tab==FINDS && !find_open);
+    tap(265,18);assert(world_view);
+    tap(110,211);assert(!find_open);
+    tap(265,18);assert(!world_view);
+    tap(110,211);assert(find_open && find_room==0);
     tap(180,207);assert(find_room==2);
     tap(270,55);assert(find_room==0);
     tap(260,21);assert(!find_open);
+    tap(252,211);assert(find_room==2 && find_open);
+    tap(275,90);assert(pinned==64 && tab==STATUS);
+    Sce_flag[0x440/8]=0x80;poll(0,0,0,0,0);assert(pinned<0);
+    Sce_flag[0x440/8]=0;
+    tap(25,160);tap(177,19);assert(tab==REPORT && psx_ui_modal());
+    tap(262,18);assert(tab==OPTIONS);tap(260,19);assert(tab==STATUS);
     poll(1,1,0,143,150);
     poll(1,0,0,250,215);
     assert(!poll(0,0,1,0,0) && g_3ds_touch_cam_dx==107 && !g_ui_center);
@@ -408,6 +418,7 @@ int main(void){
     poll(1,1,0,155,45);
     poll(1,0,0,180,127);
     assert(!poll(0,0,1,0,0) && !g_3ds_swap_arm_req);
+    tap(279,44);assert(!g_3ds_swap_arm_req);
     tap(255,44);
     assert(g_3ds_swap_arm_req);
     g_3ds_swap_arm_req=0;
@@ -493,7 +504,8 @@ print('PASS duplicate spawns, room changes, save flag rollback and short overlay
 if args.sd:
     run((ROOT/'src/ui_finds.h').read_text().replace('#pragma once','')+'''
     int main(int argc,char **argv){
-        static uint8_t data[0x100000],flags[256];
+        static uint8_t data[0x100000],flags[256],seen[128];
+        assert(GLOBAL_TOTAL==74 && global_count(flags).total==0);
         for(unsigned i=0;i<sizeof(find_layouts)/sizeof(*find_layouts);i++){
             int stage=find_layouts[i].stage;
             char path[2048];
@@ -506,6 +518,7 @@ if args.sd:
             index_finds(&idx,stage,data,h[1]);
             FindCount c=count_finds(&idx,stage,2,flags);
             assert(idx.stage==stage && c.total>0);
+            for(int k=0;k<128;k++)if(idx.rooms[k])seen[k]=1;
             if(stage==0){
                 assert(c.total==2 && c.left==2 && c.item_total==1);
                 assert(idx.value[64]==13 && !idx.money[64]);
@@ -516,6 +529,22 @@ if args.sd:
             memset(data+find_layouts[i].spawns,255,4);
             index_finds(&idx,stage,data,h[1]);assert(idx.stage==-1);
         }
+        for(unsigned i=0;i<sizeof(global_rewards);i++){
+            assert(seen[global_rewards[i]]);
+            seen[global_rewards[i]]=0;
+        }
+        for(int i=0;i<128;i++)assert(!seen[i]);
+        flags[0x440/8]=0x80;
+        flags[0x4c0/8]=0xe0;
+        flags[0x318/8]=0x82;
+        Checklist c=global_count(flags);
+        assert(c.finds==1 && c.weapons==1 && c.locations==1 && c.total==3);
+        memset(flags,255,sizeof flags);
+        assert(global_count(flags).total==GLOBAL_TOTAL);
+        flags[0x440/8]&=127;
+        assert(global_count(flags).total==GLOBAL_TOTAL-1);
+        memset(flags,0,sizeof flags);
+        assert(!global_count(flags).total);
     }
     ''',(args.sd/'CDDATA/DAT').resolve())
     print('PASS original stage reward tables and invalid room pointers')

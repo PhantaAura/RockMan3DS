@@ -67,6 +67,32 @@ static void index_finds(FindIndex *idx,int stage,const uint8_t *data,uint32_t si
     idx->stage=stage;
 }
 
+/* Global checklist, independent of the loaded overlay. The disc regression
+ * reconstructs this union from all supported spawn tables. The other bits
+ * are the original special weapon menu slots (excluding the starting arm)
+ * and the seven distinct location gates in func_8005FDE4. */
+static const uint8_t global_rewards[]={
+    1,2,3,4,5,7,9,10,13,14,15,17,22,23,25,27,
+    64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,
+    84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101,102
+};
+static const uint16_t location_flags[]={0x318,0x319,0x31a,0x31b,0x31c,0x31d,0x31f};
+enum { GLOBAL_TOTAL=sizeof(global_rewards)+12+sizeof(location_flags)/sizeof(location_flags[0]) };
+static int checked_flag(const uint8_t *flags,int id){
+    return !!(flags[id>>3]&(128u>>(id&7)));
+}
+typedef struct { int finds,weapons,locations,total; } Checklist;
+static Checklist global_count(const uint8_t *flags){
+    Checklist c={0};
+    int n=0;
+    for(unsigned i=0;i<sizeof(global_rewards);i++)n+=checked_flag(flags,0x400+global_rewards[i]);
+    c.finds=n;
+    for(int i=2;i<=13;i++)c.weapons+=checked_flag(flags,0x4c0+i);
+    for(unsigned i=0;i<sizeof(location_flags)/sizeof(location_flags[0]);i++)c.locations+=checked_flag(flags,location_flags[i]);
+    c.total=c.finds+c.weapons+c.locations;
+    return c;
+}
+
 /* The save owns progress. One reward can have spawns in multiple rooms. */
 static FindCount count_finds(const FindIndex *idx,int stage,int room,const uint8_t *flags){
     FindCount count={0};

@@ -472,10 +472,20 @@ static const char *stage_display_name(uint8_t stage){
 }
 static FindIndex finds;
 static FindCount progress;
+static Checklist overall;
 void psx_ui_index_finds(int stage,const uint8_t *data,uint32_t size){
     index_finds(&finds,stage,data,size);
 }
 #include "ui_touch.h"
+static int energy_slot(const PL_WORK *pl){
+    int sw=pl->weapon_right_no>1?pl->weapon_right_no:pl->tbl_sel;
+    if(sw<2 || sw>13 || !checked_flag(Sce_flag,0x4c0+sw))return 0;
+    int level=pl->rec[sw].idx[1];
+    uintptr_t addr=(uintptr_t)D_80089EAC[sw],base=(uintptr_t)g_psx_ram;
+    if(level<0 || level>=16 || (addr&1) || addr<base ||
+       addr-base>sizeof(g_psx_ram)-(level+1)*sizeof(TBL_ROW))return 0;
+    return sw;
+}
 #include "ui_draw.h"
 
 void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_count) {
@@ -491,7 +501,9 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
     PL_WORK *pl=Player_work;
     int w=pl->weapon_right_no;
     progress=count_finds(&finds,Game_work.stage_no,Game_work.area_no,Sce_flag);
-    int key[]={find_open,find_room,find_page,progress.found,progress.total,progress.left,mode,tab,page,pressed,map_page,touch_look,export_result,save_status,progress.items,progress.item_total,progress.room_total,
+    int sw=energy_slot(pl);
+    overall=global_count(Sce_flag);
+    int key[]={world_view,overall.finds,overall.weapons,overall.locations,pl->life,pl->life_max,sw,sw?pl->rec[sw].val:0,sw?pl->rec[sw].idx[1]:0,pinned,pin_room,find_open,find_room,find_page,progress.found,progress.total,progress.left,mode,tab,page,pressed,map_page,touch_look,export_result,save_status,progress.items,progress.item_total,progress.room_total,
         Game_work.stage_no,Game_work.area_no,Game_work.sce_no,Game_work.money,Game_work.unk07C,
         w,pl->tbl_sel,pl->unk44E,
         g_3ds_lockon_latched,psx_can_save_now(),g_3ds_show_fps?g_3ds_fps_x10:0,
