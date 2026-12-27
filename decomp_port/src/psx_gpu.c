@@ -64,6 +64,7 @@ typedef struct {
     uint32_t window;
     uint32_t last_frame;
     uint8_t inited;
+    uint8_t compact;
     uint8_t valid;
     C3D_Tex tex;
 } TexCacheEntry;
@@ -567,6 +568,14 @@ static inline uint32_t compute_clut_gen(int tp, uint16_t clut) {
     return gen;
 }
 
+/* Opaque PS1 primitives test only zero vs nonzero alpha. Keep all five
+ * bits per color and the transparency bit. Semi-transparent draws still
+ * need RGBA8 to distinguish STP (128) from ordinary opaque texels. */
+static inline uint16_t opaque_texel(uint16_t px) {
+    return (uint16_t)(((px & 31u) << 11) | ((px & 0x3e0u) << 1) |
+                      ((px & 0x7c00u) >> 9) | (px != 0));
+}
+
 static void decode_vram_page_to_c3d(TexCacheEntry *e, uint16_t tpage, uint16_t clut, uint32_t tile_row_mask) {
     int tp = (tpage >> 7) & 3;
     int tx = (tpage & 0x0F) * 64;
@@ -575,7 +584,12 @@ static void decode_vram_page_to_c3d(TexCacheEntry *e, uint16_t tpage, uint16_t c
     int cy = (clut >> 6) & 0x1FF;
 
     uint32_t pal[256];
-    if (tp == 0) {
+    uint16_t small_pal[256];
+    if (e->compact && tp < 2) {
+        int count = tp == 0 ? 16 : 256;
+        for (int i = 0; i < count; i++)
+            small_pal[i] = opaque_texel(g_vram[cy][(cx + i) & 1023]);
+    } else if (tp == 0) {
         for (int i = 0; i < 16; i++) pal[i] = psx555_to_ctr_abgr(g_vram[cy][(cx + i) & 1023]);
     } else if (tp == 1) {
         for (int i = 0; i < 256; i++) pal[i] = psx555_to_ctr_abgr(g_vram[cy][(cx + i) & 1023]);
@@ -595,7 +609,29 @@ static void decode_vram_page_to_c3d(TexCacheEntry *e, uint16_t tpage, uint16_t c
             const uint16_t *vrow = g_vram[vy];
             const uint8_t *mrow = g_morton8[ly];
 
-            if (tp == 0) {
+            if (e->compact) {
+                uint16_t *row = (uint16_t *)e->tex.data + tile_y_base;
+                for (int tile_x = 0; tile_x < 32; ++tile_x) {
+                    uint16_t *tile = row + tile_x * 64;
+                    int u = window_coord(tile_x * 8, e->window, e->window >> 10);
+                    if (tp == 0) {
+                        for (int k = 0; k < 2; ++k) {
+                            unsigned w = vrow[(tx + u/4 + k) & 1023];
+                            for (int j = 0; j < 4; ++j)
+                                tile[mrow[4*k+j]] = small_pal[(w >> (4*j)) & 15];
+                        }
+                    } else if (tp == 1) {
+                        for (int k = 0; k < 4; ++k) {
+                            unsigned w = vrow[(tx + u/2 + k) & 1023];
+                            tile[mrow[2*k]] = small_pal[w & 255];
+                            tile[mrow[2*k+1]] = small_pal[w >> 8];
+                        }
+                    } else {
+                        for (int k = 0; k < 8; ++k)
+                            tile[mrow[k]] = opaque_texel(vrow[(tx + u + k) & 1023]);
+                    }
+                }
+            } else if (tp == 0) {
                 /* 4-bit: 64 halfwords = 256 texels */
                 for (int tile_x = 0; tile_x < 32; tile_x++) {
                     uint32_t *tdst = dst + tile_y_base + (uint32_t)tile_x * 64u;
@@ -636,8 +672,9 @@ static void decode_vram_page_to_c3d(TexCacheEntry *e, uint16_t tpage, uint16_t c
     }
 
     if (last_ty >= first_ty) {
-        GSPGPU_FlushDataCache(dst + (uint32_t)first_ty * 32u * 64u,
-                              (uint32_t)(last_ty - first_ty + 1) * 32u * 64u * 4u);
+        uint32_t band = 32u * 64u * (e->compact ? 2u : 4u);
+        GSPGPU_FlushDataCache((uint8_t *)dst + first_ty * band,
+                              (uint32_t)(last_ty - first_ty + 1) * band);
     }
     g_tex_uploads++;
 }
@@ -660,7 +697,7 @@ static bool tex_reusable(const TexCacheEntry *e, uint32_t key, uint32_t pg, uint
            (e->last_frame != g_pass || (e->page_gen == pg && e->clut_gen == cg));
 }
 
-static int resolve_tex_slot(uint16_t tpage, uint16_t clut) {
+static int resolve_tex_slot(uint16_t tpage, uint16_t clut, bool semi) {
     uint16_t tp_key = tpage & 0x019Fu; /* x[3:0], y[4], tp[8:7] */
     int tp = (tpage >> 7) & 3;
     uint16_t c_key = (tp == 2) ? 0u : clut;
@@ -674,7 +711,7 @@ static int resolve_tex_slot(uint16_t tpage, uint16_t clut) {
     int hint = g_tex_hash[h];
     if (hint >= 0) {
         TexCacheEntry *he = &g_tex_cache[hint];
-        if (tex_reusable(he, key, pgen, cgen)) {
+        if ((!semi || !he->compact) && tex_reusable(he, key, pgen, cgen)) {
             he->last_frame = g_pass;
             refresh_tex_if_dirty(he, tpage, clut, tp, pgen, cgen);
             return hint;
@@ -687,6 +724,7 @@ static int resolve_tex_slot(uint16_t tpage, uint16_t clut) {
 
     for (int i = 0; i < g_tex_slot_cap; i++) {
         TexCacheEntry *e = &g_tex_cache[i];
+        if (semi && e->compact) continue;
         if (tex_reusable(e, key, pgen, cgen)) {
             e->last_frame = g_pass;
             refresh_tex_if_dirty(e, tpage, clut, tp, pgen, cgen);
@@ -704,6 +742,11 @@ static int resolve_tex_slot(uint16_t tpage, uint16_t clut) {
      * Prefer recycling a stale entry over allocating spill space next pass. */
     if (free_idx < 0 && lru_idx < 0 && g_tex_slot_cap < TEX_CACHE_SLOTS)
         free_idx = g_tex_slot_cap;
+    /* Keep headroom for stage changes. Above 64 resident pages, reclaim
+     * a cold page before growing. Never evict a page referenced this pass. */
+    if (free_idx >= 64 && lru_idx >= 0 &&
+        g_pass - lru_frame > 2 && !g_tex_cache[free_idx].inited)
+        free_idx = -1;
     int slot = (free_idx >= 0) ? free_idx : lru_idx;
     if (slot < 0) {
         static unsigned warnings;
@@ -712,8 +755,10 @@ static int resolve_tex_slot(uint16_t tpage, uint16_t clut) {
     }
     TexCacheEntry *e = &g_tex_cache[slot];
     if (!e->inited) {
-        if (g_tex_alloc_blocked || (slot >= 32 && linearSpaceFree() < (4u * 1024u * 1024u + 256u * 256u * 4u)) ||
-            !C3D_TexInit(&e->tex, 256, 256, GPU_RGBA8)) {
+        bool compact = !semi && slot >= 32;
+        uint32_t bytes = 256u * 256u * (compact ? 2u : 4u);
+        if (g_tex_alloc_blocked || (slot >= 32 && linearSpaceFree() < 4u * 1024u * 1024u + bytes) ||
+            !C3D_TexInit(&e->tex, 256, 256, compact ? GPU_RGBA5551 : GPU_RGBA8)) {
             /* A transient allocation failure is not a permanent cache cap. */
             if (!g_tex_alloc_blocked && lru_idx < 0) {
                 static unsigned warnings;
@@ -724,6 +769,7 @@ static int resolve_tex_slot(uint16_t tpage, uint16_t clut) {
             slot = lru_idx;
             e = &g_tex_cache[slot];
         } else {
+            e->compact = compact;
             if (slot == g_tex_slot_cap) ++g_tex_slot_cap;
             GPU_TEXTURE_FILTER_PARAM flt = g_3ds_smooth_tex ? GPU_LINEAR : GPU_NEAREST;
             C3D_TexSetFilter(&e->tex, flt, flt);
@@ -997,11 +1043,11 @@ void DrawOTag(u_long *ot) {
     /* Real ELF .bss addresses of 3D world OT (D_800A4D40) and player OTs (D_8009BF88/D_8009AE48) */
     uintptr_t ot3d_0   = (uintptr_t)&D_800A4D40[0][0];
     uintptr_t ot3d_1   = (uintptr_t)&D_800A4D40[1][0];
-    uintptr_t ot3d_end = (uintptr_t)&D_800A4D40[2][0];
+    uintptr_t ot3d_end = (uintptr_t)D_800A4D40 + sizeof(D_800A4D40);
     uintptr_t otpl0_lo = (uintptr_t)&D_8009BF88[0][0];
-    uintptr_t otpl0_hi = (uintptr_t)&D_8009BF88[2][0];
+    uintptr_t otpl0_hi = (uintptr_t)D_8009BF88 + sizeof(D_8009BF88);
     uintptr_t otpl1_lo = (uintptr_t)&D_8009AE48[0][0];
-    uintptr_t otpl1_hi = (uintptr_t)&D_8009AE48[2][0];
+    uintptr_t otpl1_hi = (uintptr_t)D_8009AE48 + sizeof(D_8009AE48);
 
     while (cur != 0x00FFFFFFu && cur != 0 && guard < 65536) {
         guard++;
@@ -1103,7 +1149,7 @@ void DrawOTag(u_long *ot) {
                 const SPRT *s = (const SPRT *)cur;
                 float w = (base == 0x64) ? (float)s->w : (base == 0x74 ? 8.0f : 16.0f);
                 float h = (base == 0x64) ? (float)s->h : w;
-                int slot = resolve_tex_slot(g_cur_tpage, s->clut);
+                int slot = resolve_tex_slot(g_cur_tpage, s->clut, semi);
                 if (slot >= 0) {
                     float x0 = (float)s->x0 + ox, y0 = (float)s->y0 + oy;
                     float dw = w;
@@ -1166,7 +1212,7 @@ void DrawOTag(u_long *ot) {
             } else if (base == 0x24) {
                 const POLY_FT3 *q = (const POLY_FT3 *)cur;
                 g_cur_tpage = q->tpage;
-                int slot = resolve_tex_slot(q->tpage, q->clut);
+                int slot = resolve_tex_slot(q->tpage, q->clut, semi);
                 if (slot >= 0) {
                     PsxVert v0 = make_v(q->x0 + ox, q->y0 + oy, (q->u0 + 0.5f) / 256.f, (q->v0 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
                     PsxVert v1 = make_v(q->x1 + ox, q->y1 + oy, (q->u1 + 0.5f) / 256.f, (q->v1 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
@@ -1176,7 +1222,7 @@ void DrawOTag(u_long *ot) {
             } else if (base == 0x2C) {
                 const POLY_FT4 *q = (const POLY_FT4 *)cur;
                 g_cur_tpage = q->tpage;
-                int slot = resolve_tex_slot(q->tpage, q->clut);
+                int slot = resolve_tex_slot(q->tpage, q->clut, semi);
                 if (slot >= 0) {
                     PsxVert v0 = make_v(q->x0 + ox, q->y0 + oy, (q->u0 + 0.5f) / 256.f, (q->v0 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
                     PsxVert v1 = make_v(q->x1 + ox, q->y1 + oy, (q->u1 + 0.5f) / 256.f, (q->v1 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
@@ -1211,7 +1257,7 @@ void DrawOTag(u_long *ot) {
             } else if (base == 0x34) {
                 const POLY_GT3 *q = (const POLY_GT3 *)cur;
                 g_cur_tpage = q->tpage;
-                int slot = resolve_tex_slot(q->tpage, q->clut);
+                int slot = resolve_tex_slot(q->tpage, q->clut, semi);
                 if (slot >= 0) {
                     PsxVert v0 = make_v(q->x0 + ox, q->y0 + oy, (q->u0 + 0.5f) / 256.f, (q->v0 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
                     PsxVert v1 = make_v(q->x1 + ox, q->y1 + oy, (q->u1 + 0.5f) / 256.f, (q->v1 + 0.5f) / 256.f, q->r1, q->g1, q->b1);
@@ -1221,7 +1267,7 @@ void DrawOTag(u_long *ot) {
             } else if (base == 0x3C) {
                 const POLY_GT4 *q = (const POLY_GT4 *)cur;
                 g_cur_tpage = q->tpage;
-                int slot = resolve_tex_slot(q->tpage, q->clut);
+                int slot = resolve_tex_slot(q->tpage, q->clut, semi);
                 if (slot >= 0) {
                     PsxVert v0 = make_v(q->x0 + ox, q->y0 + oy, (q->u0 + 0.5f) / 256.f, (q->v0 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
                     PsxVert v1 = make_v(q->x1 + ox, q->y1 + oy, (q->u1 + 0.5f) / 256.f, (q->v1 + 0.5f) / 256.f, q->r1, q->g1, q->b1);

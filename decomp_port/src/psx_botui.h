@@ -1,7 +1,7 @@
 #ifndef PSX_BOTUI_H
 #define PSX_BOTUI_H
 
-#define UI_VERSION "r11-ui.8"
+#define UI_VERSION "r11-ui.9"
 
 #include <3ds.h>
 #include <citro3d.h>
@@ -38,6 +38,7 @@ int psx_ui_modal(void);
 int psx_can_save_now(void);
 void psx_ui_restore_light(void);
 bool psx_botui_init(shaderProgram_s *prog, int u_proj, int u_eye);
+void psx_ui_cancel_update(void);
 void psx_botui_shutdown(void);
 void psx_settings_load(void);
 void psx_settings_save(void);

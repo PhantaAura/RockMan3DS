@@ -25,7 +25,22 @@ static const FindLayout find_layouts[]={
     {0x1d, 6,0x14798,0x140a4,0x12fd0,0}
 };
 typedef struct { int stage,room_count; uint32_t rooms[128],value[128]; uint8_t money[128],source[128]; } FindIndex;
-typedef struct { int found,total,left,room_total,items,item_total; } FindCount;
+enum { FIND_PART, FIND_MATERIAL, FIND_GEAR, FIND_ITEM, FIND_ZENNY, FIND_TYPES };
+typedef struct {
+    int found,total,left,room_total,items,item_total;
+    uint8_t collected[FIND_TYPES],available[FIND_TYPES];
+} FindCount;
+
+/* US pickup IDs use item table offsets, independent of the save flag
+ * that marks a particular container opened. Count caches, not currency. */
+static int find_type(const FindIndex *idx,int i){
+    if(idx->money[i])return FIND_ZENNY;
+    uint32_t v=idx->value[i];
+    if(v<0x20)return FIND_PART;
+    if(v>=0x58 && v<=0x7c)return FIND_MATERIAL;
+    if(v<=0x3d)return FIND_GEAR;
+    return FIND_ITEM;
+}
 
 static uint32_t find_offset(const uint8_t *data,uint32_t size,uint32_t off){
     uint32_t value;
@@ -180,6 +195,9 @@ static FindCount count_finds(const FindIndex *idx,int stage,int room,const uint8
         count.total++;
         int taken=(flags[(0x400+i)>>3] & (128u>>(i&7)))!=0;
         count.found+=taken;
+        int type=find_type(idx,i);
+        count.available[type]++;
+        count.collected[type]+=taken;
         if(!idx->money[i]){
             count.item_total++;
             count.items+=taken;

@@ -557,10 +557,10 @@ static void seq_step_track(int slot_idx, int sub_idx, SeqTrack *t, int vab_id) {
     }
 }
 
-/* --- PS1 CD-XA ADPCM Real-Time Streaming (ndsp channel 23, dedicated async thread + 64KB seq buffer) --- */
+/* --- PS1 CD-XA ADPCM Real-Time Streaming (ndsp channel 23, dedicated async thread + sequential read buffer) --- */
 #define XA_RING_SLOTS      8
 #define XA_SECTOR_BYTES    2352
-#define XA_READ_SECTORS    28 /* 28 * 2352 = 65,856 bytes per single sequential SD read */
+#define XA_READ_SECTORS    8 /* One 37.8 kHz stereo interval per read (18,816 bytes). */
 #define XA_PCM_SAMPLES_MAX (18 * 224) /* 4032 mono samples (2016 stereo frames) per sector */
 
 static LightLock g_xa_lock;
@@ -569,6 +569,10 @@ static Thread g_xa_thread = NULL;
 static _Atomic int g_xa_thread_run = 0;
 
 static FILE *g_xa_fp = NULL;
+/* One producer owns the read buffer and unqueued PCM. Stop invalidates
+ * its work without closing a FILE while fread is using it. */
+static FILE *g_xa_reading;
+static uint32_t g_xa_generation;
 static int32_t g_xa_base_lba = 0;
 static int32_t g_xa_cur_lba = 0;
 static int32_t g_xa_end_lba = 0;
@@ -607,7 +611,7 @@ static inline int16_t boost_xa_sample(int16_t s) {
     return (int16_t)(s < 0 ? -out : out);
 }
 
-static int decode_xa_sector_adpcm(const uint8_t *sec2352, int16_t *dst_pcm, int *out_stereo, int *out_rate) {
+static int decode_xa_sector_adpcm(const uint8_t *sec2352, int16_t *dst_pcm, int *out_stereo, int *out_rate, int32_t history[2][2]) {
     /* Mode 2 Form 2 subheader at offset 16..19: file, chan, submode, codinginfo */
     uint8_t submode = sec2352[18];
     uint8_t coding = sec2352[19];
@@ -636,14 +640,14 @@ static int decode_xa_sector_adpcm(const uint8_t *sec2352, int16_t *dst_pcm, int 
                 for (int s = 0; s < 28; s++) {
                     uint8_t b = grp[16 + s * 4 + pair];
                     int32_t nibL = (int16_t)((uint16_t)(b & 0x0Fu) << 12) >> (12 - shL);
-                    int32_t vL = nibL + ((g_xa_prev[0][0] * kXaF0[flL] + g_xa_prev[0][1] * kXaF1[flL] + 32) >> 6);
+                    int32_t vL = nibL + ((history[0][0] * kXaF0[flL] + history[0][1] * kXaF1[flL] + 32) >> 6);
                     int16_t cL = clamp16(vL);
-                    g_xa_prev[0][1] = g_xa_prev[0][0]; g_xa_prev[0][0] = cL;
+                    history[0][1] = history[0][0]; history[0][0] = cL;
 
                     int32_t nibR = (int16_t)((uint16_t)(b & 0xF0u) << 8) >> (12 - shR);
-                    int32_t vR = nibR + ((g_xa_prev[1][0] * kXaF0[flR] + g_xa_prev[1][1] * kXaF1[flR] + 32) >> 6);
+                    int32_t vR = nibR + ((history[1][0] * kXaF0[flR] + history[1][1] * kXaF1[flR] + 32) >> 6);
                     int16_t cR = clamp16(vR);
-                    g_xa_prev[1][1] = g_xa_prev[1][0]; g_xa_prev[1][0] = cR;
+                    history[1][1] = history[1][0]; history[1][0] = cR;
 
                     dst_pcm[out_frames * 2 + 0] = boost_xa_sample(cL);
                     dst_pcm[out_frames * 2 + 1] = boost_xa_sample(cR);
@@ -663,9 +667,9 @@ static int decode_xa_sector_adpcm(const uint8_t *sec2352, int16_t *dst_pcm, int 
                     int32_t nib = hi
                         ? ((int16_t)((uint16_t)(b & 0xF0u) << 8) >> (12 - sh))
                         : ((int16_t)((uint16_t)(b & 0x0Fu) << 12) >> (12 - sh));
-                    int32_t v = nib + ((g_xa_prev[0][0] * kXaF0[fl] + g_xa_prev[0][1] * kXaF1[fl] + 32) >> 6);
+                    int32_t v = nib + ((history[0][0] * kXaF0[fl] + history[0][1] * kXaF1[fl] + 32) >> 6);
                     int16_t c = clamp16(v);
-                    g_xa_prev[0][1] = g_xa_prev[0][0]; g_xa_prev[0][0] = c;
+                    history[0][1] = history[0][0]; history[0][0] = c;
                     dst_pcm[out_frames++] = boost_xa_sample(c);
                 }
             }
@@ -679,10 +683,22 @@ static const uint8_t *xa_read_next_sector_seq(void) {
     if (g_xa_rbuf_pos >= g_xa_rbuf_count) {
         int32_t rem = g_xa_end_lba - g_xa_cur_lba;
         int want = (rem < XA_READ_SECTORS) ? (int)rem : XA_READ_SECTORS;
-        size_t got = fread(g_xa_rbuf, XA_SECTOR_BYTES, (size_t)want, g_xa_fp);
+        FILE *fp = g_xa_fp;
+        g_xa_reading = fp;
+        LightLock_Unlock(&g_xa_lock);
+        size_t got = fread(g_xa_rbuf, XA_SECTOR_BYTES, (size_t)want, fp);
+        LightLock_Lock(&g_xa_lock);
+        g_xa_reading = NULL;
+        if (fp != g_xa_fp) {
+            LightLock_Unlock(&g_xa_lock);
+            fclose(fp);
+            LightLock_Lock(&g_xa_lock);
+            return NULL;
+        }
         if (got == 0) return NULL;
         g_xa_rbuf_pos = 0;
         g_xa_rbuf_count = (int)got;
+        if (g_xa_paused) return NULL; /* Keep the batch for resume. */
     }
     const uint8_t *sec = g_xa_rbuf + (size_t)g_xa_rbuf_pos * XA_SECTOR_BYTES;
     g_xa_rbuf_pos++;
@@ -735,8 +751,9 @@ static void xa_queue_slot_locked(int slot, int16_t *pcm, uint32_t nframes, int s
 static void xa_fill_ring_locked(int max_slots) {
     if (!g_xa_active || g_xa_paused || !g_xa_fp || !g_ndsp_ready || g_xa_eof) return;
 
+    uint32_t generation = g_xa_generation;
     int filled = 0;
-    while (filled < max_slots && !g_xa_eof) {
+    while (filled < max_slots && !g_xa_eof && !g_xa_paused) {
         int s = g_xa_write_idx;
         if (g_xa_bufs[s].status == NDSP_WBUF_QUEUED || g_xa_bufs[s].status == NDSP_WBUF_PLAYING) {
             break; /* FIFO full */
@@ -754,6 +771,7 @@ static void xa_fill_ring_locked(int max_slots) {
         while (g_xa_cur_lba < limit) {
             int32_t pos = g_xa_cur_lba;
             const uint8_t *sec = xa_read_next_sector_seq();
+            if (generation != g_xa_generation || g_xa_paused) return;
             if (!sec) { g_xa_eof = 1; break; }
             if (!(sec[18]&4) || sec[16]!=g_xa_file_no || sec[17]!=g_xa_chan_no) continue;
             int stereo = sec[19]&1, rate = (sec[19]&4) ? 18900 : 37800;
@@ -765,8 +783,13 @@ static void xa_fill_ring_locked(int max_slots) {
                 limit = pos;
                 break;
             }
-            if (change) memset(g_xa_prev, 0, sizeof(g_xa_prev));
-            frames = decode_xa_sector_adpcm(sec, pcm, &st, &rt);
+            int32_t history[2][2] = {{0}};
+            if (!change) memcpy(history, g_xa_prev, sizeof(history));
+            LightLock_Unlock(&g_xa_lock);
+            frames = decode_xa_sector_adpcm(sec, pcm, &st, &rt, history);
+            LightLock_Lock(&g_xa_lock);
+            if (generation != g_xa_generation) return;
+            memcpy(g_xa_prev, history, sizeof(history));
             if (frames <= 0) continue;
             span = frames * 150 / rt;
             g_xa_stride = span;
@@ -800,17 +823,19 @@ static void xa_worker_thread(void *arg) {
             xa_fill_ring_locked(XA_RING_SLOTS);
         }
         LightLock_Unlock(&g_xa_lock);
-        svcSleepThread(active ? (6LL * 1000LL * 1000LL) : (16LL * 1000LL * 1000LL));
+        if (g_xa_thread_run) svcSleepThread(active ? (6LL * 1000LL * 1000LL) : (16LL * 1000LL * 1000LL));
     }
 }
 
 void psx_xa_stop(void) {
     if (g_xa_lock_inited) LightLock_Lock(&g_xa_lock);
+    ++g_xa_generation;
+    FILE *close_now = g_xa_fp == g_xa_reading ? NULL : g_xa_fp;
+    g_xa_fp = NULL;
     g_xa_active = 0;
     g_xa_eof = 0;
     g_xa_had_audio = 0;
     g_xa_write_idx = 0;
-    if (g_xa_fp) { fclose(g_xa_fp); g_xa_fp = NULL; }
     if (g_ndsp_ready) ndspChnWaveBufClear(NDSP_XA_CHN);
     memset(g_xa_bufs, 0, sizeof(g_xa_bufs));
     memset(g_xa_slot_lba, 0, sizeof(g_xa_slot_lba));
@@ -819,6 +844,7 @@ void psx_xa_stop(void) {
     g_xa_rbuf_pos = 0;
     g_xa_rbuf_count = 0;
     if (g_xa_lock_inited) LightLock_Unlock(&g_xa_lock);
+    if (close_now) fclose(close_now);
 }
 
 void psx_xa_set_vol(int left, int right) {
@@ -881,9 +907,8 @@ int psx_xa_start(const char *path, int32_t base_lba, int32_t start_lba, int32_t 
     g_xa_active = 1;
     g_xa_stereo = -1;
     g_xa_rate = 0;
-    /* Prime only 2 slots synchronously (eliminates 150-400ms main-thread stall on voice start!);
-     * the async worker thread immediately fills slots 2..7 in the background. */
-    xa_fill_ring_locked(2);
+    /* Never race the worker by priming on the caller's thread. */
+    if (!g_xa_thread) xa_fill_ring_locked(2);
     if (g_xa_lock_inited) LightLock_Unlock(&g_xa_lock);
     return 1;
 }
@@ -935,7 +960,7 @@ int psx_xa_pump(int32_t *out_lba) {
                 psx_logf("WARN: XA underrun #%u at lba=%d (cur=%d)",
                          (unsigned)g_stat_xa_underruns, (int)g_xa_played_lba, (int)g_xa_cur_lba);
             }
-            xa_fill_ring_locked(2);
+            if (!g_xa_thread) xa_fill_ring_locked(2);
         }
     }
     if (playing_lba > g_xa_played_lba) g_xa_played_lba = playing_lba;
@@ -1050,6 +1075,8 @@ void SsQuit(void) {
     if (g_xa_thread) {
         g_xa_thread_run = 0;
         __sync_synchronize();
+        /* Never free a live thread or its PCM ring. A pending device read
+         * must complete, but stop prevents a second read or NDSP enqueue. */
         threadJoin(g_xa_thread, U64_MAX);
         threadFree(g_xa_thread);
         g_xa_thread = NULL;

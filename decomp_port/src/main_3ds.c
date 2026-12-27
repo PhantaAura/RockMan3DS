@@ -66,6 +66,7 @@ static void on_exit_flush_log(void) {
 }
 
 void psx_app_exit_clean(void) {
+    psx_ui_cancel_update();
     SsQuit();
     psx_cd_shutdown();
     psx_pad_shutdown();

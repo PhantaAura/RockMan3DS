@@ -4,13 +4,6 @@ enum { STATUS, MAP, EQUIP, OPTIONS, FINDS, REPORT };
 enum { HOME, CONTROLS, VIDEO, BOTTOM, UPDATES, LOG_VIEW };
 enum { TITLE, MOVIE, PLAY, MENU, TALK, INVENTORY };
 static int world_view,touch_look,find_open,find_room,find_page,find_stage,find_origin;
-static int pinned=-1,pin_stage=-1,pin_room;
-static int room_reward(int row){
-    if((unsigned)find_room>=32 || finds.stage!=Game_work.stage_no)return -1;
-    int skip=find_page*4+row;
-    for(int i=0;i<128;i++)if((finds.rooms[i]&(1u<<find_room)) && skip--==0)return i;
-    return -1;
-}
 static void browse_room(int dir){
     if(finds.room_count<=0)return;
     FindCount c=count_finds(&finds,Game_work.stage_no,find_room,Sce_flag);
@@ -92,7 +85,7 @@ static int hit(int x,int y,int mode){
         if(y<40 && x>=240)return 68;
         if(y>=195)return x<141?69:x<240?70:71;
         if(y>=40 && y<82 && x>=225)return 72;
-        return y>=78 && y<190?80+(y-78)/28:-1;
+        return -1;
     }
     if(y<30)return -1;
     if(y<65 && x>=69 && x<260 && Player_work[0].tbl_sel && Player_work[0].unk44E>0)return 60;
@@ -142,9 +135,11 @@ static void option_press(int row){
 static uint16_t touch_event(int held,int down,int up,int x,int y){
     int mode=current_ui_mode();
     static int tap_wait;
-    if(pinned>=0 && (pin_stage!=Game_work.stage_no || (Sce_flag[(0x400+pinned)>>3]&(128>>(pinned&7))) || mode==TITLE))pinned=-1;
-    if(find_open && (mode!=PLAY || tab!=FINDS || find_stage!=Game_work.stage_no ||
-                     find_origin!=Game_work.area_no || !progress.total)){
+
+    // A stage load can replace the room index between touch-down and release.
+    if((find_open || pressed==67 || pressed==75) && (mode!=PLAY || tab!=FINDS || find_stage!=Game_work.stage_no ||
+                     find_origin!=Game_work.area_no || finds.stage!=Game_work.stage_no ||
+                     (unsigned)Game_work.area_no>=(unsigned)finds.room_count || !progress.total)){
         find_open=0;pressed=origin=-1;tap_wait=0;
     }
     if(tap_wait>0)--tap_wait;
@@ -154,6 +149,10 @@ static uint16_t touch_event(int held,int down,int up,int x,int y){
     if(mode!=PLAY && (tab==MAP || tab==EQUIP || tab==FINDS))tab=STATUS;
     if(down){
         origin=mode;pressed=hit(x,y,mode);
+        if(pressed==67 || pressed==75){
+            find_stage=Game_work.stage_no;
+            find_origin=Game_work.area_no;
+        }
         start_x=last_x=x;start_y=last_y=y;ticks=drag=0;
     }
     if(origin!=mode){pressed=origin=-1;return 0;}
@@ -211,22 +210,15 @@ static uint16_t touch_event(int held,int down,int up,int x,int y){
     else if(b==77)world_view=3-world_view;
     else if(b==73){tab=REPORT;export_result=0;}
     else if(b==74){tab=OPTIONS;page=HOME;}
-    else if(b>=80 && b<=83){
-        int id=room_reward(b-80);
-        if(id>=0 && !(Sce_flag[(0x400+id)>>3]&(128>>(id&7)))){
-            pinned=pinned==id?-1:id;
-            pin_stage=Game_work.stage_no;
-            pin_room=find_room;
-            if(pinned>=0){tab=STATUS;find_open=0;}
-        }
-    }
-    else if((b==67 || b==75) && progress.total){
+    else if(b==67 || b==75){
+        /* Recheck the live index even if both edges arrived in one poll. */
+        FindCount live=count_finds(&finds,Game_work.stage_no,Game_work.area_no,Sce_flag);
+        if(!live.total || (b==75 && live.found==live.total))return 0;
         find_open=1;
-        find_stage=Game_work.stage_no;
-        find_origin=find_room=Game_work.area_no;
+        find_room=find_origin;
         find_page=0;
         if(b==75){
-            if(progress.left)find_room=(find_room+finds.room_count-1)%finds.room_count;
+            if(live.left)find_room=(find_room+finds.room_count-1)%finds.room_count;
             next_missing();
         }
     }else if(b==68)find_open=0;

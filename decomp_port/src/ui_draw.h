@@ -251,6 +251,13 @@ static void completion_bar(int x,int y,int w){
     box(x+1,y+1,w-2,8,0x244887);
     if(overall.total)box(x+1,y+1,progress_width(w-2),8,0x32efc0);
 }
+static const char *const find_labels[FIND_TYPES]={
+    "Buster parts","Materials","Gear and keys","Items","Zenny caches"
+};
+static void find_icon(int type,int x,int y){
+    static const uint8_t tiles[FIND_TYPES][2]={{4,0},{3,0},{0,1},{0,2},{4,1}};
+    sprite(ITEMS,x,y,20,20,tiles[type][0]*32,tiles[type][1]*32,32,32);
+}
 static void finds_view(void){
     char s[64];
     button(229,4,84,29,world_view?"Area":"Overall",76);
@@ -285,33 +292,20 @@ static void finds_view(void){
         label(78,92,225,.49f,"No tracked finds in this area",SILVER,1);
         return;
     }
-    draw_rect(68,33,245,110,17,29,58,206);
-    label(77,39,162,.51f,"Room finds in area",WHITE,0);
+    draw_rect(68,36,245,151,17,29,58,206);
+    label(77,39,162,.50f,"Room finds in area",WHITE,0);
     snprintf(s,sizeof(s),"%d / %d",progress.found,progress.total);
-    label(239,37,66,.55f,s,MINT,1);
-    box(77,63,226,7,STEEL);
-    if(progress.found)box(77,63,226*progress.found/progress.total,7,MINT);
-    for(int i=0;i<2;i++){
-        int y=81+i*29;
-        int total=i?progress.total-progress.item_total:progress.item_total;
-        int found=i?progress.found-progress.items:progress.items;
-        label(77,y,100,.49f,i?"Zenny caches":"Items",WHITE,0);
-        int cells=total<8?total:8;
-        for(int k=0;k<cells;k++){
-            int x=179+k*9;
-            box(x,y+6,7,8,STEEL);
-            int fill=(found*cells-k*total)*7/total;
-            if(fill>0)box(x,y+6,fill>7?7:fill,8,i?GOLD:MINT);
-        }
+    label(239,38,66,.54f,s,MINT,1);
+    box(77,62,226,4,STEEL);
+    if(progress.found)box(77,62,226*progress.found/progress.total,4,MINT);
+    for(int i=0;i<FIND_TYPES;i++){
+        int y=70+i*23;
+        int total=progress.available[i],found=progress.collected[i];
+        find_icon(i,76,y);
+        label(103,y+1,140,.48f,find_labels[i],total?WHITE:SILVER,0);
         snprintf(s,sizeof(s),"%d / %d",found,total);
-        label(256,y,48,.48f,s,WHITE,1);
+        label(245,y+1,58,.48f,s,!total?SILVER:found==total?MINT:WHITE,1);
     }
-    draw_rect(68,147,245,37,17,29,58,183);
-    snprintf(s,sizeof(s),ui_tr("Room %02u"),Game_work.area_no);
-    label(77,155,83,.50f,s,WHITE,0);
-    if(progress.room_total)snprintf(s,sizeof(s),ui_tr("%d of %d left"),progress.left,progress.room_total);
-    else strcpy(s,"No tracked finds");
-    label(160,155,146,.46f,s,progress.left?MINT:SILVER,1);
     button(68,193,117,41,"Rooms",67);
     if(progress.total>progress.found)button(192,193,121,41,"Next find",75);
     else label(193,202,118,.49f,"All found",MINT,1);
@@ -346,14 +340,18 @@ static void room_view(void){
         int y=78+row*28;
         int taken=Sce_flag[(0x400+i)>>3]&(128>>(i&7));
         static const char *sources[]={"Hidden","Chest","Box"};
+        int type=find_type(&finds,i);
         char reward[48];
         if(taken)reward_name(i,reward);
-        else snprintf(reward,sizeof(reward),ui_tr("Find %02d"),n);
         draw_rect(68,y,245,26,17,29,58,191);
-        label(73,y+5,47,.40f,sources[finds.source[i]],SILVER,0);
-        label(124,y+4,135,.47f,reward,taken && finds.money[i]?GOLD:WHITE,0);
+        find_icon(type,72,y+3);
+        label(96,y+4,110,.45f,taken?reward:find_labels[type],taken?MINT:WHITE,0);
+        label(210,y+5,50,.40f,sources[finds.source[i]],SILVER,1);
         if(taken)label(261,y+5,49,.42f,"Found",MINT,1);
-        else button(260,y,52,26,pinned==i?"Unpin":"Track",80+row);
+        else{
+            snprintf(s,sizeof(s),"%d / %d",c.collected[type],c.available[type]);
+            label(261,y+5,49,.42f,s,SILVER,1);
+        }
     }
     if(!c.room_total){
         draw_rect(68,80,245,104,17,29,58,172);
@@ -397,11 +395,7 @@ static void objective_view(void){
     if(g_3ds_show_fps)snprintf(text,sizeof(text),ui_tr("%d.%d FPS"),g_3ds_fps_x10/10,g_3ds_fps_x10%10);
     else snprintf(text,sizeof(text),ui_tr("Room %02u"),Game_work.area_no);
     label(238,top+2,69,.41f,text,SILVER,1);
-    if(pinned>=0 && pin_stage==Game_work.stage_no){
-        int ordinal=1;
-        for(int i=0;i<pinned;i++)if(finds.rooms[i]&(1u<<pin_room))ordinal++;
-        snprintf(text,sizeof(text),ui_tr("Room %02d    Find %02d"),pin_room,ordinal);
-    }else if(Game_work.stage_no==0)
+    if(Game_work.stage_no==0)
         strcpy(text,"Escape the ruins");
     else if(progress.left)snprintf(text,sizeof(text),ui_tr("Search Room %02u for hidden items"),Game_work.area_no);
     else snprintf(text,sizeof(text),ui_tr("Explore %s"),ui_tr(stage_display_name(Game_work.stage_no)));

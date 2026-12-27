@@ -74,6 +74,10 @@ static int g_xa_active=1,g_xa_paused,g_xa_fp=1,g_ndsp_ready=1,g_xa_eof,g_xa_writ
 static int g_xa_rate,g_xa_stereo=-1,g_xa_stride=32,g_xa_next_lba,g_xa_cur_lba,g_xa_end_lba=70;
 static int g_xa_rbuf_pos,g_xa_file_no=1,g_xa_chan_no,g_xa_had_audio,g_stat_xa_secs;
 static int32_t g_xa_prev[2][2];
+static uint32_t g_xa_generation;
+static int replace_on_lock;
+#define LightLock_Unlock(lock) ((void)0)
+#define LightLock_Lock(lock) do { if(replace_on_lock) ++g_xa_generation; } while(0)
 static int16_t g_xa_pcm_ring[8*4032];
 static uint8_t sectors[70][2352];
 static struct { int status, frames, lba, span; } g_xa_bufs[8];
@@ -116,9 +120,60 @@ int main(void) {
     xa_fill_ring_locked(8);
     assert(g_xa_next_lba==70 && g_xa_eof && g_xa_bufs[0].span==1);
     assert(g_xa_bufs[0].frames==2016);
+    memset(g_xa_bufs,0,sizeof(g_xa_bufs));
+    g_xa_next_lba=g_xa_cur_lba=69;
+    g_xa_eof=g_xa_write_idx=0;
+    replace_on_lock=1;
+    g_xa_prev[0][0]=321;
+    xa_fill_ring_locked(8);
+    assert(!g_xa_bufs[0].status && g_xa_prev[0][0]==321 && !g_xa_eof);
 }
 ''')
 print('PASS XA gain, gaps, mono/stereo frames, format retry, EOF')
+
+# Simulate stop/replacement and HOME while the producer is inside fread.
+run('''
+#define XA_SECTOR_BYTES 2352
+#define XA_READ_SECTORS 8
+static FILE *g_xa_fp,*g_xa_reading,*replacement;
+static int locked=1, action, closed, g_xa_active=1, g_xa_paused, g_xa_eof;
+static int g_xa_had_audio, g_xa_write_idx, g_xa_cur_lba, g_xa_end_lba=12;
+static int g_xa_rbuf_pos,g_xa_rbuf_count,g_xa_lock_inited=1,g_ndsp_ready;
+static uint8_t g_xa_rbuf[XA_SECTOR_BYTES*XA_READ_SECTORS];
+static uint32_t g_xa_generation;
+static int g_xa_bufs[8],g_xa_slot_lba[8],g_xa_slot_frames[8],g_xa_slot_stride[8];
+#define ndspChnWaveBufClear(...) ((void)0)
+#define LightLock_Lock(x) do { assert(!locked);locked=1; } while(0)
+#define LightLock_Unlock(x) do { assert(locked);locked=0; } while(0)
+static int close_file(FILE *fp){assert(!locked);++closed;return fclose(fp);}
+#define fclose close_file
+''' + section(snd,'void psx_xa_stop(void) {','void psx_xa_set_vol') + '''
+static size_t io(void *buf,size_t bytes,size_t count,FILE *fp){
+    assert(!locked && fp==g_xa_reading && count<=XA_READ_SECTORS);
+    if(action==1){
+        psx_xa_stop();
+        assert(!closed && !g_xa_fp);
+        g_xa_fp=replacement;
+    }else if(action==2)g_xa_paused=1;
+    memset(buf,42,bytes*count);
+    return count;
+}
+#define fread io
+''' + section(snd,'static const uint8_t *xa_read_next_sector_seq','static void xa_apply_mix_locked') + '''
+int main(void){
+    g_xa_fp=tmpfile();replacement=tmpfile();assert(g_xa_fp && replacement);
+    action=1;
+    assert(!xa_read_next_sector_seq() && locked && closed==1 && g_xa_generation==1);
+    assert(!g_xa_cur_lba && !g_xa_rbuf_count && g_xa_fp==replacement);
+    action=2;
+    assert(!xa_read_next_sector_seq() && locked && !g_xa_cur_lba);
+    g_xa_paused=0;
+    assert(*xa_read_next_sector_seq()==42 && g_xa_cur_lba==1 && !g_xa_paused);
+    locked=0;
+    psx_xa_stop();assert(closed==2 && !g_xa_fp);
+}
+''')
+print('PASS XA unlocked read, replacement ownership and pause/resume')
 
 if args.save:
     run('''
@@ -342,6 +397,45 @@ int main(void) {
 ''')
 print('PASS disc index ordering, overlap, retry, truncation, partial sectors and mods')
 
+# Compare all texels of wrapped, windowed and direct-color pages. The
+# packed format must retain the PS1 color and binary coverage exactly.
+run('''
+typedef struct { int compact; unsigned window; struct { void *data; } tex; } TexCacheEntry;
+static uint16_t g_vram[512][1024], small[65536];
+static uint32_t wide[65536], g_tex_uploads;
+static void *flush_start;
+static unsigned flush_size;
+#define GSPGPU_FlushDataCache(p,n) (flush_start=(p), flush_size=(n))
+''' + section(gpu,'static uint8_t g_morton8','bool psx_gpu_init_3ds') +
+    section(gpu,'static inline int window_coord','static volatile VSYNC_FUNC') +
+    section(gpu,'static inline uint32_t psx555_to_ctr_abgr','static uint32_t compute_page_gen') +
+    section(gpu,'/* Opaque PS1 primitives','static inline void refresh_tex_if_dirty') + '''
+int main(void){
+    init_morton_table();
+    for(unsigned i=0;i<65536;i++){
+        unsigned c=opaque_texel(i);
+        assert((c>>11)==(i&31) && ((c>>6)&31)==((i>>5)&31) &&
+               ((c>>1)&31)==((i>>10)&31) && (c&1)==(i!=0));
+    }
+    for(int y=0;y<512;y++)for(int x=0;x<1024;x++)
+        g_vram[y][x]=(x*7919+y*29)&65535;
+    for(int tp=0;tp<3;tp++)for(int w=0;w<2;w++){
+        TexCacheEntry a={0,w?0x6c33f:0,{wide}},b={1,a.window,{small}};
+        int page=(tp<<7)|31;
+        decode_vram_page_to_c3d(&a,page,0x7fff,~0u);
+        decode_vram_page_to_c3d(&b,page,0x7fff,~0u);
+        assert(flush_start==small && flush_size==sizeof(small));
+        for(int i=0;i<65536;i++){
+            unsigned c=wide[i];
+            assert(small[i]==(((c>>16)&0xf800)|((c>>13)&0x7c0)|((c>>10)&62)|!!(c&255)));
+        }
+        decode_vram_page_to_c3d(&b,page,0x7fff,1u<<31);
+        assert(flush_start==small+31*2048 && flush_size==4096);
+    }
+}
+''')
+print('PASS RGB555, transparent black, windowed and wrapped texture pages and partial flush')
+
 # Mock only the hardware APIs. Exercise production slot selection and signed hash hints.
 run(section(gpu,'#define TEX_NORMAL_SLOTS','#define TEX_CACHE_SLOTS').splitlines()[0] + '\n' +
     next(l for l in (ROOT/'src'/gpu).read_text().splitlines() if l.startswith('#define TEX_CACHE_SLOTS')) +
@@ -368,21 +462,28 @@ static unsigned g_window, g_pass=1, available=8000000;
 ''' + section(gpu,'static bool tex_reusable','/* --- Hardware Top-Screen BMP') + '''
 int main(void) {
     memset(g_tex_hash,-1,sizeof(g_tex_hash));
-    for(int i=0;i<32;i++) assert(resolve_tex_slot(0,i)==i);
+    for(int i=0;i<32;i++) assert(resolve_tex_slot(0,i,false)==i);
     available=4000000;
-    assert(resolve_tex_slot(0,32)==-1);
+    assert(resolve_tex_slot(0,32,false)==-1);
     ++g_pass;g_tex_alloc_blocked=false;
-    assert(resolve_tex_slot(0,32)==0);
+    assert(resolve_tex_slot(0,32,false)==0);
     available=8000000;
     ++g_pass;g_tex_alloc_blocked=false;
-    for(int i=1;i<=128;i++) assert(resolve_tex_slot(0,i)>=0);
-    assert(g_tex_slot_cap==128 && resolve_tex_slot(0,129)==-1);
+    for(int i=1;i<=64;i++) assert(resolve_tex_slot(0,i,false)>=0);
+    g_pass+=3;
+    assert(resolve_tex_slot(0,65,false)<64 && !g_tex_cache[64].inited);
+    ++g_pass;
+    for(int i=1;i<=128;i++) assert(resolve_tex_slot(0,i,false)>=0);
+    assert(g_tex_slot_cap==128 && resolve_tex_slot(0,129,false)==-1);
     for(int i=1;i<=128;i++) {
-        int s=resolve_tex_slot(0,i);
+        int s=resolve_tex_slot(0,i,false);
         assert(s>=0 && g_tex_cache[s].key==i);
     }
     ++g_pass;
-    assert(resolve_tex_slot(0,129)>=0);
+    assert(resolve_tex_slot(0,129,false)>=0);
+    ++g_pass;
+    int wide=resolve_tex_slot(0,127,true);
+    assert(wide>=0 && !g_tex_cache[wide].compact);
 }
 ''')
 print('PASS texture pressure recovery, 128 pinned slots and safe exhaustion')
@@ -429,8 +530,18 @@ int main(void){
     tap(270,55);assert(find_room==0);
     tap(260,21);assert(!find_open);
     tap(252,211);assert(find_room==2 && find_open);
-    tap(275,90);assert(pinned==64 && tab==STATUS);
-    Sce_flag[0x440/8]=0x80;poll(0,0,0,0,0);assert(pinned<0);
+    tap(275,90);assert(find_open && tab==FINDS);
+    Sce_flag[0x440/8]=0x80;
+    FindIndex mixed=finds;
+    mixed.rooms[64]|=1;
+    mixed.rooms[65]=mixed.rooms[66]=mixed.rooms[67]=mixed.rooms[68]=1;
+    mixed.value[64]=0x1f;mixed.value[65]=0x58;mixed.value[66]=0x20;
+    mixed.value[67]=0x45;mixed.money[68]=1;
+    FindCount counts=count_finds(&mixed,0,0,Sce_flag);
+    assert(counts.total==5 && counts.found==1);
+    for(int i=0;i<FIND_TYPES;i++){
+        assert(counts.available[i]==1 && counts.collected[i]==(i==FIND_PART));
+    }
     Sce_flag[0x440/8]=0;
     tap(25,160);tap(177,19);assert(tab==REPORT && psx_ui_modal());
     tap(262,18);assert(tab==OPTIONS);tap(260,19);assert(tab==STATUS);
@@ -480,6 +591,21 @@ int main(void){
     tap(260,95);tap(98,135);
     assert(bottom_gauges && bottom_motion && !g_3ds_60fps);
     tap(120,55);assert(g_3ds_ui_theme==1);
+    // A ring read completes between touch-down and the next draw.
+    tab=FINDS;page=HOME;Game_work.area_no=2;
+    progress=count_finds(&finds,0,2,Sce_flag);
+    assert(progress.left==1);
+    poll(1,1,0,252,211);
+    Game_work.area_no=1;
+    poll(0,0,1,0,0);
+    assert(!find_open);
+    Game_work.area_no=2;
+    poll(1,1,0,252,211);
+    index_finds(&finds,3,NULL,0);
+    poll(0,0,1,0,0);
+    assert(!find_open);
+    poll(0,1,1,252,211);
+    assert(!find_open);
 }
 ''')
 print('PASS touch gestures, scene transitions, inventory routing and Old 3DS options')

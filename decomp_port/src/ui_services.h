@@ -32,6 +32,19 @@ static bool export_report(void){
  * console identifiers, or player data. Only the worker touches its own buffer. */
 static Thread update_thread;
 static int remote_revision,checking;
+static LightLock request_lock;
+static httpcContext *pending_request;
+static int update_cancelled;
+
+/* Keep the context alive until cancellation returns. The worker never
+ * holds request_lock while waiting for network data. */
+void psx_ui_cancel_update(void){
+    if(!checking)return;
+    LightLock_Lock(&request_lock);
+    update_cancelled=1;
+    if(pending_request)httpcCancelConnection(pending_request);
+    LightLock_Unlock(&request_lock);
+}
 static char change_note[288];
 static void update_worker(void *unused){
     (void)unused;
@@ -42,9 +55,18 @@ static void update_worker(void *unused){
                 "https://phantaaura.github.io/RockMan3DS/unistore/rockman3ds.unistore",1))){
             u32 status=0;
             char buf[4096]={0};
-            if(R_SUCCEEDED(httpcBeginRequest(&ctx)) &&
-               R_SUCCEEDED(httpcGetResponseStatusCodeTimeout(&ctx,&status,6000000000ULL)) && status==200 &&
-               httpcReceiveDataTimeout(&ctx,(u8*)buf,sizeof(buf)-1,6000000000ULL)==0){
+            LightLock_Lock(&request_lock);
+            bool start=!update_cancelled;
+            LightLock_Unlock(&request_lock);
+            bool started=start && R_SUCCEEDED(httpcBeginRequest(&ctx));
+            LightLock_Lock(&request_lock);
+            bool receive=started && !update_cancelled;
+            if(receive)pending_request=&ctx;
+            LightLock_Unlock(&request_lock);
+            if(started && !receive)httpcCancelConnection(&ctx);
+            if(receive &&
+               R_SUCCEEDED(httpcGetResponseStatusCodeTimeout(&ctx,&status,2500000000ULL)) && status==200 &&
+               httpcReceiveDataTimeout(&ctx,(u8*)buf,sizeof(buf)-1,2500000000ULL)==0){
                 char *entry=strstr(buf,"\"revision\"");
                 char *notes=strstr(buf,"\"releasenotes\"");
                 int value=0;
@@ -58,6 +80,9 @@ static void update_worker(void *unused){
                     }
                 }
             }
+            LightLock_Lock(&request_lock);
+            pending_request=NULL;
+            LightLock_Unlock(&request_lock);
             httpcCloseContext(&ctx);
         }
         httpcExit();
@@ -66,6 +91,7 @@ static void update_worker(void *unused){
 }
 static void check_updates(void){
     if(checking||!notify_updates)return;
+    LightLock_Init(&request_lock);update_cancelled=0;
     remote_revision=0;change_note[0]=0;
     update_thread=threadCreate(update_worker,NULL,24576,0x36,-2,false);
     checking=update_thread!=NULL;
