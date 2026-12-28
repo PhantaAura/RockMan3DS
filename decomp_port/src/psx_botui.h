@@ -1,7 +1,7 @@
 #ifndef PSX_BOTUI_H
 #define PSX_BOTUI_H
 
-#define UI_VERSION "v1.5.0 r12"
+#define UI_VERSION "v1.5.1 r13"
 
 #include <3ds.h>
 #include <citro3d.h>
@@ -35,6 +35,7 @@ void psx_botui_push_log(const char *line);
 
 /* Initialize / shutdown bottom-screen citro3d UI (shares top-screen Picasso shader) */
 int psx_ui_modal(void);
+void psx_ui_cancel_look(void);
 int psx_can_save_now(void);
 void psx_ui_restore_light(void);
 bool psx_botui_init(shaderProgram_s *prog, int u_proj, int u_eye);

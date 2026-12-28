@@ -25,6 +25,14 @@ void psx_bank_begin(uint32_t slot, uint32_t length, uint32_t size, int count, ui
 short psx_bank_open(short slot, uint32_t addr);
 short psx_bank_transfer(uint8_t *src, uint32_t length, short id);
 
+/* HD2 entries may be empty. Check relocated model and LOD spans before
+ * accessing either the immediate or queued tile path. */
+static __inline__ int psx_stage_span(const void *ptr, uintptr_t size) {
+    uintptr_t offset = (uintptr_t)ptr - (uintptr_t)g_psx_ram;
+    return !(offset & 3u) && offset >= 0x194000u &&
+           offset < sizeof(g_psx_ram) && size <= sizeof(g_psx_ram) - offset;
+}
+
 /* Untag a 24-bit PS1 pointer (high byte holds flags in map/HED/IDX/STG structs).
  * Works cleanly whether the word was already relocated into g_psx_ram or still holds
  * an un-relocated 24-bit PS1 RAM offset (0x00010000..0x001FFFFF). */

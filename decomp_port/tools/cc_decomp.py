@@ -74,6 +74,40 @@ RE_INTERP60_HOOK = re.compile(r'\bfunc_8005DCB4\s*\(\s*\)\s*;\s*Map_draw\s*\(\s*
 RE_INTERP60_CAM  = re.compile(r'\bD_80098678\s*=\s*\*pos\s*;')
 
 
+def guard_map_tiles(text):
+    # Work on definitions only. Missing near tiles must not drop the queue.
+    for name, stop, count in [('map_tile_draw', 'return', 3),
+                              ('map_tile_queue_draw', 'continue', 1)]:
+        match = re.search(r'void ' + name + r'\([^;{}]*\)\s*\{.*?^\}', text, re.M | re.S)
+        if not match:
+            raise ValueError('Missing map tile definition: ' + name)
+        body = match.group().replace('((id << 24) < 0)', '(id & 0x80u)')
+        body, n = re.subn(r'data = \(uint8 \*\)model->lod\[\d\];',
+                          rf'if (!psx_stage_span(model, sizeof(*model))) {stop}; '
+                          rf'\g<0> if (!psx_stage_span(data, 16)) {stop};', body)
+        if n != count:
+            raise ValueError('Unexpected LOD count in ' + name)
+        text = text[:match.start()] + body + text[match.end():]
+    # Both block passes advance bits and b at the bottom of the loop.
+    # Guard the body instead of continuing past those increments.
+    model = 'model = (STG_MODEL *)psx_untag24((uint32_t)(b->model));'
+    dispatch = 'Map_block_draw_tbl[kind][(uint32)lod >> 31]'
+    if text.count(model) != 2 or text.count(dispatch) != 2:
+        raise ValueError('Unexpected map block draw layout')
+    text = text.replace(model, model + ' if (psx_stage_span(model, sizeof(*model))) {')
+    text, n = re.subn(re.escape(dispatch) + r'[^;]+;',
+                      r'if (psx_stage_span((void *)psx_untag24((uint32_t)lod), 4)) \g<0> }',
+                      text)
+    if n != 2:
+        raise ValueError('Missing map block dispatch')
+    # The visibility masks contain 64 words, one bit per block.
+    text, n = re.subn(r'pos->vy = [^;]+\[id\]\.pos\.vy;',
+                      r'if (id >= 0x800) return; \g<0>', text)
+    if n != 1:
+        raise ValueError('Unexpected map cell lookup')
+    return text
+
+
 def rewrite_psx_literals(src_text):
     def repl_scratch(m):
         cast, off = m.group(1), m.group(2)
@@ -220,6 +254,8 @@ def main():
 
     # Step 2: rewrite PS1 literal casts
     rewritten = rewrite_psx_literals(pp.stdout)
+    if os.path.basename(args.src) == "code_8001F828.c":
+        rewritten = guard_map_tiles(rewritten)
     i_path = args.out + ".i"
     with open(i_path, "w") as f:
         f.write(rewritten)

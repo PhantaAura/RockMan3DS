@@ -4,6 +4,7 @@ enum { STATUS, MAP, EQUIP, OPTIONS, FINDS, REPORT };
 enum { HOME, CONTROLS, VIDEO, BOTTOM, UPDATES, LOG_VIEW };
 enum { TITLE, MOVIE, PLAY, MENU, TALK, INVENTORY };
 static int world_view,touch_look,find_open,find_room,find_page,find_stage,find_origin;
+void psx_ui_cancel_look(void) { touch_look = 0; }
 static int category_button(int b){return b>=80 && b<80+FIND_TYPES;}
 static void browse_room(int dir){
     if(finds.room_count<=0)return;

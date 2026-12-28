@@ -79,7 +79,7 @@ static void options_view(void){
         {"Theme","LIFE and ENERGY","Animate background"}};
     const char *yes[]={"Off","On"},*themes[]={"Blue","Dark","Dim","Off"},*presets[]={"Standard","Swap A/B","Shooter"};
     const char *values[][5]={{g_3ds_widescreen?"Wide 400x240":"Original 320x240",yes[g_3ds_eight_way&&g_3ds_modern_move],">",">",notify_updates?"On >":"Off >"},
-        {presets[g_3ds_btn_preset],g_3ds_modern_move?"Camera":"Classic",g_3ds_shoulder_mode?"Strafe":"Orbit",yes[g_3ds_cstick_inv_x],yes[g_3ds_gyro_aim]},
+        {presets[g_3ds_btn_preset],g_3ds_modern_move?"Camera":"Classic",g_3ds_shoulder_mode?"Strafe":(g_3ds_is_n3ds?"Orbit":"Lock/Center"),yes[g_3ds_cstick_inv_x],yes[g_3ds_gyro_aim]},
         {g_3ds_fast_text?"Fast":"Normal",g_3ds_smooth_tex?"Smooth":"Sharp",g_3ds_60fps?"60 FPS":"30 FPS",yes[g_3ds_show_fps],">"},
         {themes[g_3ds_ui_theme],yes[bottom_gauges],yes[bottom_motion]}};
     label(68,7,page?159:76,.56f,title[page],WHITE,0);

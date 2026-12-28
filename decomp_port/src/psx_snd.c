@@ -342,7 +342,23 @@ static uint32_t read_vlq(const uint8_t **pp, const uint8_t *end) {
     return v;
 }
 
+/* All game SEQ/SEP assets are loaded into the emulated sound-data RAM.
+ * Treat an unavailable track as stopped; never attempt to play it. */
+static size_t seq_ram_available(const uint8_t *p) {
+    uintptr_t base = (uintptr_t)g_psx_ram, at = (uintptr_t)p;
+    if (at < base || at - base >= sizeof(g_psx_ram)) return 0;
+    return sizeof(g_psx_ram) - (at - base);
+}
 static void seq_track_reset(SeqTrack *t) {
+    size_t avail = seq_ram_available(t->start);
+    uintptr_t start = (uintptr_t)t->start, end = (uintptr_t)t->end;
+    if (!avail || end <= start || end - start > avail) {
+        t->valid = t->playing = 0;
+        t->cur = t->loop_ptr = NULL;
+        t->wait_ticks = 0;
+        psx_logf("WARN: unavailable music track stopped");
+        return;
+    }
     t->cur = t->start;
     t->loop_ptr = t->start;
     t->ticks_acc = 0.0;
@@ -502,38 +518,38 @@ static void seq_step_track(int slot_idx, int sub_idx, SeqTrack *t, int vab_id) {
                 }
             } else if (meta == 0x51u) {
                 /* Set tempo (PS1 SEQ omits the length byte 0x03 — 3 bytes directly!) */
-                if (t->cur + 3 <= t->end) {
+                if ((size_t)(t->end - t->cur) >= 3u) {
                     t->tempo_us = read_be24(t->cur);
                     t->cur += 3;
                 }
             } else {
                 uint32_t mlen = read_vlq(&t->cur, t->end);
-                if (t->cur + mlen <= t->end) t->cur += mlen;
+                if (mlen <= (size_t)(t->end - t->cur)) t->cur += mlen;
                 else t->cur = t->end;
             }
         } else {
             uint8_t cmd = status & 0xF0u;
             uint8_t mch = status & 0x0Fu;
-            if (cmd == 0x90u && t->cur + 2 <= t->end) {
+            if (cmd == 0x90u && (size_t)(t->end - t->cur) >= 2u) {
                 uint8_t note = t->cur[0], vel = t->cur[1];
                 t->cur += 2;
                 seq_note_on(slot_idx, sub_idx, t, vab_id, mch, note, vel);
-            } else if (cmd == 0x80u && t->cur + 2 <= t->end) {
+            } else if (cmd == 0x80u && (size_t)(t->end - t->cur) >= 2u) {
                 uint8_t note = t->cur[0];
                 t->cur += 2;
                 seq_note_on(slot_idx, sub_idx, t, vab_id, mch, note, 0);
-            } else if (cmd == 0xB0u && t->cur + 2 <= t->end) {
+            } else if (cmd == 0xB0u && (size_t)(t->end - t->cur) >= 2u) {
                 uint8_t cc = t->cur[0], val = t->cur[1];
                 t->cur += 2;
                 if (cc == 7) t->ch_vol[mch] = val;
                 else if (cc == 10) t->ch_pan[mch] = val;
                 else if (cc == 11) t->ch_expr[mch] = val;
                 else if (cc == 99) t->loop_ptr = t->cur;
-            } else if (cmd == 0xC0u && t->cur + 1 <= t->end) {
+            } else if (cmd == 0xC0u && (size_t)(t->end - t->cur) >= 1u) {
                 t->prog[mch] = *t->cur++;
-            } else if (cmd == 0xD0u && t->cur + 1 <= t->end) {
+            } else if (cmd == 0xD0u && (size_t)(t->end - t->cur) >= 1u) {
                 t->cur += 1;
-            } else if (cmd == 0xE0u && t->cur + 2 <= t->end) {
+            } else if (cmd == 0xE0u && (size_t)(t->end - t->cur) >= 2u) {
                 int bend = ((int)t->cur[0] | ((int)t->cur[1] << 7)) - 8192;
                 t->cur += 2;
                 t->ch_bend[mch] = (float)bend / 4096.0f; /* +-2 semitones */
@@ -543,10 +559,14 @@ static void seq_step_track(int slot_idx, int sub_idx, SeqTrack *t, int vab_id) {
                     if (v->active && v->seq_slot == slot_idx && v->seq_sub == sub_idx && v->midi_ch == mch)
                         ndspChnSetRate(ch, fminf(176400, fmaxf(500, v->unbent_rate*ratio)));
                 }
-            } else if (cmd == 0xA0u && t->cur + 2 <= t->end) {
+            } else if (cmd == 0xA0u && (size_t)(t->end - t->cur) >= 2u) {
                 t->cur += 2;
             } else {
-                break;
+                /* An incomplete event cannot advance its running status. */
+                t->eos = 1;
+                t->playing = 0;
+                seq_stop_voices(slot_idx, sub_idx);
+                return;
             }
         }
 
@@ -1160,9 +1180,7 @@ short SsSeqOpen(u_long *addr, short vab_id) {
     sl->sub_count = 1;
 
     const uint8_t *p = (const uint8_t *)addr;
-    const uint8_t *ram_lo = g_psx_ram;
-    const uint8_t *ram_hi = g_psx_ram + sizeof(g_psx_ram);
-    size_t max_avail = (p && p >= ram_lo && p < ram_hi) ? (size_t)(ram_hi - p) : 65536u;
+    size_t max_avail = seq_ram_available(p);
     if (p && max_avail >= 16u && memcmp(p, "pQES", 4) == 0) {
         SeqTrack *t = &sl->sub[0];
         t->valid = 1;
@@ -1174,6 +1192,11 @@ short SsSeqOpen(u_long *addr, short vab_id) {
         t->vol_l = t->vol_r = 1.0f;
         seq_track_reset(t);
     }
+    if (!sl->sub[0].valid) {
+        sl->in_use = 0;
+        psx_logf("WARN: unable to open music sequence");
+        return -1;
+    }
     return (short)id;
 }
 
@@ -1184,7 +1207,7 @@ void SsSeqPlay(short seq_access_num, char play_mode, short l_count) {
     if (play_mode == SSPLAY_PLAY) {
         t->loop_count = l_count;
         seq_track_reset(t);
-        t->playing = 1;
+        t->playing = t->valid;
     } else {
         t->playing = 0;
         seq_stop_voices(seq_access_num, 0);
@@ -1234,13 +1257,12 @@ short SsSepOpen(u_long *addr, short vab_id, short seq_num) {
     sl->sub_count = n;
 
     const uint8_t *p = (const uint8_t *)addr;
-    const uint8_t *ram_lo = g_psx_ram;
-    const uint8_t *ram_hi = g_psx_ram + sizeof(g_psx_ram);
-    const uint8_t *lim_end = (p && p >= ram_lo && p < ram_hi) ? ram_hi : (p ? p + 0x100000u : NULL);
+    size_t avail = seq_ram_available(p);
+    const uint8_t *lim_end = avail ? p + avail : NULL;
     if (p && lim_end && (size_t)(lim_end - p) >= 19u && memcmp(p, "pQES", 4) == 0) {
         const uint8_t *cur = p + 6; /* "pQES" + 2-byte version 0x0000 */
         for (int i = 0; i < n; i++) {
-            if (cur + 13 > lim_end) {
+            if ((size_t)(lim_end - cur) < 13u) {
                 psx_logf("WARN: SEP track %d header truncated", i);
                 break;
             }
@@ -1249,8 +1271,8 @@ short SsSepOpen(u_long *addr, short vab_id, short seq_num) {
             uint32_t dlen = read_be32(cur + 9);
             const uint8_t *dstart = cur + 13;
             if (dlen > (uint32_t)(lim_end - dstart)) {
-                psx_logf("WARN: SEP track %d length %u clamped to RAM bounds", i, (unsigned)dlen);
-                dlen = (uint32_t)(lim_end - dstart);
+                psx_logf("WARN: SEP track %d length %u exceeds RAM bounds", i, (unsigned)dlen);
+                break;
             }
             SeqTrack *t = &sl->sub[i];
             t->valid = 1;
@@ -1263,6 +1285,13 @@ short SsSepOpen(u_long *addr, short vab_id, short seq_num) {
             cur = dstart + dlen;
         }
     }
+    int valid = 0;
+    for (int i = 0; i < n; ++i) valid += sl->sub[i].valid != 0;
+    if (!valid) {
+        sl->in_use = 0;
+        psx_logf("WARN: unable to open music sequence collection");
+        return -1;
+    }
     return (short)id;
 }
 
@@ -1274,7 +1303,7 @@ void SsSepPlay(short sep_access_num, short seq_num, char play_mode, short l_coun
     if (play_mode == SSPLAY_PLAY) {
         t->loop_count = l_count;
         seq_track_reset(t);
-        t->playing = 1;
+        t->playing = t->valid;
     } else {
         t->playing = 0;
         seq_stop_voices(sep_access_num, seq_num);

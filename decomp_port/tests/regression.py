@@ -41,6 +41,100 @@ def run(code, *argv):
         subprocess.run(['./check', *argv], cwd=temp, check=True)
 
 
+pad = 'psx_pad.c'
+run('''
+typedef unsigned u32;
+enum { KEY_L=1, KEY_R=2, KEY_ZL=4, KEY_ZR=8,
+       PAD_R2=512, PAD_L2=256, PAD_R1=2048, PAD_L1=1024, PAD_LEFT=128, PAD_RIGHT=32 };
+struct { int routine_0,routine_1,flags_BD; } Game_work={3,2}, Player_work[1]={{1,0}};
+struct { int active_0,unk00; } D_80098910, Scene_work;
+struct { int dx,dy; } cstick;
+int Moji_flag,g_3ds_cstick_inv_x,g_3ds_is_n3ds,g_3ds_shoulder_mode,g_cam_cstick_x,
+    g_cam_lr_turn,g_ui_center,g_cam_recenter,g_3ds_lockon_toggle,g_3ds_lockon_latched,
+    g_3ds_modern_move,look;
+void psx_ui_cancel_look(void) { look=0; }
+''' + section(pad,'static int player_has_control','int psx_can_save_now') + '''
+int buttons(int k,int kdown) {
+    int psx=look?PAD_L2:0;
+''' + section(pad,'    int cstk_x =','    /* Customizable face') + '''
+    return psx;
+}
+int main(void) {
+    look=1;
+    assert(buttons(KEY_R,KEY_R)==PAD_R2 && !look);
+    Player_work[0].routine_1=14;
+    assert(!in_free_gameplay());
+    for(int i=0;i<120;i++)assert(buttons(KEY_R,0)==PAD_R2);
+    assert(!buttons(0,0));
+    g_3ds_lockon_toggle=1;
+    assert(buttons(KEY_R,KEY_R)==PAD_R2 && buttons(0,0)==PAD_R2);
+    assert(!buttons(KEY_R,KEY_R) && !buttons(0,0));
+    assert(buttons(KEY_R,KEY_R)==PAD_R2);
+    Game_work.routine_1=6;
+    assert(buttons(KEY_R,0)==PAD_R1 && !g_3ds_lockon_latched);
+    Game_work.routine_1=2;
+    Player_work[0].routine_1=0;
+    assert(!buttons(KEY_L,KEY_L) && g_cam_recenter);
+    g_3ds_is_n3ds=1;
+    assert(buttons(KEY_R,KEY_R)==PAD_R1);
+    assert(buttons(KEY_ZR,KEY_ZR)==PAD_R2);
+}
+''')
+print('PASS shoulder hold, toggle, Look conflict, release and transition')
+
+if args.build:
+    tiles = (args.build / 'obj_decomp/code_8001F828.o.i').read_text()
+    def definition(name):
+        return re.search(r'void ' + name + r'\([^;{}]*\)\s*\{.*?^\}',tiles,re.M|re.S)[0]
+    span = tiles[tiles.index('static __inline__ int psx_stage_span'):]
+    run('''
+typedef int sint32;
+typedef int8_t sint8;
+typedef uint16_t uint16;
+typedef uint32_t uint32;
+typedef uint8_t uint8;
+typedef struct {int vx,vy,vz;} SVECTOR,VECTOR;
+typedef struct {unsigned fog_08;} TILE_WORK;
+/* Model header followed by native-width test pointers. */
+typedef struct {uint32_t header[6]; uintptr_t lod[6];} STG_MODEL;
+typedef struct {STG_MODEL *model;} HD2_ENT;
+_Alignas(16) uint8 g_psx_ram[2097152],g_psx_scratchpad[512];
+uint32 D_8009886C,D_800BBE50[128];
+struct {uint8 b[32];} D_800C0DC0;
+int depth,draws;
+#define gte_c_ldv0(p)
+#define gte_c_rt()
+#define gte_c_stlvnl(p) ((p)->vz=depth)
+#define gte_c_SetTransVector(p)
+#define tile_model_draw(p,v,i) (++draws)
+#define tile_model_draw_split(p,v,i) (++draws)
+''' + span[:span.index('}')+1] + '\n' + definition('map_tile_draw') +
+        '\n' + definition('map_tile_queue_draw') + '''
+int main(void) {
+    HD2_ENT *hd=(HD2_ENT *)(g_psx_ram+0x139F00);
+    STG_MODEL *model=(STG_MODEL *)(g_psx_ram+0x194000);
+    assert(!psx_stage_span(g_psx_ram+0x194001,4));
+    assert(!psx_stage_span(g_psx_ram+0x193ffc,4));
+    assert(psx_stage_span(g_psx_ram+sizeof(g_psx_ram)-4,4));
+    depth=0x1246;
+    map_tile_draw(65,62,0xa380);
+    assert(!draws);
+    hd[0].model=model;
+    model->lod[1]=(uintptr_t)(g_psx_ram+sizeof(g_psx_ram)-4);
+    map_tile_draw(65,62,0xa380);
+    assert(!draws);
+    model->lod[0]=model->lod[1]=(uintptr_t)(g_psx_ram+0x195000);
+    map_tile_draw(65,62,0xa380);
+    assert(draws==1);
+    depth=50;
+    map_tile_draw(65,62,0xa384);
+    map_tile_draw(65,62,0xa380);
+    map_tile_queue_draw();
+    assert(draws==2);
+}
+''')
+    print('PASS missing HD2 model, truncated LOD and queued tile recovery')
+
 gpu = 'psx_gpu.c'
 run('''
 typedef struct { unsigned key, window, page_gen, clut_gen, last_frame, valid; } TexCacheEntry;
@@ -65,6 +159,48 @@ int main(void) {
 print('PASS texture lifetime, palette changes, texture windows')
 
 snd = 'psx_snd.c'
+run('''
+#define MAX_SEQ_SLOTS 8
+#define MAX_SEP_SUBSEQS 16
+static uint8_t g_psx_ram[2 * 1024 * 1024];
+typedef uint32_t u_long;
+''' + section(snd,'/* --- PS1 SEQ / SEP MIDI Sequencer','static void seq_stop_voices') +
+    section(snd,'static int alloc_seq_slot','void SsSeqPlay') +
+    section(snd,'short SsSepOpen','void SsSepPlay') + '''
+int main(void) {
+    uint8_t *p = g_psx_ram + sizeof(g_psx_ram) - 20;
+    memcpy(p, "pQES", 4);
+    for (int i=0; i<MAX_SEQ_SLOTS+1; ++i) {
+        assert(SsSeqOpen(NULL,0)==-1);
+        assert(SsSepOpen((u_long *)p,0,1)==-1);
+        p[18]=255;
+        assert(SsSepOpen((u_long *)p,0,1)==-1);
+        p[18]=0;
+    }
+    p[18]=1;
+    p[19]=7;
+    assert(SsSepOpen((u_long *)p,0,2)==0);
+    assert(g_seqs[0].sub[0].wait_ticks==7 && !g_seqs[0].sub[1].valid);
+    assert(SsSeqOpen((u_long *)p,0)==1);
+    SeqTrack track = {0};
+    track.start = g_psx_ram + 64;
+    track.end = track.start + 8;
+    g_psx_ram[64] = 12;
+    track.valid = 1;
+    seq_track_reset(&track);
+    assert(track.valid && track.wait_ticks == 12 && track.cur == track.start + 1);
+    assert(track.ch_vol[0] == 127 && track.ch_pan[15] == 64);
+    track.start = track.end = g_psx_ram + sizeof(g_psx_ram);
+    track.playing = 1;
+    seq_track_reset(&track);
+    assert(!track.valid && !track.playing && !track.cur);
+    track.valid = 1;
+    track.start = track.end = NULL;
+    seq_track_reset(&track);
+    assert(!track.valid && !track.playing && track.wait_ticks == 0);
+}
+''')
+print('PASS music sequence reset with loaded or unavailable track')
 run('''
 #define XA_RING_SLOTS 8
 #define XA_PCM_SAMPLES_MAX 4032

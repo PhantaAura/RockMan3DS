@@ -35,7 +35,7 @@ int32_t psx_camera_orbit_yaw(int32_t cur_ang, int32_t target_ang, int32_t step) 
     g_3ds_touch_cam_dx = 0;
     if (g_3ds_cstick_inv_x) tdx = -tdx;
 
-    if (!g_3ds_modern_move || (PAD_NOW(Joy1) & PAD_R2)) {
+    if ((!g_3ds_modern_move && !g_cam_recenter) || (PAD_NOW(Joy1) & PAD_R2)) {
         if (tdx != 0 && !(PAD_NOW(Joy1) & PAD_R2)) {
             int turn = tdx * 12;
             if (turn > 0x120) turn = 0x120;
@@ -131,15 +131,18 @@ void psx_pad_shutdown(void) {
     }
 }
 
-static int in_free_gameplay(void) {
+static int player_has_control(void) {
     return (Game_work.routine_0 == 3 &&
             Game_work.routine_1 == 2 &&
             Scene_work.unk00 == 0 &&
             Moji_flag == 0 &&
             D_80098910.active_0 == 0 &&
             Player_work[0].routine_0 == 1 &&
-            Player_work[0].routine_1 <= 8 &&
             !(Player_work[0].flags_BD & 0x60));
+}
+
+static int in_free_gameplay(void) {
+    return player_has_control() && Player_work[0].routine_1 <= 8;
 }
 
 int psx_can_save_now(void) {
@@ -200,25 +203,38 @@ void psx_pad_poll(void) {
      * directly (and L+R together smoothly re-center behind Mega Man!). */
     int cstk_x = g_3ds_cstick_inv_x ? -cstick.dx : cstick.dx;
     int free_gp = in_free_gameplay();
+    /* R2 enters routine 14. Preserve the mapping until release without
+     * enabling saves, weapon changes or free movement during targeting. */
+    const int lock_gp = free_gp || (player_has_control() && Player_work[0].routine_1 == 14);
+    const int old_lock_layout = !g_3ds_is_n3ds && !g_3ds_shoulder_mode && lock_gp;
+    const u32 lock_key = KEY_ZR | (old_lock_layout ? KEY_R : 0);
     g_cam_cstick_x = free_gp ? cstk_x : 0;
     g_cam_lr_turn = 0;
     static int center_ticks;
     if (g_ui_center && free_gp) center_ticks = 16;
     g_ui_center = 0;
-    if (!free_gp || cstk_x || (k & (KEY_L|KEY_R))) center_ticks = 0;
+    if (!free_gp || cstk_x < -24 || cstk_x > 24 || (k & (old_lock_layout ? KEY_R : (KEY_L|KEY_R)))) center_ticks = 0;
     g_cam_recenter = center_ticks > 0;
     if (center_ticks) --center_ticks;
 
-    if (g_3ds_lockon_toggle && free_gp) {
-        if (kdown & KEY_ZR) g_3ds_lockon_latched = !g_3ds_lockon_latched;
+    if (g_3ds_lockon_toggle && lock_gp) {
+        if (kdown & lock_key) g_3ds_lockon_latched = !g_3ds_lockon_latched;
         if (g_3ds_lockon_latched || cstick.dy < -36) psx |= PAD_R2;
     } else {
         g_3ds_lockon_latched = 0;
-        if ((k & KEY_ZR) || cstick.dy < -36) psx |= PAD_R2;
+        if ((k & lock_key) || cstick.dy < -36) psx |= PAD_R2;
     }
     if ((k & KEY_ZL) || cstick.dy > 36) psx |= PAD_L2;
 
-    if (g_3ds_modern_move && free_gp && !(psx & PAD_R2) && !g_3ds_shoulder_mode) {
+    if (lock_gp && ((psx & PAD_R2) || (kdown & lock_key))) {
+        psx &= ~PAD_L2;
+        psx_ui_cancel_look();
+    }
+
+    if (old_lock_layout) {
+        if (kdown & KEY_L) center_ticks = 16;
+        if ((k & KEY_L) || center_ticks > 0) g_cam_recenter = 1;
+    } else if (g_3ds_modern_move && free_gp && !(psx & PAD_R2) && !g_3ds_shoulder_mode) {
         if ((k & KEY_L) && (k & KEY_R)) {
             g_cam_recenter = 1;
         } else {
@@ -280,12 +296,6 @@ void psx_pad_poll(void) {
     if (k & KEY_DDOWN)  psx |= PAD_DOWN;
     if (k & KEY_DRIGHT) psx |= PAD_RIGHT;
     if (k & KEY_DLEFT)  psx |= PAD_LEFT;
-
-    if (g_3ds_lockon_toggle && free_gp) {
-        if (g_3ds_lockon_latched) psx |= PAD_R2;
-    } else {
-        g_3ds_lockon_latched = 0;
-    }
 
     /* Bottom-screen touch swipe also aims smoothly during L2 First-Person Look! */
     if (Game_work.routine_0 == 3 && Game_work.routine_1 == 2 &&
