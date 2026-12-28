@@ -1,4 +1,4 @@
-RockMan3DS v1.5.0 12
-1776064 a2e19e38283470c32731eb8f697d5a6f1bb83ee82e9498cd6189d6422d0bce81
-2584824 7c16fdd766f8f59182a8eef32e9b9c6f6b3ea0cdd7214d85a7f650a2a458b340
-Adds touch menus, area Finds and manual downloads. Fixes room transitions and reduces texture pressure.
+RockMan3DS v1.5.1 13
+1776576 9d6c2ded0d2769706419921d2d9bcc1f7d12af4a12d089bad80d1c29778e9d1b
+2586520 b50cf35447dec1f1b29d3885c65907f5f702a400b1ce43f5c275208715a27056
+Guards against map and music crashes. Fixes Old 3DS R lock-on and Classic camera centering.

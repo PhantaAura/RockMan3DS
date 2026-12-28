@@ -3,6 +3,16 @@
   "use strict";
   const builds = [
   {
+    "tag": "v1.5.1",
+    "revision": 13,
+    "built": "2026-12-28",
+    "notes": "Guards against map and music crashes. Fixes Old 3DS R lock-on and Classic camera centering.",
+    "sha256": {
+      "cia": "9d6c2ded0d2769706419921d2d9bcc1f7d12af4a12d089bad80d1c29778e9d1b",
+      "3dsx": "b50cf35447dec1f1b29d3885c65907f5f702a400b1ce43f5c275208715a27056"
+    }
+  },
+  {
     "tag": "v1.5.0",
     "revision": 12,
     "built": "2026-12-27",
