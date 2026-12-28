@@ -479,10 +479,12 @@ static const char *stage_display_name(uint8_t stage){
     return name;
 }
 static FindIndex finds;
+static int finds_dirty=1;
 static FindCount progress;
 static Checklist overall;
 void psx_ui_index_finds(int stage,const uint8_t *data,uint32_t size){
     index_finds(&finds,stage,data,size);
+    finds_dirty=1;
     psx_botui_invalidate();
 }
 #include "ui_touch.h"
@@ -510,9 +512,18 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
     int mode=current_ui_mode();
     PL_WORK *pl=Player_work;
     int w=pl->weapon_right_no;
-    FindCount now=count_finds(&finds,Game_work.stage_no,Game_work.area_no,Sce_flag);
-    if(tab==FINDS && memcmp(&now,&progress,sizeof(now)))psx_botui_invalidate();
-    progress=now;
+    /* The area index is rebuilt after overlay loads, even on same-room reloads. */
+    static uint8_t pickups[16];
+    static int stage=-1,area=-1;
+    if(finds_dirty || stage!=Game_work.stage_no || area!=Game_work.area_no ||
+       memcmp(pickups,Sce_flag+0x400/8,sizeof pickups)){
+        stage=Game_work.stage_no;
+        area=Game_work.area_no;
+        memcpy(pickups,Sce_flag+0x400/8,sizeof pickups);
+        progress=count_finds(&finds,stage,area,Sce_flag);
+        finds_dirty=0;
+        psx_botui_invalidate();
+    }
     int sw=bottom_gauges?energy_slot(pl):0;
     ProgressState state={.life_max=pl->life_max,.capacity=Game_work.unk07D};
     if(mode==PLAY){
@@ -525,9 +536,17 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
             memcpy(state.levels[w],pl->rec[w+2].idx,4);
             state.levels[w][4]=pl->rec[w+2].sp_perform;
         }
-        Checklist result=global_count(Sce_flag,&state);
-        if(memcmp(result.done,overall.done,sizeof(result.done)))psx_botui_invalidate();
-        overall=result;
+        /* Checklist flags are all below the temporary stage flags at 0x600. */
+        static uint8_t saved_flags[0x600/8];
+        static ProgressState saved_state;
+        if(!overall.limit || memcmp(saved_flags,Sce_flag,sizeof saved_flags) ||
+           memcmp(&saved_state,&state,sizeof state)){
+            memcpy(saved_flags,Sce_flag,sizeof saved_flags);
+            saved_state=state;
+            Checklist result=global_count(saved_flags,&state);
+            if(memcmp(result.done,overall.done,sizeof(result.done)))psx_botui_invalidate();
+            overall=result;
+        }
     }
     int key[]={world_view,overall.limit,overall.total,bottom_gauges?pl->life:0,pl->life_max,sw,sw?pl->rec[sw].val:0,sw?pl->rec[sw].idx[1]:0,find_open,find_room,find_page,progress.found,progress.total,progress.left,mode,tab,page,pressed,map_page,touch_look,export_result,save_status,progress.items,progress.item_total,progress.room_total,
         Game_work.stage_no,Game_work.area_no,Game_work.sce_no,Game_work.money,Game_work.unk07C,

@@ -651,7 +651,7 @@ void start_update(int download){
 }
 void check_updates(void){}
 void psx_settings_save(void){}
-int export_report(void){return 1;}
+int export_report(bool full){return 1;}
 int psx_can_save_now(void){return 1;}
 ''' + (ROOT/'src/ui_touch.h').read_text().split('#include "code_8005C258.h"')[1] + '''
 #define poll psx_botui_handle_touch
@@ -662,7 +662,12 @@ int tap(int x,int y){
 int main(void){
     finds.room_count=5;finds.rooms[64]=1u<<2;
     progress=count_finds(&finds,0,0,Sce_flag);
-    tap(25,211);assert(tab==FINDS && !find_open);
+    Game_work.routine_0=0;
+    tap(25,160);assert(tab==STATUS);
+    tap(25,211);assert(tab==OPTIONS && psx_ui_modal());
+    tap(25,25);assert(tab==STATUS);
+    Game_work.routine_0=3;
+    tap(25,160);assert(tab==FINDS && !find_open && !psx_ui_modal());
     tap(150,80);assert(find_open && find_room==2 && find_page==0);
     tap(260,21);assert(!find_open);
     tap(150,106);assert(!find_open);
@@ -694,7 +699,7 @@ int main(void){
     mixed.room_count=0;
     assert(category_target(&mixed,0,0,FIND_ZENNY,Sce_flag,&target_page)==-1);
     Sce_flag[0x440/8]=0;
-    tap(25,160);tap(177,19);assert(tab==REPORT && psx_ui_modal());
+    tap(25,211);tap(177,19);assert(tab==REPORT && psx_ui_modal());
     tap(262,18);assert(tab==OPTIONS);tap(260,19);assert(tab==STATUS);
     poll(1,1,0,143,150);
     poll(1,0,0,250,215);
@@ -724,7 +729,7 @@ int main(void){
     tap(25,120);
     assert(tab==EQUIP && tap(125,118)==PAD_START);
     assert(psx_touch_submenu()==2 && !psx_touch_submenu());
-    tap(25,160);
+    tap(25,211);
     assert(psx_ui_modal());
     tap(75,55);
     assert(g_3ds_widescreen);
@@ -1111,3 +1116,59 @@ int main(void){
 }
 ''')
 print('PASS portable update checksum verifier')
+
+# Use the actual session log code in a disposable working directory.
+run(r'''
+static FILE *g_log_fp;
+#define UI_ROOT "./"
+''' + section('main_3ds.c','bool psx_flush_log','static void on_exit_flush_log') +
+    section('ui_services.h','static bool copy_boot_log','static bool export_report') + '''
+static void boot(const char *base_dir){
+''' + section('main_3ds.c','    static const char *logs[]','    atexit') + r'''
+}
+int main(void){
+    for(int i=0;i<7;i++){
+        boot(".");
+        assert(g_log_fp);
+        for(int n=0;n<3000;n++)fputc('0'+i,g_log_fp);
+        if(i==6){
+            FILE *out=tmpfile();
+            assert(out && copy_boot_log(out) && ftell(out)==3000);
+            rewind(out);
+            for(int n=0;n<3000;n++)assert(fgetc(out)=='6');
+            fclose(out);
+        }
+        fclose(g_log_fp);
+    }
+    const char *names[]={"boot.log","boot_prev.log","boot_prev2.log","boot_prev3.log","boot_prev4.log"};
+    for(int i=0;i<5;i++){
+        FILE *f=fopen(names[i],"r");
+        assert(f && fgetc(f)=='6'-i);
+        fclose(f);
+    }
+}
+''')
+print('PASS four previous sessions and multi-block full log export')
+
+if args.build:
+    folder=args.build/'obj_r3_st06'
+    pair=(folder/'r3_st06_194D8.raw.o.i').read_text()
+    assert 'if (other) other->ctl.owner_0 =' in pair
+    scene=(folder/'r3_st06_5D20.raw.o.i').read_text()
+    assert 'if (wp->child_24) func_80031824(wp->child_24);' in scene
+    assert 'if (wp->child_28) wp->child_28->rotation.y = 0;' in scene
+    tiles=(args.build/'obj_decomp/code_8001F828.o.i').read_text()
+    assert tiles.count('if (!tail) flags &= ~(1u << 28);') == 2
+    print('PASS compiled City Hall cleanup, victory actors and linked tile guards')
+
+run('typedef uint64_t u64;\n#define SYSCLOCK_ARM11 60000u\n' +
+    section('psx_interp60.c', 'static u64 sample_start;', 'void psx_interp60_reset(void)') + '''
+int main(void) {
+    for (int i = 0; i < 100; i++) assert(midpoint_budget(i * 2000, 1));
+    assert(!midpoint_budget(201000, 0));
+    for (int i = 0; i < 4; i++) assert(midpoint_budget(210000 + i * 4000, 1));
+    for (int i = 0; i < 90; i++) assert(!midpoint_budget(226000 + i * 2000, 1));
+    assert(midpoint_budget(406000, 1));
+}
+''')
+print('PASS New 3DS interpolation pacing, cooldown and retry')

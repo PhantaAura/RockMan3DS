@@ -3,6 +3,16 @@
   "use strict";
   const builds = [
   {
+    "tag": "v1.5.2",
+    "revision": 14,
+    "built": "2026-12-28",
+    "notes": "Fixes City Hall crashes, improves New 3DS frame pacing and moves Finds above Options.",
+    "sha256": {
+      "cia": "fe172c33b656651375622f822636709176601354a2a36bcae3d027a4cca18516",
+      "3dsx": "4de9a0235feeffb419e519b23ce231e56a5a6a05185eebf076a42001f96e88b1"
+    }
+  },
+  {
     "tag": "v1.5.1",
     "revision": 13,
     "built": "2026-12-28",

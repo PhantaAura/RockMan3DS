@@ -1,6 +1,6 @@
 #pragma once
 #include "issues_qr.h"
-#define UI_REVISION 13
+#define UI_REVISION 14
 extern uint32_t psx_snd_get_underruns(void);
 static u8 model_id=255;
 static const char *console_name(void){
@@ -8,7 +8,21 @@ static const char *console_name(void){
     return model_id<6?names[model_id]:(g_3ds_is_n3ds?"New 3DS family":"3DS family");
 }
 static int export_result;
-static bool export_report(void){
+extern bool psx_flush_log(void);
+static bool copy_boot_log(FILE *out){
+    if(!psx_flush_log())return false;
+    FILE *in=fopen(UI_ROOT "boot.log","rb");
+    if(!in)return false;
+    char buf[1024];
+    size_t n;
+    while((n=fread(buf,1,sizeof buf,in))!=0){
+        if(fwrite(buf,1,n,out)!=n)break;
+    }
+    bool ok=!n && feof(in) && !ferror(in);
+    fclose(in);
+    return ok;
+}
+static bool export_report(bool full){
     char file[112];
     snprintf(file,sizeof(file),UI_ROOT "report-%llu.txt",(unsigned long long)osGetTime());
     FILE *f=fopen(file,"w");
@@ -16,14 +30,15 @@ static bool export_report(void){
     fprintf(f,"RockMan3DS %s\nConsole %s\nStage %u Area %u Scenario %u\nGame %u/%u Player %u/%u\n",
         UI_VERSION,console_name(),Game_work.stage_no,Game_work.area_no,Game_work.sce_no,
         Game_work.routine_0,Game_work.routine_1,Player_work[0].routine_0,Player_work[0].routine_1);
-    fprintf(f,"FPS %d.%d  Adaptive %d  Wide %d  Free linear KB %lu\nDSP %d  XA underruns %lu\nRecent log\n",
+    fprintf(f,"FPS %d.%d  Adaptive %d  Wide %d  Free linear KB %lu\nDSP %d  XA underruns %lu\n%s log\n",
         g_3ds_fps_x10/10,g_3ds_fps_x10%10,g_3ds_60fps,g_3ds_widescreen,(unsigned long)linearSpaceFree()/1024,
-        psx_snd_is_ready(),(unsigned long)psx_snd_get_underruns());
-    for(int i=0;i<LOG_RING_LINES;i++){
+        psx_snd_is_ready(),(unsigned long)psx_snd_get_underruns(),full?"Full session":"Recent");
+    bool copied=!full || copy_boot_log(f);
+    if(!full)for(int i=0;i<LOG_RING_LINES;i++){
         const char *s=g_log_ring[(g_log_head+i)%LOG_RING_LINES];
         if(*s)fprintf(f,"%s\n",s);
     }
-    int ok=!ferror(f);
+    int ok=copied && !ferror(f);
     if(fclose(f))ok=0;
     if(!ok)remove(file);
     return ok;

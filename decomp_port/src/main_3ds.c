@@ -57,6 +57,10 @@ void psx_logf(const char *fmt, ...) {
     }
 }
 
+bool psx_flush_log(void) {
+    return g_log_fp && fflush(g_log_fp)==0 && !ferror(g_log_fp);
+}
+
 static void on_exit_flush_log(void) {
     if (g_log_fp) {
         fflush(g_log_fp);
@@ -122,16 +126,22 @@ int main(int argc, char **argv) {
     snprintf(mods_dir, sizeof(mods_dir), "%s/mods", base_dir);
     mkdir(mods_dir, 0777);
 
-    char log_path[256], prev_log_path[256];
-    snprintf(log_path, sizeof(log_path), "%s/boot.log", base_dir);
-    snprintf(prev_log_path, sizeof(prev_log_path), "%s/boot_prev.log", base_dir);
-    /* Preserve previous session's boot.log across reboots so crash logs are never overwritten! */
+    static const char *logs[] = {"boot.log", "boot_prev.log", "boot_prev2.log",
+                                 "boot_prev3.log", "boot_prev4.log"};
+    char log_path[256], from[256], to[256];
+    snprintf(log_path,sizeof log_path,"%s/%s",base_dir,logs[0]);
     struct stat log_st;
-    if (stat(log_path, &log_st) == 0 && log_st.st_size > 0) {
-        remove(prev_log_path);
-        rename(log_path, prev_log_path);
+    if (stat(log_path,&log_st)==0 && log_st.st_size>0) {
+        for (int i=4;i>0;--i) {
+            snprintf(from,sizeof from,"%s/%s",base_dir,logs[i-1]);
+            snprintf(to,sizeof to,"%s/%s",base_dir,logs[i]);
+            if (stat(from,&log_st)!=0) continue;
+            if (i==4 && stat(to,&log_st)==0 && remove(to)!=0) break;
+            if (rename(from,to)!=0) break;
+        }
     }
-    g_log_fp = fopen(log_path, "w");
+    /* If rotation failed, append instead of destroying crash evidence. */
+    g_log_fp = fopen(log_path,"a");
     atexit(on_exit_flush_log);
 
     bool is_n3ds = false;

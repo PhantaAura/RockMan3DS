@@ -74,6 +74,38 @@ RE_INTERP60_HOOK = re.compile(r'\bfunc_8005DCB4\s*\(\s*\)\s*;\s*Map_draw\s*\(\s*
 RE_INTERP60_CAM  = re.compile(r'\bD_80098678\s*=\s*\*pos\s*;')
 
 
+def guard_city_hall_scene(text):
+    # Skipping the victory scene can bypass creation of some room actors.
+    # Preserve the fade, flag, event and input handoff even with absent actors.
+    match = re.search(r'void func_80105D20\([^;{}]*\)\s*\{.*?^\}', text, re.M | re.S)
+    if not match:
+        raise ValueError('Missing City Hall victory scene')
+    def protect(m):
+        line = m[0].strip()
+        if line.startswith('func_80031824('):
+            child = line[line.index('(')+1:line.index(')')]
+            return f'if ({child}) {line}'
+        *targets, value = line[:-1].split(' = ')
+        return ' '.join('if (' + t.split('->')[0] + '->' + t.split('->')[1] +
+                        ') ' + t + ' = ' + value + ';' for t in targets)
+    body, count = re.subn(r'(?m)^(?: +)(?:wp->child_\w+->[^;]+|func_80031824\(wp->child_\w+\));', protect, match.group())
+    if count < 20:
+        raise ValueError('Unexpected City Hall actor references')
+    return text[:match.start()] + body + text[match.end():]
+
+
+def guard_city_hall_partner(text):
+    # City Hall units can die after their carrier has already detached.
+    # Keep the slot release, counters and active mask update unconditional.
+    start = text.index('other = (ST06_CRAB *)ctl->owner_0;')
+    end = text.index('D_8012BAA0 &=', start)
+    part = text[start:end]
+    if part.count('other->ctl.owner_0 =') != 1:
+        raise ValueError("Unexpected City Hall cleanup layout")
+    return text[:start] + part.replace('other->ctl.owner_0 =',
+        'if (other) other->ctl.owner_0 =') + text[end:]
+
+
 def guard_map_tiles(text):
     # Work on definitions only. Missing near tiles must not drop the queue.
     for name, stop, count in [('map_tile_draw', 'return', 3),
@@ -87,6 +119,15 @@ def guard_map_tiles(text):
                           rf'\g<0> if (!psx_stage_span(data, 16)) {stop};', body)
         if n != count:
             raise ValueError('Unexpected LOD count in ' + name)
+        text = text[:match.start()] + body + text[match.end():]
+    # A culled first face leaves no packet for a linked face. Give the
+    # visible face its own depth bucket instead of writing through NULL.
+    for name in ('tile_model_draw', 'tile_model_draw_split'):
+        match = re.search(r'void ' + name + r'\([^;{}]*\)\s*\{.*?^\}', text, re.M | re.S)
+        if not match or match.group().count('flags = face[-1];') != 1 or 'u_long *tail;' not in match.group():
+            raise ValueError('Unexpected linked face layout in ' + name)
+        body = match.group().replace('u_long *tail;', 'u_long *tail = 0;')
+        body = body.replace('flags = face[-1];', 'flags = face[-1]; if (!tail) flags &= ~(1u << 28);')
         text = text[:match.start()] + body + text[match.end():]
     # Both block passes advance bits and b at the bottom of the loop.
     # Guard the body instead of continuing past those increments.
@@ -256,6 +297,10 @@ def main():
     rewritten = rewrite_psx_literals(pp.stdout)
     if os.path.basename(args.src) == "code_8001F828.c":
         rewritten = guard_map_tiles(rewritten)
+    if os.path.basename(args.src) == "r3_st06_194D8.c":
+        rewritten = guard_city_hall_partner(rewritten)
+    if os.path.basename(args.src) == "r3_st06_5D20.c":
+        rewritten = guard_city_hall_scene(rewritten)
     i_path = args.out + ".i"
     with open(i_path, "w") as f:
         f.write(rewritten)

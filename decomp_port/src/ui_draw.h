@@ -52,7 +52,7 @@ static const char *weapon_name(int slot){
     return slot>=0&&slot<14?names[slot]:"Special Weapon";
 }
 static void rail(void){
-    static const char *names[]={"Status","Map","Equip","Options","Finds"};
+    static const char *names[]={[STATUS]="Status",[MAP]="Map",[EQUIP]="Equip",[FINDS]="Finds",[OPTIONS]="Options"};
     for(int i=0;i<5;i++){
         int y=4+i*47;
         int selected=i==(tab==REPORT?OPTIONS:tab);
@@ -67,8 +67,8 @@ static void rail(void){
         if(i==0)sprite(HEAD,18,y,27,27,0,0,64,64);
         if(i==1)symbol(FOLD,16,y,31);
         if(i==2)arm_picture(1,12,y,39,28);
-        if(i==3)symbol(COG,16,y,30);
-        if(i==4)sprite(ITEMS,18,y,27,27,128,32,32,32);
+        if(i==OPTIONS)symbol(COG,16,y,30);
+        if(i==FINDS)sprite(ITEMS,18,y,27,27,128,32,32,32);
     }
 }
 static void options_view(void){
@@ -86,7 +86,8 @@ static void options_view(void){
     if(page==HOME)button(147,4,89,29,"Report Bug",73);
     button(240,4,76,29,page?"Back":"Close",10);
     if(page==LOG_VIEW){
-        for(int i=0;i<12;i++)label(67,39+i*16,245,.39f,g_log_ring[(g_log_head+LOG_RING_LINES-12+i)%LOG_RING_LINES],WHITE,0);
+        for(int i=0;i<9;i++)label(67,39+i*16,245,.39f,g_log_ring[(g_log_head+LOG_RING_LINES-9+i)%LOG_RING_LINES],WHITE,0);
+        button(66,193,248,40,"Export full session log",22);
         return;
     }
     if(page==UPDATES){
@@ -135,6 +136,13 @@ static void options_view(void){
         button(66,193,117,40,notify_updates?"Alerts on":"Alerts off",90);
         if(!checking)button(191,193,122,40,"Check now",91);
         return;
+    }
+    if(page==BOTTOM){
+        extern int psx_language_pack(void);
+        if(psx_language_pack()>0){
+            label(70,166,239,.46f,"Language pack active",MINT,0);
+            label(70,191,239,.42f,"Pack files take priority over mods.",WHITE,0);
+        }
     }
     int y=36;
     for(int i=0;i<(page==BOTTOM?3:5);i++){

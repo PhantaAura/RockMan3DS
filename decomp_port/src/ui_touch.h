@@ -1,6 +1,6 @@
 #pragma once
 #include "code_8005C258.h"
-enum { STATUS, MAP, EQUIP, OPTIONS, FINDS, REPORT };
+enum { STATUS, MAP, EQUIP, FINDS, OPTIONS, REPORT };
 enum { HOME, CONTROLS, VIDEO, BOTTOM, UPDATES, LOG_VIEW };
 enum { TITLE, MOVIE, PLAY, MENU, TALK, INVENTORY };
 static int world_view,touch_look,find_open,find_room,find_page,find_stage,find_origin;
@@ -63,6 +63,7 @@ static int hit(int x,int y,int mode){
             if(y>=193)return x<188?90:checking?-1:91;
             return -1;
         }
+        if(page==LOG_VIEW)return y>=193?22:-1;
         int row=(y-35)/40;
         if(page==BOTTOM && row>=3)return -1;
         if(page==CONTROLS && row==4 && x>=189)return 64;
@@ -195,8 +196,9 @@ static uint16_t touch_event(int held,int down,int up,int x,int y){
     tap_wait=0;
     if(b==99){g_3ds_ui_theme=0;psx_settings_save();return 0;}
     if(b<=5){
-        if((b==2||b==3||b==5)&&mode!=PLAY)return 0;
-        confirm_download=0;world_view=find_open=0;tab=b-1;page=HOME;map_page=0;export_result=0;
+        int target=b-1;
+        if(mode!=PLAY && (target==MAP || target==EQUIP || target==FINDS))return 0;
+        confirm_download=0;world_view=find_open=0;tab=target;page=HOME;map_page=0;export_result=0;
     }else if(b<=15)option_press(b-11);
     else if(b>=90 && b<=94 && tab==OPTIONS && page==UPDATES){
         if(b==90){notify_updates^=1;psx_settings_save();if(notify_updates)check_updates();}
@@ -205,7 +207,8 @@ static uint16_t touch_event(int held,int down,int up,int x,int y){
         if(b==93)confirm_download=0;
         if(b==94 && confirm_download && update_available())start_update(1);
     }
-    else if(b==20)export_result=export_report()?1:-1;
+    else if(b==20)export_result=export_report(false)?1:-1;
+    else if(b==22){export_result=export_report(true)?1:-1;tab=REPORT;page=HOME;}
     else if(b==21){tab=OPTIONS;page=LOG_VIEW;}
     else if(b>=30 && b<=38){
         static const uint16_t keys[]={PAD_LEFT,PAD_UP,PAD_RIGHT,PAD_TRIANGLE,PAD_DOWN,PAD_CROSS,PAD_L1,PAD_START,PAD_R1};

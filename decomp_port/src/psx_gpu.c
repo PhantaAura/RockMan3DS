@@ -159,7 +159,8 @@ bool psx_gpu_init_3ds(void) {
     FILE *f = fopen("sdmc:/3ds/RockMan3DS/dump_frames.flag", "rb");
     if (f) { g_dump_enabled = 1; fclose(f); }
 
-    if (!C3D_Init(C3D_DEFAULT_CMDBUF_SIZE)) {
+    /* A stereo frame submits both top-screen draws before the bottom UI. */
+    if (!C3D_Init(C3D_DEFAULT_CMDBUF_SIZE * 2u)) {
         psx_logf("ERR: C3D_Init failed (linearFree=%u KB)!", (unsigned)(linearSpaceFree() / 1024u));
         return false;
     }

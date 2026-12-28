@@ -327,7 +327,33 @@ static void restore_entities(const InterpState *b) {
     }
 }
 
+/* Count simulation intervals rather than interpolated frames. A busy
+ * GPU can take two vblanks per draw even when Vsync_count is zero. */
+static u64 sample_start;
+static unsigned sample_count, cooldown;
+static int midpoint_budget(u64 now, int eligible) {
+    if (cooldown) {
+        --cooldown;
+        return 0;
+    }
+    if (!eligible) {
+        sample_count = 0;
+        return 0;
+    }
+    if (sample_count == 4) {
+        sample_count = 0;
+        /* Below 27 simulation ticks/sec, retry after 90 ticks. */
+        if (now - sample_start > (u64)SYSCLOCK_ARM11 * 4 / 27) {
+            cooldown = 89;
+            return 0;
+        }
+    }
+    if (sample_count++ == 0) sample_start = now;
+    return 1;
+}
+
 void psx_interp60_reset(void) {
+    sample_count = cooldown = 0;
     g_prev_valid = g_rec_cam_valid = 0;
 }
 
@@ -363,7 +389,7 @@ void psx_interp60_midframe(void) {
         }
     }
 
-    if (can_interp) {
+    if (midpoint_budget(svcGetSystemTick(), can_interp)) {
         /* Pace strictly to VBlank 1 (16.67 ms midpoint between Full T-1 and Full T) */
         psx_vsync_wait_step();
 

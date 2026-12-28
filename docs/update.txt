@@ -1,4 +1,4 @@
-RockMan3DS v1.5.1 13
-1776576 9d6c2ded0d2769706419921d2d9bcc1f7d12af4a12d089bad80d1c29778e9d1b
-2586520 b50cf35447dec1f1b29d3885c65907f5f702a400b1ce43f5c275208715a27056
-Guards against map and music crashes. Fixes Old 3DS R lock-on and Classic camera centering.
+RockMan3DS v1.5.2 14
+1778112 fe172c33b656651375622f822636709176601354a2a36bcae3d027a4cca18516
+2588692 4de9a0235feeffb419e519b23ce231e56a5a6a05185eebf076a42001f96e88b1
+Fixes City Hall crashes, improves New 3DS frame pacing and moves Finds above Options.
