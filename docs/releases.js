@@ -3,6 +3,16 @@
   "use strict";
   const builds = [
   {
+    "tag": "v1.5.3",
+    "revision": 15,
+    "built": "2026-12-29",
+    "notes": "Guards Kattelox and late-game scenes, fixes palette and clipping issues, and restores secure update checks.",
+    "sha256": {
+      "cia": "c9ca1fd52980ea91917210af6e63efe9bd9a719fae3ec084dba96d3362276db9",
+      "3dsx": "28d9108f10b1f642fddd9a43295db66593995375544427f6792398264dca9464"
+    }
+  },
+  {
     "tag": "v1.5.2",
     "revision": 14,
     "built": "2026-12-28",

@@ -1,4 +1,4 @@
-RockMan3DS v1.5.2 14
-1778112 fe172c33b656651375622f822636709176601354a2a36bcae3d027a4cca18516
-2588692 4de9a0235feeffb419e519b23ce231e56a5a6a05185eebf076a42001f96e88b1
-Fixes City Hall crashes, improves New 3DS frame pacing and moves Finds above Options.
+RockMan3DS v1.5.3 15
+1950656 c9ca1fd52980ea91917210af6e63efe9bd9a719fae3ec084dba96d3362276db9
+2868180 28d9108f10b1f642fddd9a43295db66593995375544427f6792398264dca9464
+Guards Kattelox and late-game scenes, fixes palette and clipping issues, and restores secure update checks.
