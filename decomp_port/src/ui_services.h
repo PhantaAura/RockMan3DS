@@ -1,6 +1,6 @@
 #pragma once
 #include "issues_qr.h"
-#define UI_REVISION 14
+#define UI_REVISION 15
 extern uint32_t psx_snd_get_underruns(void);
 static u8 model_id=255;
 static const char *console_name(void){
