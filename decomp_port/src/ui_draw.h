@@ -94,11 +94,23 @@ static void options_view(void){
         char s[128];
         snprintf(s,sizeof(s),ui_tr("Installed   %s"),UI_VERSION);
         label(69,39,240,.46f,s,SILVER,0);
-        if(latest.revision)snprintf(s,sizeof(s),ui_tr("Latest   %s r%u"),latest.tag,latest.revision);
-        else strcpy(s,checking?"Checking...":update_result==UPDATE_OFFLINE?"Offline  /  check unavailable":"Check for updates");
+        int unavailable=!checking && update_result==UPDATE_UNAVAILABLE;
+        if(unavailable && latest.revision)snprintf(s,sizeof(s),"Last seen   %s r%u",latest.tag,latest.revision);
+        else if(latest.revision)snprintf(s,sizeof(s),ui_tr("Latest   %s r%u"),latest.tag,latest.revision);
+        else strcpy(s,checking?"Checking...":unavailable?"Check unavailable":"Check for updates");
         label(69,59,240,.47f,s,update_available()?GOLD:WHITE,0);
         draw_rect(67,82,246,58,17,29,58,211);
         const char *text=latest.revision?latest.notes:ui_tr("Check for release notes. Downloads always require confirmation.");
+        if(unavailable){
+            switch(network_status){
+                case NET_DNS: text="Could not find the update site. Check Wi-Fi and DNS, then retry."; break;
+                case NET_CONNECT: text="Could not reach the update site. Check Wi-Fi and try again."; break;
+                case NET_TLS: text="Secure connection failed. Check the system date and time, then retry."; break;
+                case NET_CANCEL: text="Check interrupted. Tap Check now to retry."; break;
+                case NET_SERVICE: text="Network service unavailable. Try again after restarting the game."; break;
+                default: text="The update site returned an incomplete or invalid reply. Try again later."; break;
+            }
+        }
         if(confirm_download)text=ui_tr("Save a verified copy to the updates folder? Nothing will be installed.");
         for(int i=0;i<3 && *text;i++){
             int len=0,space=0;
@@ -130,7 +142,7 @@ static void options_view(void){
         }else{
             const char *state=checking?(download_job?"Downloading...":"Checking..."):
                 update_result==UPDATE_SAVED?"Saved in /3ds/RockMan3DS/updates/":
-                latest.revision?"Up to date":"";
+                unavailable?"":latest.revision?"Up to date":"";
             label(68,155,244,.43f,state,MINT,1);
         }
         button(66,193,117,40,notify_updates?"Alerts on":"Alerts off",90);

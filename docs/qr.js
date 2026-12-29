@@ -323,5 +323,32 @@
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" width="${pixelSize}" height="${pixelSize}" shape-rendering="crispEdges"><rect width="${total}" height="${total}" fill="#ffffff"/><path d="${d}" fill="#081326"/></svg>`;
   }
 
-  global.RockManQR = { encodeQR, renderQRToSvg };
+  function mount(container, url, label) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "qr-open";
+    button.setAttribute("aria-label", "Enlarge " + label + " QR code");
+    button.setAttribute("aria-haspopup", "dialog");
+    button.innerHTML = renderQRToSvg(url, 640) + "<span>Enlarge QR code</span>";
+    button.addEventListener("click", () => {
+      const dialog = document.createElement("dialog");
+      dialog.className = "qr-preview";
+      dialog.setAttribute("aria-label", label + " QR code");
+      const close = document.createElement("button");
+      close.type = "button";
+      close.textContent = "Close";
+      const title = document.createElement("strong");
+      title.textContent = label;
+      dialog.append(title, button.querySelector("svg").cloneNode(true), close);
+      dialog.addEventListener("click", e => {
+        if (e.target === dialog || e.target === close) dialog.close();
+      });
+      dialog.addEventListener("close", () => dialog.remove(), {once:true});
+      document.body.append(dialog);
+      dialog.showModal();
+    });
+    container.replaceChildren(button);
+  }
+
+  global.RockManQR = { encodeQR, renderQRToSvg, mount };
 })(typeof window !== "undefined" ? window : globalThis);

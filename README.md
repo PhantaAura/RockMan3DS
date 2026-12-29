@@ -52,7 +52,7 @@ A native ARM32 Nintendo 3DS / Old 3DS XL port of *Mega Man Legends* (PlayStation
    python3 decomp_port/tools/extract_disc.py "/path/to/Mega Man Legends (USA) (Track 1).bin" /path/to/sd/3ds/RockMan3DS
    ```
    *(Pass `--no-xa` if you want a smaller ~100 MB footprint without voice/streamed XA music.)*
-2. **Build `RockMan3DS.3dsx`** (and optionally `RockMan3DS.cia`):
+2. **Build `RockMan3DS.3dsx`** (and optionally `RockMan3DS.cia`). Install the devkitPro `3ds-mbedtls` package for Software Updates. For a custom Mbed TLS 2.28 build, set `ROCKMAN_MBEDTLS` to the 3DS prefix containing `include/mbedtls` and `lib`.
    ```bash
    python3 decomp_port/build_3ds.py --decomp /path/to/MegaManLegendsDecomp --out-dir /tmp/rockman3ds-build
    # Optional CIA build (drop a custom 48x48 icon at decomp_port/assets/icon.png first!):

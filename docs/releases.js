@@ -93,7 +93,7 @@
       a.textContent = '↓ .' + type.toUpperCase();
       a.setAttribute('aria-label', build.label + ' ' + type.toUpperCase());
       links.append(a);
-      if (type === 'cia') qr.innerHTML = global.RockManQR.renderQRToSvg(a.href, 210);
+      if (type === 'cia') global.RockManQR.mount(qr, a.href, build.label + ' · CIA');
     }
     if (qr.id === 'qrBox') qr.parentElement.hidden = !qr.childElementCount;
     status.textContent = missing.length ? missing.join(' and ') + ' missing or changed. Check GitHub.' :

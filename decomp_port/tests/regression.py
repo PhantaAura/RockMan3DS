@@ -1748,3 +1748,49 @@ int main(void){
 }
 ''')
     print('PASS Kattelox exterior and cockpit switch for all 64 actor and effect combinations')
+
+# Failed refreshes must not offer a stale download or erase an earlier result.
+run((ROOT/'src/ui_update.h').read_text().replace('#pragma once','') +
+    (ROOT/'src/update_http.h').read_text().replace('#pragma once','') + '''
+typedef unsigned char u8;
+typedef uint32_t u32;
+#define UI_REVISION 13
+static ReleaseInfo latest,incoming;
+static int update_done,update_result,download_job,checking,mode,network_status;
+static int called;
+static int download_release(void){called++;return -1;}
+static int update_get(char *url,u8 *buf,u32 capacity,u32 *got){
+    assert(!strcmp(url,"https://phantaaura.github.io/RockMan3DS/update.txt"));
+    if(mode==1){network_status=NET_TLS;return 0;}
+    network_status=NET_OK;
+    const char *text="RockMan3DS v1.5.2 14\\n1778112 "
+        "fe172c33b656651375622f822636709176601354a2a36bcae3d027a4cca18516\\n2588692 "
+        "4de9a0235feeffb419e519b23ce231e56a5a6a05185eebf076a42001f96e88b1\\nNotes";
+    *got=strlen(text);
+    assert(*got<capacity);
+    memcpy(buf,text,*got);
+    if(mode==2)buf[6]=0;
+    return 1;
+}
+''' + section('ui_services.h','enum { UPDATE_IDLE','static int cancelled') +
+    section('ui_services.h','static void update_worker','static void start_update') + '''
+static int update_thread;
+#define R_SUCCEEDED(x) ((x)==0)
+static int threadJoin(int t,uint64_t delay){return 0;}
+static void threadFree(int t){}
+static void psx_botui_invalidate(void){}
+''' +
+    'static void finish_update' + (ROOT/'src/ui_services.h').read_text().split('static void finish_update',1)[1] + '''
+int main(void) {
+    for(int i=0;i<4;i++){
+        mode=i%3;checking=1;update_done=0;
+        update_worker(NULL);
+        finish_update(false);
+        assert(!checking && latest.revision==14 && !called);
+        assert(update_available()==(mode==0));
+        assert(update_result==(mode?UPDATE_UNAVAILABLE:UPDATE_READY));
+        assert(network_status==(mode==1?NET_TLS:NET_OK));
+    }
+}
+''')
+print('PASS live-format update state, failed refresh, malformed reply and successful retry')

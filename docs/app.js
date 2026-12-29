@@ -476,7 +476,7 @@
       // Render crisp FBI QR Code for RockMan3DS.cia + RockMan3DS UniStore QR Code
       global.RockManReleases.init();
       if ($("qrUniBox")) {
-        $("qrUniBox").innerHTML = global.RockManQR.renderQRToSvg(UNISTORE_URL, 175);
+        global.RockManQR.mount($("qrUniBox"), UNISTORE_URL, "RockMan3DS UniStore");
         $("uniUrlText").textContent = UNISTORE_URL;
       }
     }

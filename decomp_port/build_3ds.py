@@ -200,6 +200,9 @@ def main():
     ap.add_argument("--release-artwork", type=Path,
                     help="Use verified original packaged icon and banner files from this directory")
     args = ap.parse_args()
+    tls = Path(os.environ.get("ROCKMAN_MBEDTLS", f"{DKP}/portlibs/3ds"))
+    if not (tls / "include/mbedtls/ssl.h").is_file():
+        ap.error("Install 3ds-mbedtls with dkp-pacman or set ROCKMAN_MBEDTLS to its prefix.")
     if args.release_artwork and args.cia:
         receipt = Path(args.out_dir) / 'release.json'
         receipt.unlink(missing_ok=True)
@@ -389,6 +392,7 @@ def main():
         "-O3", "-fno-strict-aliasing", "-D__3DS__", "-DM2CTX=1",
         f"-I{LIBCTRU_INC}",
         f"-I{args.out_dir}",
+        f"-I{tls}/include",
         f"-I{shim_inc}",
         f"-I{os.path.join(port_dir, 'src')}",
         f"-I{args.decomp}/include",
@@ -414,6 +418,7 @@ def main():
         *decomp_objs,
         *overlay_objs_all,
         psx_syms_ld,
+        f"-L{tls}/lib", "-lmbedtls", "-lmbedx509", "-lmbedcrypto",
         f"-L{LIBCTRU_LIB}", "-lcitro3d", "-lctru", "-lm",
         "-o", elf_path,
     ]

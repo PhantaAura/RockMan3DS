@@ -47,65 +47,24 @@ static bool export_report(bool full){
 #include "sha256.h"
 static Thread update_thread;
 static ReleaseInfo latest,incoming;
-static LightLock request_lock;
-static httpcContext *pending_request;
+#include "update_http.h"
+static int network_status;
 static int checking,update_cancelled,update_done,update_result,download_job;
 static int confirm_download,download_dsx;
-enum { UPDATE_IDLE, UPDATE_READY, UPDATE_OFFLINE, UPDATE_SAVED, UPDATE_FAILED,
+enum { UPDATE_IDLE, UPDATE_READY, UPDATE_UNAVAILABLE, UPDATE_SAVED, UPDATE_FAILED,
        UPDATE_EXISTS, UPDATE_STORAGE, UPDATE_MISMATCH };
 
 static int update_available(void){
-    return latest.revision>UI_REVISION && !checking && update_result!=UPDATE_SAVED;
+    return latest.revision>UI_REVISION && !checking && update_result!=UPDATE_SAVED && update_result!=UPDATE_UNAVAILABLE;
 }
 static int cancelled(void){return __atomic_load_n(&update_cancelled,__ATOMIC_ACQUIRE);}
 void psx_ui_cancel_update(void){
     if(!checking)return;
-    LightLock_Lock(&request_lock);
     __atomic_store_n(&update_cancelled,1,__ATOMIC_RELEASE);
-    if(pending_request)httpcCancelConnection(pending_request);
-    LightLock_Unlock(&request_lock);
 }
-
-/* Only the release host may redirect, and only to GitHub's asset CDN.
- * The request lock protects context lifetime, never the data transfer. */
 static int update_get(char url[3072],u8 *data,u32 capacity,u32 *received){
-    for(int hop=0;hop<=1 && !cancelled();hop++){
-        httpcContext ctx;
-        if(R_FAILED(httpcOpenContext(&ctx,HTTPC_METHOD_GET,url,1)))break;
-        u32 status=0,total=0;
-        int ok=0,redirect=0;
-        httpcAddRequestHeaderField(&ctx,"User-Agent","RockMan3DS");
-        if(!cancelled() && R_SUCCEEDED(httpcBeginRequest(&ctx))){
-            LightLock_Lock(&request_lock);
-            if(!cancelled())pending_request=&ctx;
-            LightLock_Unlock(&request_lock);
-            if(!cancelled() && R_SUCCEEDED(httpcGetResponseStatusCodeTimeout(&ctx,&status,4000000000ULL))){
-                if(status==200){
-                    while(total<capacity && !cancelled()){
-                        u32 size=capacity-total;
-                        if(size>32768)size=32768;
-                        Result rc=httpcReceiveDataTimeout(&ctx,data+total,size,4000000000ULL);
-                        if(rc!=0 && rc!=(Result)HTTPC_RESULTCODE_DOWNLOADPENDING)break;
-                        u32 next=0,content=0;
-                        if(R_FAILED(httpcGetDownloadSizeState(&ctx,&next,&content)) || next<=total || next>total+size)break;
-                        total=next;
-                        if(rc==0){ok=1;break;}
-                    }
-                }else if(download_job && !hop && (status==302 || status==301 || status==307)){
-                    memset(url,0,3072);
-                    redirect=R_SUCCEEDED(httpcGetResponseHeader(&ctx,"Location",url,3071)) &&
-                             strstr(url,"https://release-assets.githubusercontent.com/")==url;
-                }
-            }
-        }
-        LightLock_Lock(&request_lock);
-        pending_request=NULL;
-        LightLock_Unlock(&request_lock);
-        httpcCloseContext(&ctx);
-        if(ok && !cancelled()){*received=total;return 1;}
-        if(!redirect)break;
-    }
-    return 0;
+    network_status=release_get(url,data,capacity,received,download_job,cancelled);
+    return network_status==NET_OK;
 }
 
 static int download_release(void){
@@ -148,17 +107,14 @@ static int download_release(void){
 
 static void update_worker(void *unused){
     (void)unused;
-    int result=download_job?UPDATE_FAILED:UPDATE_OFFLINE;
-    if(R_SUCCEEDED(httpcInit(0))){
-        if(download_job)result=download_release();
-        else{
-            char url[3072]="https://phantaaura.github.io/RockMan3DS/update.txt";
-            u8 buf[512]={0};
-            u32 got=0;
-            if(update_get(url,buf,sizeof(buf)-1,&got) && strlen((char*)buf)==got &&
-               parse_release((char*)buf,&incoming))result=UPDATE_READY;
-        }
-        httpcExit();
+    int result=download_job?UPDATE_FAILED:UPDATE_UNAVAILABLE;
+    if(download_job)result=download_release();
+    else{
+        char url[3072]="https://phantaaura.github.io/RockMan3DS/update.txt";
+        u8 buf[512]={0};
+        u32 got=0;
+        if(update_get(url,buf,sizeof(buf)-1,&got) && strlen((char*)buf)==got &&
+           parse_release((char*)buf,&incoming))result=UPDATE_READY;
     }
     __atomic_store_n(&update_done,result,__ATOMIC_RELEASE);
 }
@@ -167,11 +123,11 @@ static void start_update(int download){
     confirm_download=0;
     download_job=download;
     download_dsx=envIsHomebrew();
-    LightLock_Init(&request_lock);
+    network_status=NET_SERVICE;
     update_cancelled=update_done=0;
-    update_thread=threadCreate(update_worker,NULL,32768,0x36,-2,false);
+    update_thread=threadCreate(update_worker,NULL,65536,0x36,-2,false);
     checking=update_thread!=NULL;
-    if(!checking)update_result=download?UPDATE_FAILED:UPDATE_OFFLINE;
+    if(!checking)update_result=download?UPDATE_FAILED:UPDATE_UNAVAILABLE;
     psx_botui_invalidate();
 }
 static void check_updates(void){if(notify_updates)start_update(0);}
@@ -183,7 +139,7 @@ static void finish_update(bool shutdown){
         checking=0;
         update_result=__atomic_load_n(&update_done,__ATOMIC_ACQUIRE);
         if(update_result==UPDATE_READY)latest=incoming;
-        if(update_result==UPDATE_OFFLINE)memset(&latest,0,sizeof(latest));
+
         psx_botui_invalidate();
     }
 }

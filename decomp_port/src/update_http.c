@@ -1,0 +1,195 @@
+/* Update worker only. Use TLS 1.2 with SNI, certificate and hostname checks.
+ * Only the release endpoint can redirect, once, to the release asset host. */
+#include "update_http.h"
+#include "update_roots.h"
+#include <mbedtls/ssl.h>
+#include <mbedtls/x509_crt.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <poll.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <time.h>
+#ifdef __3DS__
+#include <3ds.h>
+#include <malloc.h>
+#endif
+
+static int random_bytes(void *unused, unsigned char *buf, size_t size) {
+    (void)unused;
+#ifdef __3DS__
+    return R_SUCCEEDED(sslcGenerateRandomData(buf,size)) ? 0 : -1;
+#else
+    arc4random_buf(buf,size);
+    return 0;
+#endif
+}
+static uint64_t now_ms(void) {
+#ifdef __3DS__
+    return osGetTime();
+#else
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC,&t);
+    return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;
+#endif
+}
+typedef struct {
+    int fd;
+    int (*cancelled)(void);
+    uint64_t end;
+} Transfer;
+
+static int ready(Transfer *t,int events) {
+    struct pollfd p={t->fd,events,0};
+    uint64_t start=now_ms();
+    while(!t->cancelled() && now_ms()<t->end && now_ms()-start<10000) {
+        int n=poll(&p,1,100);
+        if(n>0)return (p.revents&events)!=0;
+        if(n<0 && errno!=EINTR)break;
+    }
+    return 0;
+}
+static int send_tls(void *arg,const unsigned char *p,size_t n) {
+    Transfer *t=arg;
+    if(!ready(t,POLLOUT))return -1;
+    int r=send(t->fd,p,n,0);
+    return r<0 && (errno==EAGAIN || errno==EINTR) ? MBEDTLS_ERR_SSL_WANT_WRITE : r;
+}
+static int recv_tls(void *arg,unsigned char *p,size_t n) {
+    Transfer *t=arg;
+    if(!ready(t,POLLIN))return -1;
+    int r=recv(t->fd,p,n,0);
+    return r<0 && (errno==EAGAIN || errno==EINTR) ? MBEDTLS_ERR_SSL_WANT_READ : r;
+}
+static int retry_io(int r) {
+    return r==MBEDTLS_ERR_SSL_WANT_READ || r==MBEDTLS_ERR_SSL_WANT_WRITE;
+}
+
+static int fetch(Transfer *t,const char *host,char url[3072],uint8_t *data,
+                 uint32_t capacity,uint32_t *received,int allow_redirect) {
+    struct addrinfo hints={0},*list=NULL;
+    hints.ai_family=AF_INET;
+    hints.ai_socktype=SOCK_STREAM;
+    if(getaddrinfo(host,"443",&hints,&list))return NET_DNS;
+    for(struct addrinfo *a=list;a && !t->cancelled();a=a->ai_next) {
+        t->fd=socket(AF_INET,SOCK_STREAM,0);
+        if(t->fd<0)continue;
+        int err=0;
+        socklen_t len=sizeof(err);
+        if(fcntl(t->fd,F_SETFL,O_NONBLOCK)>=0 &&
+           (!connect(t->fd,a->ai_addr,a->ai_addrlen) ||
+            (errno==EINPROGRESS && ready(t,POLLOUT) &&
+             !getsockopt(t->fd,SOL_SOCKET,SO_ERROR,&err,&len) && !err)))break;
+        close(t->fd);
+        t->fd=-1;
+    }
+    freeaddrinfo(list);
+    if(t->fd<0)return NET_CONNECT;
+    mbedtls_ssl_context ssl;
+    mbedtls_ssl_config cfg;
+    mbedtls_x509_crt roots;
+    mbedtls_ssl_init(&ssl);
+    mbedtls_ssl_config_init(&cfg);
+    mbedtls_x509_crt_init(&roots);
+    int result=NET_TLS,r;
+    if(mbedtls_x509_crt_parse(&roots,update_roots,sizeof(update_roots)) ||
+       mbedtls_ssl_config_defaults(&cfg,MBEDTLS_SSL_IS_CLIENT,MBEDTLS_SSL_TRANSPORT_STREAM,
+                                   MBEDTLS_SSL_PRESET_DEFAULT))goto done;
+    mbedtls_ssl_conf_min_version(&cfg,MBEDTLS_SSL_MAJOR_VERSION_3,MBEDTLS_SSL_MINOR_VERSION_3);
+    mbedtls_ssl_conf_ca_chain(&cfg,&roots,NULL);
+    mbedtls_ssl_conf_authmode(&cfg,MBEDTLS_SSL_VERIFY_REQUIRED);
+    mbedtls_ssl_conf_rng(&cfg,random_bytes,NULL);
+    if(mbedtls_ssl_setup(&ssl,&cfg) || mbedtls_ssl_set_hostname(&ssl,host))goto done;
+    mbedtls_ssl_set_bio(&ssl,t,send_tls,recv_tls,NULL);
+    do r=mbedtls_ssl_handshake(&ssl); while(retry_io(r));
+    if(r || mbedtls_ssl_get_verify_result(&ssl))goto done;
+    result=NET_RESPONSE;
+    /* Request identity encoding and a length-delimited reply. Never accept a
+     * truncated body as a complete release or follow an arbitrary Location. */
+    char buf[8192];
+    int size=snprintf(buf,sizeof(buf),"GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: RockMan3DS\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
+                      url+8+strlen(host),host);
+    if(size<=0 || size>=(int)sizeof(buf))goto done;
+    for(int pos=0;pos<size;pos+=r) {
+        do r=mbedtls_ssl_write(&ssl,(unsigned char*)buf+pos,size-pos);while(retry_io(r));
+        if(r<=0)goto done;
+    }
+    size_t used=0;
+    char *end;
+    do {
+        do r=mbedtls_ssl_read(&ssl,(unsigned char*)buf+used,sizeof(buf)-1-used);while(retry_io(r));
+        if(r<=0)goto done;
+        used+=r;
+        buf[used]=0;
+        end=strstr(buf,"\r\n\r\n");
+    }while(!end && used<sizeof(buf)-1);
+    if(!end)goto done;
+    int status=0;
+    if(sscanf(buf,"HTTP/1.%*d %d",&status)!=1)goto done;
+    *end=0;
+    char *save=NULL,*location=NULL;
+    size_t length=0;
+    for(char *line=strtok_r(buf,"\r\n",&save);line;line=strtok_r(NULL,"\r\n",&save)) {
+        if(!strncasecmp(line,"Location: ",10))location=line+10;
+        if(!strncasecmp(line,"Content-Length: ",16)) {
+            char *tail;
+            length=strtoul(line+16,&tail,10);
+            if(*tail)goto done;
+        }
+        if(!strncasecmp(line,"Transfer-Encoding:",18))goto done;
+    }
+    if(allow_redirect && (status==302 || status==301 || status==307) &&
+       location && strlen(location)<3072 &&
+       strstr(location,"https://release-assets.githubusercontent.com/")==location) {
+        strcpy(url,location);
+        result=-1;
+        goto done;
+    }
+    if(status!=200 || !length || length>capacity)goto done;
+    size_t got=used-(size_t)(end+4-buf);
+    if(got>length)goto done;
+    memcpy(data,end+4,got);
+    while(got<length) {
+        if(t->cancelled())goto done;
+        do r=mbedtls_ssl_read(&ssl,data+got,length-got);while(retry_io(r));
+        if(r<=0)goto done;
+        got+=r;
+    }
+    *received=got;
+    result=NET_OK;
+done:
+    mbedtls_ssl_free(&ssl);
+    mbedtls_ssl_config_free(&cfg);
+    mbedtls_x509_crt_free(&roots);
+    close(t->fd);
+    t->fd=-1;
+    return result;
+}
+
+int release_get(char url[3072],uint8_t *data,uint32_t capacity,uint32_t *received,
+                int download,int (*cancelled)(void)) {
+    const char *host=download?"github.com":"phantaaura.github.io";
+    if(cancelled())return NET_CANCEL;
+    if(strncmp(url,"https://",8) || strncmp(url+8,host,strlen(host)) ||
+       url[8+strlen(host)]!='/')return NET_RESPONSE;
+#ifdef __3DS__
+    void *pool=memalign(4096,0x40000);
+    if(!pool)return NET_SERVICE;
+    if(R_FAILED(socInit(pool,0x40000))){free(pool);return NET_SERVICE;}
+    if(R_FAILED(sslcInit(0))){socExit();free(pool);return NET_SERVICE;}
+#endif
+    Transfer t={-1,cancelled,now_ms()+(download?120000:20000)};
+    int rc=fetch(&t,host,url,data,capacity,received,download);
+    if(rc==-1 && !cancelled())rc=fetch(&t,"release-assets.githubusercontent.com",url,data,capacity,received,0);
+#ifdef __3DS__
+    sslcExit();
+    socExit();
+    free(pool);
+#endif
+    return cancelled()?NET_CANCEL:rc;
+}
