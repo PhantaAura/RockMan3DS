@@ -7,6 +7,12 @@
 #include <citro3d.h>
 #include <stdint.h>
 
+/* Moji retains menu results after closing Data. Bit 31 and the five
+ * task bits (27..23) describe live messages independently of the choice. */
+static inline int psx_message_active(uint32_t flags) {
+    return (flags & 0x8F800000u) != 0;
+}
+
 /* Shared QoL, performance & customizable controls flags (persisted in settings.cfg) */
 extern int g_ui_center, g_3ds_eight_way;
 extern int g_3ds_widescreen;      /* 1 = Native 400x240 widescreen, 0 = 4:3 original */

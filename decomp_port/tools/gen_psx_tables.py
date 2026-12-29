@@ -85,6 +85,7 @@ def main():
 
     # Parse overlays and collect their undefined symbols too
     overlays = []
+    palette_tables = {}
     all_ovl_und = set()
     ovl_data_provides = {}  # prefixed_sym -> psx_addr
     for spec in args.overlay:
@@ -121,6 +122,11 @@ def main():
                     addr = 0x80000000 + int(m.group(1), 16)
             if addr is not None:
                 ovl_func_map[addr] = sym
+        table = ovl_sym_addrs.get("stcom02_D_0000")
+        if table:
+            if not dstart <= table[0] - 0x1B8 < table[0] <= dend - 27 * 4:
+                raise ValueError(f"Unexpected palette script layout in {name}")
+            palette_tables[name] = table[0]
         overlays.append((name, stage_no, dstart, dend, ovl_func_map))
 
     # Build ROCK_NEO function map
@@ -199,6 +205,7 @@ def main():
         "    uint32_t data_vram_end;\n",
         "    const PsxRelocEntry *func_map;\n",
         "    size_t func_map_count;\n",
+        "    uint32_t palette_table;\n",
         "} PsxOverlayDesc;\n\n",
     ]
     for addr, cname in sorted(func_entries.items()):
@@ -229,7 +236,7 @@ def main():
 
     c_lines.append("const PsxOverlayDesc g_psx_overlays[] = {\n")
     for name, stage_no, dstart, dend, omap in overlays:
-        c_lines.append(f'    {{ "{name}", {stage_no}, 0x{dstart:08X}u, 0x{dend:08X}u, g_ovl_{name}_funcs, {len(omap)}u }},\n')
+        c_lines.append(f'    {{ "{name}", {stage_no}, 0x{dstart:08X}u, 0x{dend:08X}u, g_ovl_{name}_funcs, {len(omap)}u, 0x{palette_tables.get(name, 0):08X}u }},\n')
     c_lines.append("};\n")
     c_lines.append(f"const size_t g_psx_overlay_count = {len(overlays)}u;\n")
 

@@ -135,7 +135,7 @@ static int player_has_control(void) {
     return (Game_work.routine_0 == 3 &&
             Game_work.routine_1 == 2 &&
             Scene_work.unk00 == 0 &&
-            Moji_flag == 0 &&
+            !psx_message_active(Moji_flag) &&
             D_80098910.active_0 == 0 &&
             Player_work[0].routine_0 == 1 &&
             !(Player_work[0].flags_BD & 0x60));
@@ -275,7 +275,7 @@ void psx_pad_poll(void) {
             if (R_SUCCEEDED(HIDUSER_EnableGyroscope())) g_gyro_ready = 1;
         }
         if (g_gyro_ready && Game_work.routine_0 == 3 && Game_work.routine_1 == 2 &&
-            Scene_work.unk00 == 0 && Moji_flag == 0 &&
+            Scene_work.unk00 == 0 && !psx_message_active(Moji_flag) &&
             (Player_work[0].routine_1 == 0xE || (psx & PAD_L2))) {
             angularRate gyro = {0, 0, 0};
             hidGyroRead(&gyro);
@@ -299,7 +299,7 @@ void psx_pad_poll(void) {
 
     /* Bottom-screen touch swipe also aims smoothly during L2 First-Person Look! */
     if (Game_work.routine_0 == 3 && Game_work.routine_1 == 2 &&
-        Scene_work.unk00 == 0 && Moji_flag == 0 &&
+        Scene_work.unk00 == 0 && !psx_message_active(Moji_flag) &&
         (Player_work[0].routine_1 == 0xE || (psx & PAD_L2))) {
         int tdx = g_3ds_touch_cam_dx;
         int tdy = g_3ds_touch_cam_dy;

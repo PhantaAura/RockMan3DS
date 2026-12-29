@@ -47,7 +47,7 @@ static int current_ui_mode(void){
     if(Game_work.routine_0==4)return INVENTORY;
     if(Game_work.routine_0!=3)return Game_work.routine_0<3?TITLE:MENU;
     if(Scene_work.unk00 || Game_work.stage_no==1 || Game_work.stage_no==7)return MOVIE;
-    if(Game_work.routine_1!=2 || Moji_flag || D_80098910.active_0)return Moji_flag?TALK:MENU;
+    if(Game_work.routine_1!=2 || psx_message_active(Moji_flag) || D_80098910.active_0)return psx_message_active(Moji_flag)?TALK:MENU;
     return PLAY;
 }
 static int hit(int x,int y,int mode){

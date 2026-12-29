@@ -91,10 +91,19 @@ static void relocate_overlay_data(const PsxOverlayDesc *ovl, uint32_t text_start
                                   uint32_t *out_fn, uint32_t *out_cvar, uint32_t *out_ram) {
     uint32_t fn_relocs = 0, ram_relocs = 0, cvar_relocs = 0;
     for (uint32_t v = ovl->data_vram_start; v + 4 <= ovl->data_vram_end; v += 4) {
+        /* The 110 packed stcom02 steps precede the real pointer table.
+         * A loop like 30 17 08 80 looks like RAM address 0x80081730.
+         * Relocating it destroys the loop and reads unrelated palettes. */
+        if (ovl->palette_table && v >= ovl->palette_table - 0x1B8u &&
+            v < ovl->palette_table) continue;
         uint8_t *slot = g_psx_ram + (v & 0x001FFFFFu);
         uint32_t w;
         memcpy(&w, slot, 4);
         if (w < 0x80010000u || w >= 0x80200000u) continue;
+
+        /* ST04/ST04B room list 56, first SCENE_OBJ_ENT.field_08 is
+         * packed actor parameters (DA 01 0A 80), not a RAM pointer. */
+        if (ovl->stage_no == 4 && v == 0x8010B6C4u && w == 0x800A01DAu) continue;
 
         /* Overlay's own function pointer? */
         void *fp = bsearch_reloc(ovl->func_map, ovl->func_map_count, w);

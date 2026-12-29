@@ -21,6 +21,7 @@ typedef struct {
     uint32_t data_vram_end;
     const PsxRelocEntry *func_map;
     size_t func_map_count;
+    uint32_t palette_table;
 } PsxOverlayDesc;
 
 extern const PsxRelocEntry g_rock_neo_func_map[];

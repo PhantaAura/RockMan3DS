@@ -885,6 +885,27 @@ static uint32_t g_cur_batches = 0;
 static uint32_t g_vbo_overflow_warns = 0;
 static int16_t g_clip_x = 0, g_clip_y = 0, g_clip_w = 320, g_clip_h = 240;
 
+/* GP0 draw-area corners can arrive separately. Keep the inclusive end
+ * independent of the origin, even while the rectangle is empty. */
+static void set_clip_corner(uint32_t word, int base_x, int base_y, int wide,
+                            int *right, int *bottom) {
+    int x = word & 1023;
+    if (x >= 960) x -= 1024;
+    x -= base_x;
+    int y = (int)((word >> 10) & 511) - base_y;
+    if ((word >> 24) == 0xE3) {
+        int left = wide ? -40 : 0;
+        g_clip_x = x < left ? left : x;
+        g_clip_y = y < 0 ? 0 : y;
+    } else {
+        int limit = wide ? 360 : 320;
+        *right = x < limit ? x + 1 : limit;
+        *bottom = y < 240 ? y + 1 : 240;
+    }
+    g_clip_w = *right > g_clip_x ? *right - g_clip_x : 0;
+    g_clip_h = *bottom > g_clip_y ? *bottom - g_clip_y : 0;
+}
+
 static inline uint32_t min_ot_words_for_cmd(uint8_t cmd) {
     uint8_t base = cmd & 0xFCu;
     if (cmd == 0x80u) return 4u;
@@ -1039,6 +1060,7 @@ void DrawOTag(u_long *ot) {
     g_clip_y = 0;
     g_clip_w = (g_draw_env.clip.w > 0 && g_draw_env.clip.w <= 320) ? g_draw_env.clip.w : 320;
     g_clip_h = (g_draw_env.clip.h > 0 && g_draw_env.clip.h <= 240) ? g_draw_env.clip.h : 240;
+    int clip_right = g_clip_w, clip_bottom = g_clip_h;
     g_cur_stereo_depth = 0.0f;
 
     /* Real ELF .bss addresses of 3D world OT (D_800A4D40) and player OTs (D_8009BF88/D_8009AE48) */
@@ -1111,25 +1133,10 @@ void DrawOTag(u_long *ot) {
                 r.w = (short)(words[4] & 0xFFFF);
                 r.h = (short)(words[4] >> 16);
                 MoveImage(&r, dx, dy);
-            } else if (cmd == 0xE3) {
-                int raw_x0 = (int)(words[1] & 0x3FFu);
-                if (raw_x0 >= 960) raw_x0 -= 1024; /* Support negative widescreen HUD clips (-64..-1) */
-                int ax0 = raw_x0 - base_x;
-                int ay0 = (int)((words[1] >> 10) & 0x1FFu) - base_y;
-                if (ax0 < (g_3ds_widescreen ? -40 : 0)) ax0 = g_3ds_widescreen ? -40 : 0;
-                if (ay0 < 0) ay0 = 0;
-                g_clip_x = (int16_t)ax0;
-                g_clip_y = (int16_t)ay0;
-                if (len >= 2 && ((words[2] >> 24) == 0xE4)) {
-                    int raw_x1 = (int)(words[2] & 0x3FFu);
-                    if (raw_x1 >= 960) raw_x1 -= 1024;
-                    int ax1 = raw_x1 - base_x + 1;
-                    int ay1 = (int)((words[2] >> 10) & 0x1FFu) - base_y + 1;
-                    if (ax1 > (g_3ds_widescreen ? 360 : 320)) ax1 = g_3ds_widescreen ? 360 : 320;
-                    if (ay1 > 240) ay1 = 240;
-                    g_clip_w = (int16_t)(ax1 > ax0 ? ax1 - ax0 : 0);
-                    g_clip_h = (int16_t)(ay1 > ay0 ? ay1 - ay0 : 0);
-                }
+            } else if (cmd == 0xE3 || cmd == 0xE4) {
+                set_clip_corner(words[1], base_x, base_y, g_3ds_widescreen, &clip_right, &clip_bottom);
+                if (len >= 2 && (words[2] >> 24) == 0xE4)
+                    set_clip_corner(words[2], base_x, base_y, g_3ds_widescreen, &clip_right, &clip_bottom);
             } else if (base == 0x60 || base == 0x68 || base == 0x70 || base == 0x78) {
                 const TILE *t = (const TILE *)cur;
                 float w = (base == 0x60) ? (float)t->w : (base == 0x68 ? 1.0f : (base == 0x70 ? 8.0f : 16.0f));
@@ -1346,7 +1353,7 @@ void DrawOTag(u_long *ot) {
                     int sc_right  = 240 - b->clip_y;
                     int sc_bottom, sc_top;
                     if (g_3ds_widescreen) {
-                        if (b->clip_x <= 0 && b->clip_w >= 320) {
+                        if (b->clip_x == 0 && b->clip_w == 320) {
                             sc_bottom = 0;
                             sc_top = 400;
                         } else {
@@ -1399,7 +1406,10 @@ void DrawOTag(u_long *ot) {
                         }
 
                         if (!b->semi) {
-                            if (last_alpha_mode != 1) { C3D_AlphaTest(true, GPU_GREATER, 0); last_alpha_mode = 1; }
+                            /* Bilinear sampling next to transparent black otherwise
+                             * paints nearly transparent samples as opaque dark fringes.
+                             * Preserve solid STP texels (alpha 128) on opaque faces. */
+                            if (last_alpha_mode != 1) { C3D_AlphaTest(true, GPU_GREATER, 63); last_alpha_mode = 1; }
                             if (last_blend_mode != 0) { set_opaque_blend(); last_blend_mode = 0; }
                             C3D_DrawArrays(GPU_TRIANGLES, (int)b->first_vert, (int)b->vert_count);
                         } else {

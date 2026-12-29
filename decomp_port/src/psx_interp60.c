@@ -362,7 +362,7 @@ void psx_interp60_midframe(void) {
         psx_interp60_reset();
         return;
     }
-    if (Scene_work.unk00 || Moji_flag || D_80098910.active_0 || Game_work.routine_1 != 2 ||
+    if (Scene_work.unk00 || psx_message_active(Moji_flag) || D_80098910.active_0 || Game_work.routine_1 != 2 ||
         psx_ui_modal() || D_80098824 != 0 || D_80098810 != 0 || Game_work.routine_0 != 3 || g_psx_scratchpad[1] != 2 || !g_rec_cam_valid) {
         psx_interp60_reset();
         return;

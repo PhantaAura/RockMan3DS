@@ -482,6 +482,7 @@ static void seq_step_track(int slot_idx, int sub_idx, SeqTrack *t, int vab_id) {
         if (t->cur >= t->end) {
             t->eos = 1;
             t->playing = 0;
+            seq_stop_voices(slot_idx, sub_idx);
             return;
         }
 
@@ -494,7 +495,12 @@ static void seq_step_track(int slot_idx, int sub_idx, SeqTrack *t, int vab_id) {
         }
 
         if (status == 0xFFu) {
-            if (t->cur >= t->end) { t->eos = 1; t->playing = 0; return; }
+            if (t->cur >= t->end) {
+                t->eos = 1;
+                t->playing = 0;
+                seq_stop_voices(slot_idx, sub_idx);
+                return;
+            }
             uint8_t meta = *t->cur++;
             if (meta == 0x2Fu) {
                 /* End of track */
@@ -521,6 +527,8 @@ static void seq_step_track(int slot_idx, int sub_idx, SeqTrack *t, int vab_id) {
                 if ((size_t)(t->end - t->cur) >= 3u) {
                     t->tempo_us = read_be24(t->cur);
                     t->cur += 3;
+                } else {
+                    t->cur = t->end;
                 }
             } else {
                 uint32_t mlen = read_vlq(&t->cur, t->end);

@@ -41,6 +41,7 @@ def run(code, *argv):
         subprocess.run(['./check', *argv], cwd=temp, check=True)
 
 
+message_check = section('psx_botui.h', 'static inline int psx_message_active', '/* Shared QoL')
 pad = 'psx_pad.c'
 run('''
 typedef unsigned u32;
@@ -53,13 +54,21 @@ int Moji_flag,g_3ds_cstick_inv_x,g_3ds_is_n3ds,g_3ds_shoulder_mode,g_cam_cstick_
     g_cam_lr_turn,g_ui_center,g_cam_recenter,g_3ds_lockon_toggle,g_3ds_lockon_latched,
     g_3ds_modern_move,look;
 void psx_ui_cancel_look(void) { look=0; }
-''' + section(pad,'static int player_has_control','int psx_can_save_now') + '''
+''' + message_check + section(pad,'static int player_has_control','int psx_can_save_now') + '''
 int buttons(int k,int kdown) {
     int psx=look?PAD_L2:0;
 ''' + section(pad,'    int cstk_x =','    /* Customizable face') + '''
     return psx;
 }
 int main(void) {
+    for (unsigned i=0; i<5; ++i) {
+        Moji_flag=(0x08000000u >> i) | 3;
+        assert(!player_has_control());
+    }
+    Moji_flag=0x80000003u;
+    assert(!player_has_control());
+    Moji_flag=3;
+    assert(in_free_gameplay());
     look=1;
     assert(buttons(KEY_R,KEY_R)==PAD_R2 && !look);
     Player_work[0].routine_1=14;
@@ -318,7 +327,13 @@ struct DIRENTRY { char name[20]; long size; };
 #define O_WRONLY 2
 static const char *kSaveDir=".";
 static void ensure_save_dir(void){}
-static int fail_sync;
+static int fail_sync, rename_step, fail_at, rollback_fail;
+static int rename_test(const char *from, const char *to) {
+    ++rename_step;
+    if(rename_step==fail_at || (rollback_fail && rename_step==3)){errno=EIO; return -1;}
+    return rename(from,to);
+}
+#define rename rename_test
 static int sync_test(int fd){ if (!fail_sync) return fsync(fd); errno=ENOSPC; return -1; }
 #define fsync sync_test
 ''' + section('psx_threads.c','static DIR *g_mc_dir','long psx_mc_format') + '''
@@ -341,7 +356,17 @@ int main(int argc,char **argv) {
         assert(psx_mc_write(fd,copy,len)==len && psx_mc_close(fd)==-1);
         assert(mc_verify_save_integrity(name));
     }
-    assert(!remove(name));
+    fail_sync=0;
+    for(int i=1;i<=3;i++) {
+        rename_step=0; fail_at=i==1?1:2; rollback_fail=i==3;
+        fd=psx_mc_open(name,O_WRONLY);assert(fd>=10);
+        assert(psx_mc_open(name,O_WRONLY)==-1);
+        assert(psx_mc_write(fd,data,sizeof(data))==sizeof(data) && psx_mc_close(fd)==-1);
+        fd=psx_mc_open(name,0);assert(fd>=10);
+        assert(psx_mc_read(fd,copy,sizeof(copy))==sizeof(copy)&&!memcmp(copy,data,sizeof(copy)));
+        assert(!psx_mc_close(fd));
+    }
+    assert(access(name,F_OK) && mc_verify_save_integrity("BASLUS-00603-DASH00.bak"));
     struct DIRENTRY de;
     assert(firstfile("bu00:*",&de)&&!strcmp(de.name,name)&&!nextfile(&de));
     fd=psx_mc_open(name,0);
@@ -351,7 +376,7 @@ int main(int argc,char **argv) {
     assert(psx_mc_open(name,0)==-1 && !firstfile("bu00:*",&de));
 }
 ''', args.save.resolve())
-    print('PASS save round-trip, truncation, corruption, ENOSPC, backup-only enumeration and read')
+    print('PASS save round-trip, truncation, corruption, ENOSPC, rename and rollback failure, backup-only enumeration and read')
 
 if args.build and args.sd:
     s = (args.build / 'psx_reloc_table.c').read_text()
@@ -653,13 +678,16 @@ void check_updates(void){}
 void psx_settings_save(void){}
 int export_report(bool full){return 1;}
 int psx_can_save_now(void){return 1;}
-''' + (ROOT/'src/ui_touch.h').read_text().split('#include "code_8005C258.h"')[1] + '''
+''' + message_check + (ROOT/'src/ui_touch.h').read_text().split('#include "code_8005C258.h"')[1] + '''
 #define poll psx_botui_handle_touch
 int tap(int x,int y){
     poll(1,1,0,x,y);
     return poll(0,0,1,0,0);
 }
 int main(void){
+    Moji_flag=0x88000003u;assert(current_ui_mode()==TALK);
+    Moji_flag=3;assert(current_ui_mode()==PLAY);
+    Moji_flag=0;
     finds.room_count=5;finds.rooms[64]=1u<<2;
     progress=count_finds(&finds,0,0,Sce_flag);
     Game_work.routine_0=0;
@@ -1172,3 +1200,551 @@ int main(void) {
 }
 ''')
 print('PASS New 3DS interpolation pacing, cooldown and retry')
+
+if args.build:
+    ending = (args.build / 'obj_r3_st1b/r3_st1b_E5C.raw.o.i').read_text()
+    assert 'if (child) { child->routine_1 = 1; child->routine_2 = 0; }' in ending
+    assert 'if (wp->child_38) func_80031824(wp->child_38);' in ending
+    start = ending.index('void func_80101724(STAGE_ROOM *wp)\n{')
+    stop = ending.index('\n}', start) + 2
+    run('''
+typedef struct {
+    int routine_1, routine_2, be_flag;
+    struct { struct { int y; } v; } position_fixed;
+} STAGE_OBJ;
+typedef struct { int frame_10; STAGE_OBJ *child_2C, *child_38; } STAGE_ROOM;
+''' + ending[start:stop] + '''
+int main(void) {
+    for (int present = 0; present <= 1; ++present) {
+        STAGE_OBJ actor = {0}, extra = {.be_flag=7};
+        STAGE_ROOM room = {0, &actor, present ? &extra : NULL};
+        func_80101724(&room);
+        assert(actor.routine_1 == 5 && extra.be_flag == (present ? 5 : 7));
+        room.frame_10 = 200;
+        func_80101724(&room);
+        assert(actor.routine_2 == 1);
+        room.frame_10 = 351;
+        func_80101724(&room);
+        assert(!actor.routine_1 && !actor.routine_2);
+    }
+}
+''')
+    print('PASS post-Juno scene with and without the optional actor')
+
+if args.build:
+    sound = (args.build / 'obj_decomp/sound.o.i').read_text()
+    start = sound.index('void Sound_stage_check(void)\n{')
+    stop = sound.index('\n}', start) + 2
+    run('''
+typedef uint16_t uint16;
+typedef int32_t sint32;
+typedef void (*SOUND_FUNC)(int);
+static SOUND_FUNC Sound_stage_func_tbl[4];
+static uint16 *Sound_stage_id_tbl[4];
+static int D_800C356E=3, D_800C356F=1, D_80098958, fades;
+static struct { int stage_no, area_no; } Game_work={2,1};
+static void Sound_fade_start(int ticks) { assert(ticks==16); ++fades; }
+''' + sound[start:stop] + '''
+int main(void) {
+    uint16 destination[]={0,42}, source[]={0,42};
+    Sound_stage_id_tbl[3]=destination;
+    Sound_stage_check();
+    assert(fades==1 && D_80098958==0x800);
+    Sound_stage_id_tbl[2]=source;
+    D_80098958=0;
+    Sound_stage_check();
+    assert(fades==1 && !D_80098958);
+    source[1]=43;
+    Sound_stage_check();
+    assert(fades==2 && D_80098958==0x800);
+    Sound_stage_id_tbl[3]=NULL;
+    Sound_stage_check();
+    assert(fades==3);
+}
+''')
+    print('PASS Kattelox transition with missing, matching and changed music lists')
+
+if args.build:
+    for stage, offset in [('09', '5658'), ('1d', '7788')]:
+        path = args.build / f'obj_r3_st{stage}/r3_st{stage}_{offset}.raw.o.i'
+        source = path.read_text()
+        end = source.index('func_80031988(((STAGE_OBJ **)&ext->effect_50)[i]);')
+        start = source.rindex('while (', 0, end)
+        cleanup = source[start:source.index('}', end) + 1]
+        run('''
+typedef int STAGE_OBJ;
+typedef struct { STAGE_OBJ *effect_50[4]; } Effects;
+static int remaining;
+static void func_80031988(STAGE_OBJ *p) {
+    assert(remaining > 0 && p && *p == remaining - 1);
+    remaining--;
+}
+int main(void) {
+    int ids[] = {0,1,2,3};
+    for (int failed = 0; failed < 4; failed++) {
+        Effects pool = {0}, *ext = &pool;
+        int i;
+        for (i = 0; i < failed; ++i) pool.effect_50[i] = &ids[i];
+        remaining = failed;
+''' + cleanup + '''
+        assert(!remaining);
+    }
+}
+''')
+    print('PASS Sub-City and stage 09 cleanup at all four effect allocation failures')
+
+if args.build:
+    scene = (args.build / 'obj_decomp/scene.o.i').read_text()
+    def scene_function(signature):
+        start = scene.index(signature + '\n{')
+        return scene[start:scene.index('\n}', start) + 2]
+    run('''
+typedef int16_t sint16;
+typedef int32_t sint32;
+typedef uint32_t uint32;
+typedef struct { int flags; } MODEL_WORK;
+typedef struct { int index_00, fail; } SCENE_OBJ_ENT;
+typedef struct { int count; SCENE_OBJ_ENT *ents; } SCENE_OBJ_LIST;
+struct { void *obj_24[16]; } Scene_work;
+MODEL_WORK old={0x21}, fresh={0x21}, *D_800ACD40[32];
+uint32 D_800988E8;
+void *Scene_obj_ent_open(SCENE_OBJ_ENT *ent) {
+    if(ent->fail) return NULL;
+    return Scene_work.obj_24[ent->index_00]=&fresh;
+}
+''' + scene_function('void Scene_obj_list_open(SCENE_OBJ_LIST *list)') +
+    scene_function('void obj_list_ent_open(SCENE_OBJ_LIST *list, sint32 n)') +
+    scene_function('MODEL_WORK *func_8001EB98(SCENE_OBJ_ENT *ent)') + '''
+int main(void) {
+    SCENE_OBJ_ENT entries[]={{0,1},{1,1},{2,0}};
+    SCENE_OBJ_LIST list={3,entries};
+    SCENE_OBJ_ENT invalid={16,0};
+    assert(!func_8001EB98(&invalid));
+    obj_list_ent_open(&list,-1);
+    obj_list_ent_open(&list,3);
+    Scene_work.obj_24[1]=&old;
+    Scene_obj_list_open(&list);
+    assert(!D_800ACD40[0] && !D_800ACD40[1] && D_800ACD40[2]==&fresh);
+    assert(D_800988E8==0x20000000u && fresh.flags==1 && old.flags==0x21);
+    obj_list_ent_open(&list,1);
+    assert(!D_800ACD40[1] && D_800988E8==0x20000000u);
+    assert(!func_8001EB98(&entries[1]) && Scene_work.obj_24[1]==&old);
+    entries[1].fail=0;
+    assert(func_8001EB98(&entries[1])==&fresh && Scene_work.obj_24[1]==&old);
+    obj_list_ent_open(&list,1);
+    assert(D_800ACD40[1]==&fresh && D_800988E8==0x60000000u);
+}
+''')
+    print('PASS failed scene allocations with empty and previously occupied slots')
+
+# Exercise the production relocator on the loop that made the cockpit
+# transparent, a nearby real script pointer, and an unrelated overlay.
+run('#undef psx_logf\n#include "' + str(ROOT / 'src/psx_mem.h') + '"\n' + '''
+uint8_t g_psx_ram[2 * 1024 * 1024];
+void *psx_lookup_func(uint32_t addr) { return NULL; }
+void *psx_lookup_cvar(uint32_t addr) { return NULL; }
+static void *bsearch_reloc(const PsxRelocEntry *p, size_t count, uint32_t addr) { return NULL; }
+''' + section('psx_mem.c', 'static void relocate_overlay_data(', 'static void psx_activate_r3_sup(') + '''
+int main(void) {
+    const uint32_t table = 0x80107d0c, first = table - 0x1b8;
+    PsxOverlayDesc ovl = {.data_vram_start=first-4, .data_vram_end=table+4, .palette_table=table};
+    uint32_t input[112], out[112], ram=0;
+    for (int i=0; i<111; i++) input[i]=0x80081730;
+    input[111]=first;
+    uint8_t *base=g_psx_ram+(first-4-0x80000000);
+    memcpy(base,input,sizeof input);
+    relocate_overlay_data(&ovl,0x80100000,first-4,NULL,NULL,&ram);
+    memcpy(out,base,sizeof out);
+    assert(ram==2 && out[0]==(uint32_t)(uintptr_t)(g_psx_ram+0x81730));
+    assert(!memcmp(out+1,input+1,110*4));
+    assert(out[111]==(uint32_t)(uintptr_t)(base+4));
+    ovl.palette_table=0;
+    memcpy(base,input,sizeof input);
+    relocate_overlay_data(&ovl,0x80100000,first-4,NULL,NULL,&ram);
+    assert(ram==112);
+    ovl.stage_no=4; ovl.data_vram_start=0x8010b6c0; ovl.data_vram_end=0x8010b6cc;
+    uint32_t packed[3]={0x800a01da,0x800a01da,0x800a01da};
+    memcpy(g_psx_ram+0x10b6c0,packed,sizeof packed);
+    relocate_overlay_data(&ovl,0x80100000,0x8010a524,NULL,NULL,&ram);
+    memcpy(packed,g_psx_ram+0x10b6c0,sizeof packed);
+    assert(ram==2 && packed[1]==0x800a01da && packed[0]==packed[2]);
+    ovl.stage_no=5;
+    relocate_overlay_data(&ovl,0x80100000,0x8010a524,NULL,NULL,&ram);
+    assert(ram==1);
+}
+''')
+print('PASS packed palette loop, both relocation boundaries and non-palette overlays')
+
+if args.build and args.sd:
+    reloc=(args.build/'psx_reloc_table.c').read_text()
+    rows=re.findall(r'\{ "r3_(st[0-9a-f]{2})", [^\n]+, 0x([0-9A-F]{8})u \}',reloc)
+    palettes=[(name,int(addr,16)) for name,addr in rows if int(addr,16)]
+    assert len(palettes)==16
+    for name,table in palettes:
+        data=(args.sd/'CDDATA/DAT'/(name.upper()+'.BIN')).read_bytes()
+        offset=table-0x80100000+2048
+        pointers=struct.unpack_from('<27I',data,offset)
+        assert pointers[0]==table-0x1b8 and pointers==tuple(sorted(pointers))
+        for ptr,end in zip(pointers,pointers[1:]+(table,)):
+            assert ptr%4==0 and ptr<end<=table
+            assert data[offset+end-table-1] & 0x80
+    print('PASS all 16 stage palette tables and 432 script boundaries')
+
+if args.build:
+    for stage in ('03','04','05'):
+        unit=(args.build/f'obj_r3_st{stage}/stcom36.raw.o.i').read_text()
+        assert 'void *Scene_obj_ent_open(STCOM36_SPAWN *entry);' in unit
+        spawn=unit[unit.index('void stcom36_func_0028(sint8 room)\n{'):]
+        spawn=spawn[:spawn.index('\n}')+2]
+        run('''
+typedef signed char sint8;
+typedef short sint16;
+typedef int sint32;
+typedef struct { unsigned index_0, fail; } Entry;
+typedef struct { int count; Entry *list; } STCOM36_ROOM;
+typedef struct { unsigned flags; } Actor;
+struct { Actor *obj_24[32]; } Scene_work;
+STCOM36_ROOM stcom36_E_0000[1];
+Actor old={0x21}, fresh={0x21}, *stcom36_E2_0000[32];
+unsigned stcom36_D_0000;
+void *Scene_obj_ent_open(Entry *e) {
+    assert(e->index_0<32);
+    if(e->fail) return NULL;
+    return Scene_work.obj_24[e->index_0]=&fresh;
+}
+''' + spawn + '''
+int main(void) {
+    Entry data[]={{0,1},{1,1},{32,0},{2,0},{2,1}};
+    stcom36_E_0000[0]=(STCOM36_ROOM){5,data};
+    stcom36_E2_0000[1]=Scene_work.obj_24[1]=&old;
+    stcom36_func_0028(0);
+    assert(!stcom36_E2_0000[0] && !stcom36_E2_0000[1]);
+    assert(stcom36_E2_0000[2]==&fresh && fresh.flags==1 && old.flags==0x21);
+    assert(stcom36_D_0000==0x20000000u);
+}
+''')
+    print('PASS three compiled room spawners with failed, stale, duplicate and invalid slots')
+
+run('''
+#include <math.h>
+#define MAX_SEQ_SLOTS 8
+#define MAX_SEP_SUBSEQS 16
+#define NDSP_SEQ_FIRST 0
+#define NDSP_SEQ_COUNT 3
+#define ndspChnSetRate(...) ((void)0)
+#define ndspChnWaveBufClear(...) ((void)0)
+#define seq_note_on(...) ((void)0)
+static uint8_t g_psx_ram[2 * 1024 * 1024];
+static int g_ndsp_ready;
+typedef struct { int active, seq_slot, seq_sub, midi_ch; float unbent_rate; } NdspVoiceState;
+static NdspVoiceState g_voices[3];
+''' + section(snd,'/* --- PS1 SEQ / SEP MIDI Sequencer','static int alloc_seq_ndsp_chn') +
+    section(snd,'static void seq_step_track','/* --- PS1 CD-XA') + '''
+int main(void) {
+    const uint8_t partial[]={0xff,0x51,0,0};
+    for(int n=0;n<=4;n++) {
+        SeqTrack t={.cur=partial,.end=partial+n,.valid=1,.playing=1};
+        g_voices[0]=(NdspVoiceState){1,1,2};
+        g_voices[1]=(NdspVoiceState){1,1,3};
+        g_voices[2]=(NdspVoiceState){1,2,2};
+        seq_step_track(1,2,&t,0);
+        assert(t.eos && !t.playing && !g_voices[0].active);
+        assert(g_voices[1].active && g_voices[2].active);
+    }
+}
+''')
+print('PASS truncated sequence releases only affected voices')
+
+if args.sd:
+    # Check the packed actor exception against both US variants. A list
+    # pointer relocates, while the entry's field_08 remains four parameters.
+    for filename in ('ST04.BIN', 'ST04B.BIN'):
+        data=(args.sd/'CDDATA/DAT'/filename).read_bytes()
+        base=struct.unpack_from('<I',data,12)[0]
+        count,entries=struct.unpack_from('<II',data,2048+0xc010+56*8)
+        assert count==9 and entries+8==0x8010b6c4
+        assert struct.unpack_from('<I',data,2048+entries-base+8)[0]==0x800a01da
+    print('PASS both US stage 04 packed actor records')
+
+    # Only check metadata. Some original containers include unused tracks
+    # after the advertised ones, so avoid requiring equality with file size.
+    total=declared=0
+    for file in (args.sd/'CDDATA/DAT').glob('*.BIN'):
+        data=file.read_bytes()
+        for offset in range(2048,len(data)-4,2048):
+            if data[offset:offset+4]!=b'pQES': continue
+            kind,size,_,_,_,tracks=struct.unpack_from('<6I',data,offset-2048)
+            if kind!=8: continue
+            assert 0<tracks<=16 and offset+size<=len(data),file
+            at=offset+6
+            for track in range(tracks):
+                assert at+13<=offset+size
+                length=struct.unpack_from('>I',data,at+9)[0]
+                at+=13+length
+                assert length and at<=offset+size,(file,offset,track)
+            total+=1
+            declared+=tracks
+    assert total and declared
+    print('PASS',total,'sequence containers and',declared,'declared track extents')
+
+if args.build:
+    def stage_body(stage, name, func):
+        unit=(args.build/f'obj_r3_st{stage}'/(name+'.raw.o.i')).read_text()
+        start=re.search(r'void '+re.escape(func)+r'\([^;{}]*\)\n\{',unit).start()
+        return unit[start:unit.index('\n}',start)+2]+'\n'
+
+    run('''
+typedef struct { int be_flag,id,value_4,type,value_5; } ST00_EVENT;
+typedef struct { int routine_1,routine_2; } Actor;
+typedef struct { int frame_10; Actor *child_24,*child_40,*child_44,*child_48; } STAGE_ROOM;
+static ST00_EVENT events[3];
+static int attempts,miss,D_80122424;
+static ST00_EVENT *Open_EVE_WORK(void) {
+    int i=attempts++; assert(i<3); return (miss&(1<<i))?NULL:&events[i];
+}
+''' + stage_body('00','r3_st00','func_80100A94') + '''
+int main(void) {
+    for(miss=0;miss<8;miss++) {
+        STAGE_ROOM room={0}; attempts=D_80122424=0;
+        memset(events,0,sizeof events);
+        for(;room.frame_10<=49;room.frame_10++) func_80100A94(&room);
+        assert(attempts==3 && D_80122424==1);
+        for(int i=0;i<3;i++) assert(events[i].id==((miss&(1<<i))?0:i==2?4:3));
+    }
+}
+''')
+    print('PASS tutorial timeline through frame 49 with all eight event allocation combinations')
+
+    run('''
+typedef struct { int flags; } ST04_SLOT;
+typedef struct { ST04_SLOT *slot_1C; int routine_0; } ST04_EV;
+static int D_80111D2C, full=1;
+static ST04_SLOT actor={0x25};
+static ST04_SLOT *Scene_obj_ent_open(int id){return full?NULL:&actor;}
+''' + stage_body('04','r3_st04_A248','func_8010A284') + '''
+int main(void) {
+    ST04_EV ev={0};
+    func_8010A284(&ev);
+    assert(!ev.routine_0 && !ev.slot_1C);
+    full=0;
+    func_8010A284(&ev);
+    assert(ev.routine_0==1 && ev.slot_1C==&actor && actor.flags==5);
+}
+''')
+    print('PASS required ST04 actor retries after a full pool')
+
+    gate=lambda name: stage_body('1a','r3_st1a_CBC','func_8010'+name)
+    run('''
+typedef int sint16;
+typedef unsigned char uint8;
+typedef struct {
+ int be_flag,id,type,flags,work_id,routine_1,live;
+ struct { int y,z; } rotation, position;
+ struct { struct {int work_0;} b; } u_C;
+ struct { int value; } value_48;
+} STAGE_OBJ;
+typedef STAGE_OBJ STAGE_FX;
+typedef struct {
+ int frame_10;
+ union {
+  struct { STAGE_OBJ *child_24,*child_28,*child_2C,*child_30,*child_34,*child_38,*child_3C,*child_40; };
+  STAGE_OBJ *child[8];
+ };
+ STAGE_FX *fx_A0;
+} ST1A_ROOM_FX;
+typedef ST1A_ROOM_FX STAGE_ROOM,ST1A_ROOM;
+static STAGE_OBJ pool[16],Player_work;
+static struct {int flags_0;} D_800BBA90[4];
+static int D_800BBA9E,D_800BBA9C,D_800BBA94,D_800BBA98,D_800BBAC8,D_800BBAD4,D_800BBAD6;
+static int D_800BBACC,D_800BBAD0,D_800BBB00,D_800BBB0C,D_800BBB0E,D_800BBB04,D_800BBB08,D_800BBB38;
+static int D_8012F7B8=4,D_8012F7CC=5,D_8012F7E0=6,D_8012F7F4=7,D_8012F808[7]={8,9,10,11,12,13,14};
+static int miss,fx,last,fade;
+static void *take(int i) {
+    if(miss&(1<<i))return NULL;
+    assert(!pool[i].live);
+    pool[i].live=1;return &pool[i];
+}
+static void *func_80031618(void){return take(fx++);}
+static void *Scene_obj_ent_open(int *id){return take(*id);}
+static void dispose(STAGE_OBJ *obj){assert(obj && obj->live);obj->live=0;}
+#define func_80031824 dispose
+#define func_80031988 dispose
+#define func_80031A4C dispose
+#define func_80102590(x) (last=(x))
+#define func_801025F4(...) ((void)0)
+#define Fade_start(x) (fade=(x))
+''' + ''.join(gate(x) for x in ('282C','2CC8','2DD8','2E8C','2F20','2FEC','30A8','30EC','317C')) +
+    gate('31C8').split('case 1:')[0] + '''
+    }
+}
+int main(void) {
+    for(miss=0;miss<(1<<15);miss++) {
+        STAGE_ROOM r={0};
+        fx=last=fade=0;
+        r.fx_A0=r.child_28=r.child_2C=&pool[15];
+        func_80102CC8(&r); func_80102DD8(&r);
+        func_80102E8C(&r); r.frame_10=1;func_80102E8C(&r);r.frame_10=0;
+        func_80102F20(&r); r.frame_10=1;func_80102F20(&r);r.frame_10=0;
+        func_80102FEC(&r); r.frame_10=1;func_80102FEC(&r);r.frame_10=0;
+        func_801030A8(&r);
+        assert(last==10 && fx==4);
+        for(int i=1;i<=7;i++)r.child[i]=&pool[15];
+        func_801030EC(&r);func_8010317C(&r);
+        r.frame_10=120;func_8010317C(&r);assert(fade==8);
+        r.frame_10=0;func_801031C8(&r);assert(fade==2 && last==15);
+        for(int i=0;i<16;i++)assert(!pool[i].live);
+    }
+}
+''')
+    print('PASS Main Gate timed actor and effect cleanup across 32768 allocation masks')
+
+    unit=(args.build/'obj_r3_st0c/r3_st0c.raw.o.i').read_text()
+    start=unit.index('owner = (ST0C_VIEW *)Open_SHL_WORK();')
+    end=unit.index('owner->position.x',start)
+    run('''
+typedef struct { int id; } ST0C_VIEW;
+static ST0C_VIEW slot, stale, *D_801129A0=&stale;
+static int busy=1;
+static ST0C_VIEW *Open_SHL_WORK(void) { return busy ? 0 : &slot; }
+static void begin(void) {
+    ST0C_VIEW *owner;
+''' + unit[start:end] + '''
+}
+int main(void) {
+    begin();
+    assert(D_801129A0==&stale && !stale.id && !slot.id);
+    busy=0;
+    begin();
+    assert(D_801129A0==&slot && slot.id==0x11 && !stale.id);
+}
+''')
+    print('PASS ST0C owner initialization after failed allocation and retry')
+
+    scenes=['func_80100'+suffix for suffix in
+            ('31C','3A0','4A0','4EC','534','55C','610','758','7B8','7E0')]
+    run('''
+typedef struct {
+    unsigned be_flag,routine_1,routine_2,work_1,rot_y_56,value_110;
+    struct { struct { unsigned x,z; } v; } position_fixed;
+} STAGE_WORK;
+typedef struct {
+    int frame_10;
+    STAGE_WORK *child_24,*child_28,*child_2C,*child_30,*child_34,*child_38;
+} STAGE_ROOM_WORK;
+static int fades, cameras;
+static void Fade_start(int n){assert(n==11); ++fades;}
+static void func_801002B8(int n){cameras=cameras*10+n+1;}
+''' + ''.join(stage_body('15','r3_st15',f) for f in scenes) + '''
+int main(void){
+    void (*steps[])(STAGE_ROOM_WORK *)={''' + ','.join(scenes) + '''};
+    for(int mask=0;mask<64;mask++){
+        STAGE_WORK actors[6]={0}, *p[6];
+        for(int i=0;i<6;i++) p[i]=(mask&(1<<i))?0:&actors[i];
+        STAGE_ROOM_WORK room={0,p[0],p[1],p[2],p[3],p[4],p[5]};
+        fades=cameras=0;
+        for(unsigned i=0;i<sizeof steps/sizeof steps[0];i++)
+            for(room.frame_10=0;room.frame_10<=0x352;room.frame_10++) steps[i](&room);
+        assert(fades==1 && cameras==21212);
+        assert(actors[0].routine_1==(p[0]?8:0));
+        assert(actors[1].routine_1==(p[1]?2:0));
+        assert(actors[3].value_110==(p[3]?9:0));
+    }
+}
+''')
+    print('PASS ST15 ending camera, actors and fade with all 64 missing-actor combinations')
+
+    scene=(args.build/'obj_decomp/scene.o.i').read_text()
+    begin=scene.index('void func_8001E550(void)\n{')
+    run('''
+typedef struct { int vx,vy,vz; } VECTOR;
+typedef struct { VECTOR pos_l; } MODEL_WORK;
+typedef struct {
+    unsigned char follow_03,obj_09,mode_08;
+    VECTOR pos_10,ofs_A0,ofs_B0,ang_40,tgt_70;
+} SCENE_CAM_WORK;
+static SCENE_CAM_WORK Sce_camera_work;
+static struct { void *obj_24[16]; } Scene_work;
+static VECTOR view;
+static int angles, targets;
+static void func_80038324(VECTOR *p,int z,int x,int y){view=*p; angles++;}
+static void func_800384A4(VECTOR *p,VECTOR *t){view=*p; targets++;}
+''' + scene[begin:scene.index('\n}',begin)+2] + '''
+int main(void){
+    SCENE_CAM_WORK *cp=&Sce_camera_work;
+    MODEL_WORK actor={{7<<16,8<<16,9<<16}};
+    cp->pos_10=(VECTOR){1<<16,2<<16,3<<16};
+    cp->ofs_B0=(VECTOR){3<<16,3<<16,3<<16};
+    cp->follow_03=1;
+    for(int i=0;i<256;i++){
+        cp->obj_09=i;
+        cp->mode_08=i&1;
+        func_8001E550();
+        assert(view.vx==1 && view.vy==2 && view.vz==3);
+    }
+    assert(angles==128 && targets==128);
+    cp->obj_09=15;
+    Scene_work.obj_24[15]=&actor;
+    func_8001E550();
+    assert(view.vx==10 && view.vy==11 && view.vz==12);
+    Scene_work.obj_24[15]=0;
+    func_8001E550();
+    assert(view.vx==10 && view.vy==11 && view.vz==12 && targets==130);
+}
+''')
+    print('PASS cutscene camera across all 256 target indices, late spawn and removal')
+
+run('''
+static int16_t g_clip_x, g_clip_y, g_clip_w, g_clip_h;
+''' + section(gpu,'static void set_clip_corner','static inline uint32_t min_ot_words') + '''
+int main(void) {
+    int r=320,b=240;
+    set_clip_corner(0xe3000000u | 32 | (276<<10),0,256,0,&r,&b);
+    assert(g_clip_x==32 && g_clip_y==20 && g_clip_w==288 && g_clip_h==220);
+    set_clip_corner(0xe4000000u | 31 | (265<<10),0,256,0,&r,&b);
+    assert(!g_clip_w && !g_clip_h);
+    set_clip_corner(0xe3000000u | 984 | (256<<10),0,256,1,&r,&b);
+    assert(g_clip_x==-40 && g_clip_w==72 && g_clip_h==10);
+    set_clip_corner(0xe4000000u | 359 | (495<<10),0,256,1,&r,&b);
+    assert(g_clip_w==400 && g_clip_h==240);
+}
+''')
+print('PASS separate draw-area commands, empty bounds, negative widescreen origin and page offset')
+
+if args.build:
+    run('''
+typedef unsigned char uint8;
+typedef struct {
+    int be_flag,routine_1,routine_2;
+    struct { struct {int x,y,z,pad;} v; } position_fixed,scale;
+    struct { struct {int work_1;} b; } u_C;
+} STAGE_OBJ;
+typedef struct {
+    int frame_10;
+    STAGE_OBJ *child_24,*child_28,*child_2C,*child_30,*child_34;
+} STAGE_ROOM;
+static struct { int flags_0; } D_800BBA90[1];
+static int D_800BBB00,D_8010A5F0,D_8010A5EC,D_8010A5E8,D_800BBAC8,D_8010A5E4,D_8010A5F4;
+static int D_800BBAD0,D_800BBA98,D_800BBAB0,D_800BBC18,D_800BBCC0,room;
+static STAGE_OBJ *D_8010A5D4;
+static void func_801002C8(int n) {room=n;}
+static void Obj_work_flag_change(int a,int b) {assert(a==64 && b==128);}
+''' + stage_body('02','r3_st02','func_80100450') + stage_body('02','r3_st02','func_80100728') + '''
+int main(void){
+    for(int mask=0;mask<64;mask++){
+        STAGE_OBJ actors[6]={0}, *a[6];
+        for(int i=0;i<6;i++) a[i]=(mask&(1<<i))?0:&actors[i];
+        STAGE_ROOM w={0,a[0],a[1],a[2],a[3],a[4]};
+        D_8010A5D4=a[5];
+        actors[5].u_C.b.work_1=1;
+        room=0;
+        for(;w.frame_10<=0x15D;w.frame_10++) func_80100450(&w);
+        assert(!D_8010A5E4 && actors[5].u_C.b.work_1==(!a[5]));
+        assert(actors[3].scale.v.pad==(a[3]?0x1884:0));
+        w.frame_10=0;
+        func_80100728(&w);
+        assert(room==1 && D_800BBAB0==-80);
+        for(int i=0;i<5;i++) assert(actors[i].be_flag==((i!=3 && a[i])?2:0));
+    }
+}
+''')
+    print('PASS Kattelox exterior and cockpit switch for all 64 actor and effect combinations')

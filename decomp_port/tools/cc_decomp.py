@@ -74,6 +74,143 @@ RE_INTERP60_HOOK = re.compile(r'\bfunc_8005DCB4\s*\(\s*\)\s*;\s*Map_draw\s*\(\s*
 RE_INTERP60_CAM  = re.compile(r'\bD_80098678\s*=\s*\*pos\s*;')
 
 
+def guard_gate_effects(text):
+    # Each effect belongs to one timed phase. Keep fade, camera and player
+    # changes running even when there isn't a free slot for a visual effect.
+    begin = text.index('void func_8010282C(ST1A_ROOM_FX *wp, uint8 variant)\n{')
+    end = text.index('void func_8010358C(STAGE_ROOM *wp)\n{', begin)
+    body = text[begin:end]
+    def edit(old, new, count=1):
+        nonlocal body
+        if body.count(old) != count:
+            raise ValueError('Unexpected gate effect layout: ' + old)
+        body = body.replace(old, new)
+
+    # Keep failed allocations from retaining a previous occupant.
+    edit('        wp->fx_A0 = ep;\n', '')
+    edit('ep = (STAGE_FX *)func_80031618();',
+         'ep = (STAGE_FX *)func_80031618(); wp->fx_A0 = ep;')
+    edit('Scene_obj_ent_open(&D_8012F7A4);',
+         'wp->child_24 = Scene_obj_ent_open(&D_8012F7A4);')
+    for obj, field, count in [('child','routine_1 = 0',4), ('other','routine_1++',3),
+                              ('wp->child_24','routine_1 = 0',3), ('wp->child_24','routine_1++',1),
+                              ('wp->child_24','be_flag &= ~0x02',1), ('wp->child_24','be_flag |= 0x02',1),
+                              ('wp->child_24','position.y = -0x15',1)]:
+        stmt = obj + '->' + field + ';'
+        edit(stmt, 'if (' + obj + ') ' + stmt, count)
+
+    # Scene_obj_ent_open only updates Scene_work on success. Record its
+    # result (including NULL) instead of keeping a previous phase's slot.
+    for key in ('B8', 'E0', 'F4'):
+        call = 'obj = Scene_obj_ent_open(&D_8012F7' + key + ');'
+        edit(call, call + ' wp->child_28 = obj;')
+    edit('obj->rotation.z = 0x140;', 'if (obj) obj->rotation.z = 0x140;')
+    for angle in ('0x80', '0x800'):
+        stmt = 'wp->child_28->rotation.y = ' + angle + ';'
+        edit(stmt, 'if (wp->child_28) ' + stmt)
+    edit('obj = Scene_obj_ent_open(&D_8012F7CC);',
+         'obj = wp->child_28 ? Scene_obj_ent_open(&D_8012F7CC) : 0; '
+         'wp->child_2C = obj;')
+    for stmt in ('obj->u_C.b.work_0 = wp->child_28->work_id;',
+                 'obj->routine_1 = 1;', 'obj->routine_1 = 2;'):
+        edit(stmt, 'if (obj) ' + stmt)
+    edit('obj->value_48.value = 0;', 'if (obj) obj->value_48.value = 0;', 3)
+    for field, amount in [('2C','0x10'), ('28','0x30'), ('28','8')]:
+        stmt = 'wp->child_' + field + '->value_48.value += ' + amount + ';'
+        edit(stmt, 'if (wp->child_' + field + ') ' + stmt)
+    for i in range(7):
+        call = 'Scene_obj_ent_open(&D_8012F808[%d]);' % i
+        edit(call, 'wp->child[%d] = ' % (i+1) + call)
+    edit('slot->routine_1 = 3;', 'if (slot) slot->routine_1 = 3;')
+    body, n = re.subn(r'func_800(31824|31988|31A4C)\(wp->(fx_A0|child_\w+)\);',
+                      r'if (wp->\2) { \g<0> wp->\2 = 0; }', body)
+    if n != 15:
+        raise ValueError('Unexpected gate effect cleanup count')
+    return text[:begin] + body + text[end:]
+
+
+def guard_stage_spawns(name, text):
+    if name == 'r3_st02.c':
+        # Flight shots share five actors and an optional effect. Missing
+        # actors must not stop the camera, timers, fade or landing transition.
+        start = text.index('void func_80100450(STAGE_ROOM *wp)\n{')
+        end = text.index('void func_80101B2C(STAGE_ROOM *wp)\n{', start)
+        actor = r'child|other|temp_[a-z0-9_]+|var_a1|D_8010A5D4|wp->child_\w+'
+        body, writes = re.subn(
+            r'^( +)((?:\*\(sint8 \*\)&)?(' + actor + r')->[^;\n]+;)$',
+            r'\1if (\3) \2', text[start:end], flags=re.M)
+        body, calls = re.subn(r'func_80105(?:724|884)\(wp->child_30, [^;]+;',
+                              r'if (wp->child_30) \g<0>', body)
+        init = 'fx = (STAGE_FX *)func_80031618();'
+        save = '        D_8010A5D4 = (STAGE_OBJ *)fx;\n'
+        setup = text[end:text.index('void func_80101C80(STAGE_ROOM *wp)\n{', end)]
+        if (writes, calls, setup.count(init), setup.count(save)) != (150, 11, 1, 1):
+            raise ValueError('Unexpected flight actor layout')
+        tail = text[end + len(setup):]
+        setup = setup.replace(save, '').replace(init, init + ' D_8010A5D4 = (STAGE_OBJ *)fx;')
+        return text[:start] + body + setup + tail
+    if name == 'r3_st15.c':
+        # The ending alternates two sets of actors. Preserve camera changes
+        # and the final fade if any individual actor could not be spawned.
+        begin = text.index('void func_8010031C(STAGE_ROOM_WORK *wp)\n{')
+        end = text.index('void func_801008BC(STAGE_ROOM_WORK *wp)\n{', begin)
+        body, n = re.subn(r'^( +)((child|object|other)->[^;\n]+;)$',
+                          r'\1if (\3) \2', text[begin:end], flags=re.M)
+        if n != 63:
+            raise ValueError('Unexpected ST15 ending actor layout')
+        return text[:begin] + body + text[end:]
+    if name == 'r3_st1a_CBC.c':
+        return guard_gate_effects(text)
+    if name == 'r3_st00.c':
+        # The event pool is shared. Skip only the missing optional event.
+        text, n = re.subn(r'ev = Open_EVE_WORK\(\);\n(        ev->be_flag = [^;]+;\n(?:        ev->\w+ = [^;]+;\n){4})',
+                          r'ev = Open_EVE_WORK(); if (ev) {\n\1        }\n', text)
+        if n != 3:
+            raise ValueError('Unexpected tutorial event layout')
+        start = text.index('void func_80100A94(STAGE_ROOM *wp)\n{')
+        end = text.index('\n}', start)
+        body, n = re.subn(r'(wp->child_(?:24|40|44|48))->routine_[12] = [019];',
+                          r'if (\1) \g<0>', text[start:end])
+        if n != 8:
+            raise ValueError('Unexpected tutorial actor layout')
+        text = text[:start] + body + text[end:]
+    if name == 'r3_st0c.c':
+        # Remain at step zero while the required owner is unavailable.
+        call = 'owner = (ST0C_VIEW *)Open_SHL_WORK();'
+        if text.count(call) != 1:
+            raise ValueError('Unexpected stage 0C owner')
+        text = text.replace(call, call + ' if (!owner) return;')
+    counts = {'r3_st03.c':1, 'r3_st03_48E0.c':1, 'r3_st04_A248.c':1,
+              'r3_st08_1FA4.c':1, 'r3_st0b_1234.c':1, 'r3_st0c.c':1,
+              'r3_st10.c':1, 'r3_st10_A28.c':2}
+    if name in counts:
+        # Stage 04 uses this actor again on the very next tick. Retry the
+        # initial state instead of advancing to the actor-dependent state.
+        guard = r'if (!\1) return; ' if name == 'r3_st04_A248.c' else r'if (\1) '
+        text, n = re.subn(r'(obj|slot) = (Scene_obj_ent_open\([^;]+;\s*)(\1->flags &= ~0x20;)',
+                          r'\1 = \2' + guard + r'\3', text)
+        if n != counts[name]:
+            raise ValueError('Unexpected actor flag writes in ' + name)
+    return text
+
+
+def guard_ending_actor(text):
+    # The post-Juno sequence can run without the actor in room slot 0x38.
+    # Skip only that actor's updates, leaving scene timing and fades intact.
+    edits = [
+        ("child = wp->child_38;\n        child->be_flag &= ~0x02;",
+         "child = wp->child_38;\n        if (child) child->be_flag &= ~0x02;"),
+        ("child = wp->child_38;\n        child->routine_1 = 1;\n        child->routine_2 = 0;",
+         "child = wp->child_38;\n        if (child) { child->routine_1 = 1; child->routine_2 = 0; }"),
+        ("func_80031824(wp->child_38);", "if (wp->child_38) func_80031824(wp->child_38);"),
+    ]
+    for old, new in edits:
+        if text.count(old) != 1:
+            raise ValueError("Unexpected post-Juno actor layout")
+        text = text.replace(old, new)
+    return text
+
+
 def guard_city_hall_scene(text):
     # Skipping the victory scene can bypass creation of some room actors.
     # Preserve the fade, flag, event and input handoff even with absent actors.
@@ -294,13 +431,72 @@ def main():
         sys.exit(pp.returncode)
 
     # Step 2: rewrite PS1 literal casts
-    rewritten = rewrite_psx_literals(pp.stdout)
+    rewritten = guard_stage_spawns(os.path.basename(args.src), rewrite_psx_literals(pp.stdout))
+    if os.path.basename(args.src) in ("r3_st09_5658.c", "r3_st1d_7788.c"):
+        # Only slots [0, i) were allocated when the next effect failed.
+        cleanup = "while (i == 0)\n                {\n                    i--;\n                    func_80031988(((STAGE_OBJ **)&ext->effect_50)[i]);"
+        if rewritten.count(cleanup) != 1:
+            raise ValueError("Unexpected effect allocation cleanup")
+        rewritten = rewritten.replace(cleanup, cleanup.replace("i == 0", "i > 0"))
+    if os.path.basename(args.src) == "scene.c":
+        # Allocation failure leaves the previous scene slot unchanged. Never
+        # register that stale slot for cleanup or dereference a failed spawn.
+        edits = [
+            # Keep the current camera position until its target is present.
+            # Still submit the view and update its aim on every frame.
+            ("obj = Scene_work.obj_24[cp->obj_09];",
+             "obj = cp->obj_09 < sizeof(Scene_work.obj_24)/sizeof(Scene_work.obj_24[0]) "
+             "? Scene_work.obj_24[cp->obj_09] : 0; if (obj) {"),
+            ("cp->pos_10.vz = obj->pos_l.vz + cp->ofs_B0.vz;",
+             "cp->pos_10.vz = obj->pos_l.vz + cp->ofs_B0.vz; }"),
+            ("index = list->ents[n].index_00;",
+             "if ((unsigned)n >= (unsigned)list->count) return; index = list->ents[n].index_00;"),
+            ("saved = Scene_work.obj_24[ent->index_00];",
+             "if ((unsigned)ent->index_00 >= 16) return 0; saved = Scene_work.obj_24[ent->index_00];"),
+            ("mp = scene_obj_open(ent->index_00,",
+             "if ((unsigned)ent->index_00 >= 16) return 0; mp = scene_obj_open(ent->index_00,"),
+            ("Scene_obj_ent_open(&list->ents[i]);",
+             "if (!Scene_obj_ent_open(&list->ents[i])) continue;"),
+            ("Scene_obj_ent_open(&list->ents[n]);",
+             "if (!Scene_obj_ent_open(&list->ents[n])) return;"),
+            ("obj = Scene_obj_ent_open(ent);\n    obj->flags &= ~0x20;",
+             "obj = Scene_obj_ent_open(ent);\n    if (obj) obj->flags &= ~0x20;"),
+        ]
+        for old, new in edits:
+            if rewritten.count(old) != 1:
+                raise ValueError("Unexpected scene spawn layout")
+            rewritten = rewritten.replace(old, new)
+    if os.path.basename(args.src) == "stcom36.c":
+        # Shared room spawner in stages 03-05. Match scene.c's actual return
+        # type. A failed allocation leaves Scene_work's previous slot intact.
+        edits = [
+            ("void Scene_obj_ent_open(STCOM36_SPAWN *entry);",
+             "void *Scene_obj_ent_open(STCOM36_SPAWN *entry);"),
+            ("Scene_obj_ent_open(&r->list[i]);",
+             "if ((unsigned)index >= 32) continue; "
+             "if (!Scene_obj_ent_open(&r->list[i])) { "
+             "if (!(stcom36_D_0000 & (0x80000000u >> index))) stcom36_E2_0000[index] = 0; "
+             "continue; }"),
+        ]
+        for old, new in edits:
+            if rewritten.count(old) != 1:
+                raise ValueError("Unexpected shared room object layout")
+            rewritten = rewritten.replace(old, new)
+    if os.path.basename(args.src) == "sound.c":
+        # The flight can leave a stage with no music list. Treat this like
+        # a changed track so the normal fade and destination setup still run.
+        check = "if (list[Game_work.area_no] != id)"
+        if rewritten.count(check) != 1:
+            raise ValueError("Unexpected Sound_stage_check layout")
+        rewritten = rewritten.replace(check, "if (!list || list[Game_work.area_no] != id)")
     if os.path.basename(args.src) == "code_8001F828.c":
         rewritten = guard_map_tiles(rewritten)
     if os.path.basename(args.src) == "r3_st06_194D8.c":
         rewritten = guard_city_hall_partner(rewritten)
     if os.path.basename(args.src) == "r3_st06_5D20.c":
         rewritten = guard_city_hall_scene(rewritten)
+    if os.path.basename(args.src) == "r3_st1b_E5C.c":
+        rewritten = guard_ending_actor(rewritten)
     i_path = args.out + ".i"
     with open(i_path, "w") as f:
         f.write(rewritten)
