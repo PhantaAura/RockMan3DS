@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mega Man Legends 2 — RockManDash2 for 3DS</title>
+  <link rel="shortcut icon" href="favicon.ico?v=2" />
+  <link rel="icon" type="image/x-icon" href="favicon.ico?v=2" />
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png?v=2" />
+  <link rel="icon" type="image/png" sizes="64x64" href="favicon.png?v=2" />
+  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=2" />
+  <link rel="stylesheet" href="style.css?v=14" />
+</head>
+<body>
+
+<nav><div class="row">
+<a class="brand" href="./"><i></i>RockMan<b>3DS</b></a>
+<a href="#install">Install</a><a href="#controls">Controls</a><a href="#credits">Credits</a>
+<a class="git" href="https://github.com/PhantaAura/RockMan3DS/releases/tag/dash2-preview-1">GitHub ↗</a>
+<div class="games" role="group" aria-label="Game selector">
+<a href="./">Mega Man Legends</a>
+<a href="legends2.html" aria-current="page">Mega Man Legends 2</a>
+</div></div></nav>
+<main class="dash">
+<header><div class="row intro">
+<div class="lead">
+<div class="tag">Nintendo 3DS &nbsp; / &nbsp; <a href="https://github.com/PhantaAura/RockMan3DS/releases/tag/dash2-preview-1">Preview 1 · December 30, 2026</a></div>
+<h1>Mega Man<br><span>Legends 2</span></h1>
+<p>Join Roll on the hunt for the Mother Lode. Play the PS1 adventure on Old and New 3DS with widescreen, touch controls and a map on the lower screen.</p>
+<a class="btn gold" id="cia" href="https://github.com/PhantaAura/RockMan3DS/releases/download/dash2-preview-1/RockManDash2.cia">Download CIA</a>
+<a class="btn" href="https://github.com/PhantaAura/RockMan3DS/releases/download/dash2-preview-1/RockManDash2.3dsx">Download 3DSX</a>
+<p class="guide"><a href="#install">Set up your PS1 disc files ↓</a></p>
+</div>
+<aside><div class="tag">FBI &nbsp; / &nbsp; Remote install</div><div id="dashQR" class="qr"></div>
+<small>Scan to install the CIA. Game files are separate.</small></aside>
+</div></header>
+<section id="install">
+<h2>Install RockManDash2</h2>
+<p>Use your own US (SLUS-01140) or Japanese (SLPS-02711) PS1 disc. Legends 2 reads the files directly from your SD card.</p>
+<div class="cards">
+<article><h3><b>01</b> Copy your disc</h3>
+<p>Create <code>3ds/RockManDash2/</code> on the SD card. Copy the CUE and all its BIN tracks into that folder. Keep their original filenames.</p>
+<small>A 2048-byte ISO lacks XA voices. For voiced scenes, use CUE and BIN.</small></article>
+<article><h3><b>02</b> Choose a launcher</h3>
+<p>For the HOME Menu, install the CIA with FBI. To scan the QR code, open Remote Install → Scan QR Code.</p>
+<p>For Homebrew Launcher, put <code>RockManDash2.3dsx</code> alongside the CUE in <code>3ds/RockManDash2/</code>.</p></article>
+<article><h3><b>03</b> Enable sound</h3>
+<p>Check for <code>3ds/dspfirm.cdc</code>. If it’s missing, open Rosalina with L + Down + Select and choose Miscellaneous options → Dump DSP firmware.</p>
+<small>Already set up for Legends 1? You can use the same DSP file.</small></article>
+</div>
+<details open><summary>Moving from an earlier Elysium build?</summary>
+<p>Back up <code>3ds/RockMan3DS2/</code> before changing anything. If you used that folder only for Elysium, rename it to <code>3ds/RockManDash2/</code>. If you also use OpenDash, keep the old folder and copy only your disc files and Elysium saves into the new one. Keep saves in the <code>saves/</code> subfolder. Never overwrite an existing save.</p>
+<p>Legends 1 stays in <code>3ds/RockMan3DS/</code>. This preview has limited gameplay testing. Back up saves before trying it.</p></details>
+</section>
+<section id="controls"><h2>Controls</h2>
+<p>Move with the Circle Pad. Drag on the Status screen to turn, hold to lock on or double-tap to look around. With the default layout, hold R to lock on during play on Old 3DS, or ZR on New 3DS.</p>
+</section>
+<section id="credits"><h2>Credits &amp; source</h2>
+<p>PhantaAura’s 3DS port is based on <a href="https://github.com/BlackhawkGT/Elysium">Elysium by BlackhawkGT and contributors</a>. Mega Man Legends 2 belongs to Capcom. This unofficial preview includes no disc image.</p>
+<a href="https://github.com/PhantaAura/RockMan3DS/releases/download/dash2-preview-1/RockManDash2-source.zip">Download the GPL-3.0 source</a> · <a href="https://github.com/PhantaAura/RockMan3DS/issues">Report a problem</a>
+</section>
+</main>
+<script src="qr.js?v=6"></script>
+<script>RockManQR.mount(document.querySelector('#dashQR'), document.querySelector('#cia').href, 'RockManDash2 Preview 1 CIA');</script>
+</body></html>
