@@ -6,25 +6,25 @@
     "url": "https://phantaaura.github.io/RockMan3DS/unistore/rockman3ds.unistore",
     "file": "rockman3ds.unistore",
     "version": 3,
-    "revision": 15
+    "revision": 16
   },
   "storeContent": [
     {
       "info": {
         "title": "RockMan3DS (HOME Menu .CIA)",
         "author": "PhantaAura / rickdgray",
-        "version": "v1.5.3",
+        "version": "v1.5.4",
         "category": ["Games", "Ports"],
         "console": ["3DS"],
         "description": "Native ARM32 3DS port of Mega Man Legends (PS1 USA SLUS-00603). N3DS 804MHz+L2 & O3DS support, 400x240 widescreen, real Stereo 3D, 3D Flutter HOME banner, KH-style touch-swipe free-orbit camera, async 24-ch ndsp audio, Settings/Controls UI, Gyro aim, Data Anywhere, and Mod Loader. Requires your own disc files in sdmc:/3ds/RockMan3DS/.",
         "license": "MIT",
         "icon_index": -1,
-        "releasenotes": "v1.5.3 (rev 15) - Guards Kattelox and late-game scenes, fixes palette and clipping issues, and restores secure update checks. Back up your saves before installing."
+        "releasenotes": "v1.5.4 (rev 16) - Eliminates double-VSync stall and optimizes Old 3DS GTE, OT walk, texture cache and PICA200 rendering for locked 30 FPS. Back up your saves before installing."
       },
       "Install RockMan3DS.cia": [
         {
           "type": "downloadFile",
-          "file": "https://github.com/PhantaAura/RockMan3DS/releases/download/v1.5.3/RockMan3DS-v1.5.3-r15.cia",
+          "file": "https://github.com/PhantaAura/RockMan3DS/releases/download/v1.5.4/RockMan3DS-v1.5.4-r16.cia",
           "output": "sdmc:/cias/RockMan3DS.cia",
           "message": "Downloading RockMan3DS.cia..."
         },
@@ -46,7 +46,7 @@
         },
         {
           "type": "downloadFile",
-          "file": "https://github.com/PhantaAura/RockMan3DS/releases/download/v1.5.3/RockMan3DS-v1.5.3-r15.3dsx",
+          "file": "https://github.com/PhantaAura/RockMan3DS/releases/download/v1.5.4/RockMan3DS-v1.5.4-r16.3dsx",
           "output": "sdmc:/3ds/RockMan3DS/RockMan3DS.3dsx",
           "message": "Downloading RockMan3DS.3dsx..."
         }

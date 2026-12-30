@@ -1,4 +1,4 @@
-RockMan3DS v1.5.3 15
-1950656 c9ca1fd52980ea91917210af6e63efe9bd9a719fae3ec084dba96d3362276db9
-2868180 28d9108f10b1f642fddd9a43295db66593995375544427f6792398264dca9464
-Guards Kattelox and late-game scenes, fixes palette and clipping issues, and restores secure update checks.
+RockMan3DS v1.5.4 16
+2085824 d79c90f2ecf3ac78184cfc26a2512ee9cf2cec2453d598a2cebc94b9e5c60872
+3059868 1c40c2b9cc578b3382a952dbbdfcbb5af12e27fc0ace5c0ca3a39e8746334d0f
+Eliminates double-VSync stall and optimizes Old 3DS GTE, OT walk, texture cache and PICA200 rendering for locked 30 FPS.

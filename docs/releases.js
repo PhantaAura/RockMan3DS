@@ -3,6 +3,16 @@
   "use strict";
   const builds = [
   {
+    "tag": "v1.5.4",
+    "revision": 16,
+    "built": "2026-12-30",
+    "notes": "Eliminates double-VSync stall and optimizes Old 3DS GTE, OT walk, texture cache and PICA200 rendering for locked 30 FPS.",
+    "sha256": {
+      "cia": "d79c90f2ecf3ac78184cfc26a2512ee9cf2cec2453d598a2cebc94b9e5c60872",
+      "3dsx": "1c40c2b9cc578b3382a952dbbdfcbb5af12e27fc0ace5c0ca3a39e8746334d0f"
+    }
+  },
+  {
     "tag": "v1.5.3",
     "revision": 15,
     "built": "2026-12-29",
