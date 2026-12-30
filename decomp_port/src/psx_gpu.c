@@ -29,14 +29,15 @@ static inline int is_valid_ot_ptr(uintptr_t p) {
 
 #define DISPLAY_TRANSFER_FLAGS \
     (GX_TRANSFER_FLIP_VERT(0) | GX_TRANSFER_OUT_TILED(0) | GX_TRANSFER_RAW_COPY(0) | \
-     GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB8) | \
+     GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGB8) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB8) | \
      GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO))
 
 #define MAX_PSX_VERTS   32768
 #define MAX_PSX_BATCHES 4096
 #define TEX_NORMAL_SLOTS 96
 #define TEX_CACHE_SLOTS 128 /* signed byte hash hints: 0..127, -1 is empty */
-#define TEX_HASH_SIZE   256
+#define TEX_HASH_SIZE   1024
+#define TEX_HASH_MASK   (TEX_HASH_SIZE - 1)
 
 typedef struct {
     float x, y;
@@ -60,12 +61,16 @@ typedef struct {
     uint32_t key;        /* (tpage_base << 16) | clut */
     uint32_t page_gen;
     uint32_t clut_gen;
+    uint32_t vram_gen;   /* Global VRAM generation when last verified clean */
     uint32_t dirty_ymask; /* Accumulated 8px tile-row dirty mask for partial O3DS VRAM decode */
     uint32_t window;
     uint32_t last_frame;
     uint8_t inited;
     uint8_t compact;
     uint8_t valid;
+    uint8_t has_opaque;  /* Any alpha==0xFF texel in CLUT/page (for 1-pass semi skip) */
+    uint8_t has_stp;     /* Any alpha==0x80 STP texel in CLUT/page (for 1-pass semi skip) */
+    uint8_t cur_filter;  /* 0=nearest, 1=linear, 2=unset */
     C3D_Tex tex;
 } TexCacheEntry;
 
@@ -74,7 +79,17 @@ static uint16_t g_vram[512][1024];
 /* Fine-grained dirty tracking: 32 halfword pages + per-16px CLUT blocks (512 x 64) */
 static uint32_t g_page_gen[2][16];
 static uint32_t g_clut_gen[512][64];
+static uint32_t g_vram_gen = 1;
 static int8_t   g_tex_hash[TEX_HASH_SIZE];
+static uint32_t g_last_tex_key = 0xFFFFFFFFu;
+static uint32_t g_last_tex_win = 0xFFFFFFFFu;
+static uint32_t g_last_tex_vram_gen = 0;
+static int      g_last_tex_slot = -1;
+
+/* Precomputed OT stereo depth LUT (eliminates 4096 vdiv.f32 per frame) and UV LUTs */
+static float g_ot_depth_lut[4096];
+static float g_uv_lut[257];
+static float g_v_lut[257];
 
 static u64 g_last_vblank_tick = 0;
 static u64 g_fps_window_tick = 0;
@@ -118,8 +133,34 @@ static shaderProgram_s g_shader_prog;
 static int g_u_proj = -1;
 static int g_u_eye  = -1;
 static C3D_Mtx g_proj_mtx;
+static PsxVert *g_vbo_buf[2] = { NULL, NULL };
+static uint32_t g_vbo_cap[2] = { MAX_PSX_VERTS, MAX_PSX_VERTS };
+static int g_vbo_idx = 0;
 static PsxVert *g_vbo = NULL;
 static uint32_t g_vert_capacity = MAX_PSX_VERTS;
+static bool g_frame_began = false;
+
+/* Lightweight per-phase profiling accumulators (reported in FRAME log) */
+static u64 g_prof_last_end_tick = 0;
+static u64 g_prof_sim_ticks = 0;
+static u64 g_prof_ot_ticks = 0;
+static u64 g_prof_sync_ticks = 0;
+static u64 g_prof_sub_ticks = 0;
+static u64 g_prof_bot_ticks = 0;
+static u64 g_prof_slp_ticks = 0;
+static uint32_t g_prof_frames = 0;
+
+static void ensure_frame_began(void) {
+    if (g_c3d_ready && !g_frame_began) {
+        u64 t0 = svcGetSystemTick();
+        /* Wait ONLY for PICA200 completion (0), NEVER C3D_FRAME_SYNCDRAW:
+         * main.c + psx_vsync_wait_step() already pace VBlank; C3D_FRAME_SYNCDRAW
+         * called an extra gspWaitForVBlank(), stealing 16.67 ms out of every 33.3 ms frame! */
+        C3D_FrameBegin(0);
+        g_prof_sync_ticks += svcGetSystemTick() - t0;
+        g_frame_began = true;
+    }
+}
 static DrawBatch g_initial_batches[MAX_PSX_BATCHES];
 static DrawBatch *g_batches = g_initial_batches;
 static uint32_t g_batch_capacity = MAX_PSX_BATCHES;
@@ -145,6 +186,10 @@ static void init_morton_table(void) {
 
 bool psx_gpu_init_3ds(void) {
     g_vert_capacity = MAX_PSX_VERTS;
+    g_vbo_cap[0] = g_vbo_cap[1] = MAX_PSX_VERTS;
+    g_vbo_idx = 0;
+    g_vram_gen = 1;
+    g_last_tex_slot = -1;
     memset(g_target_valid, 0, sizeof(g_target_valid));
     memset(g_vram, 0, sizeof(g_vram));
     memset(g_page_gen, 0, sizeof(g_page_gen));
@@ -155,6 +200,14 @@ bool psx_gpu_init_3ds(void) {
     g_last_vblank_tick = svcGetSystemTick();
     g_fps_window_tick = g_last_vblank_tick;
     init_morton_table();
+    for (int i = 0; i < 4096; i++) {
+        float norm = 1.0f - 1.0f / (1.0f + (float)i * 0.0025f);
+        g_ot_depth_lut[i] = (norm - 0.25f) * 11.0f;
+    }
+    for (int i = 0; i <= 256; i++) {
+        g_uv_lut[i] = ((float)i + 0.5f) * (1.0f / 256.0f);
+        g_v_lut[i]  = 1.0f - g_uv_lut[i];
+    }
 
     FILE *f = fopen("sdmc:/3ds/RockMan3DS/dump_frames.flag", "rb");
     if (f) { g_dump_enabled = 1; fclose(f); }
@@ -166,9 +219,10 @@ bool psx_gpu_init_3ds(void) {
     }
 
     g_c3d_ready = 1; /* Shutdown also owns partial initialization. */
-    g_top_target = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, (C3D_DEPTHTYPE)-1);
-    g_top_right  = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, (C3D_DEPTHTYPE)-1);
-    g_bot_target = C3D_RenderTargetCreate(240, 320, GPU_RB_RGBA8, (C3D_DEPTHTYPE)-1);
+    /* RGB8 render targets save 25% PICA200 VRAM fillrate & Display Transfer bandwidth (no dst-alpha blend used). */
+    g_top_target = C3D_RenderTargetCreate(240, 400, GPU_RB_RGB8, (C3D_DEPTHTYPE)-1);
+    g_top_right  = C3D_RenderTargetCreate(240, 400, GPU_RB_RGB8, (C3D_DEPTHTYPE)-1);
+    g_bot_target = C3D_RenderTargetCreate(240, 320, GPU_RB_RGB8, (C3D_DEPTHTYPE)-1);
     if (!g_top_target || !g_top_right || !g_bot_target) {
         psx_logf("ERR: C3D_RenderTargetCreate failed (linearFree=%u KB)!", (unsigned)(linearSpaceFree() / 1024u));
         return false;
@@ -187,11 +241,13 @@ bool psx_gpu_init_3ds(void) {
     /* 4:3 (320x240) centered inside 400x240 native 3DS top screen */
     Mtx_OrthoTilt(&g_proj_mtx, -40.0f, 360.0f, 240.0f, 0.0f, -1.0f, 1.0f, true);
 
-    g_vbo = (PsxVert *)linearAlloc(MAX_PSX_VERTS * sizeof(PsxVert));
-    if (!g_vbo) {
-        psx_logf("ERR: linearAlloc VBO failed (linearFree=%u KB)!", (unsigned)(linearSpaceFree() / 1024u));
+    g_vbo_buf[0] = (PsxVert *)linearAlloc(MAX_PSX_VERTS * sizeof(PsxVert));
+    g_vbo_buf[1] = (PsxVert *)linearAlloc(MAX_PSX_VERTS * sizeof(PsxVert));
+    if (!g_vbo_buf[0] || !g_vbo_buf[1]) {
+        psx_logf("ERR: linearAlloc double VBO failed (linearFree=%u KB)!", (unsigned)(linearSpaceFree() / 1024u));
         return false;
     }
+    g_vbo = g_vbo_buf[0];
 
     if (!psx_botui_init(&g_shader_prog, g_u_proj, g_u_eye)) return false;
     psx_logf("citro3d PICA200 GPU initialized (400x240 3D top + 320x240 bot UI, %d tex slots, linearFree=%u KB)",
@@ -211,7 +267,9 @@ void psx_gpu_shutdown_3ds(void) {
             g_tex_cache[i].inited = 0;
         }
     }
-    if (g_vbo) { linearFree(g_vbo); g_vbo = NULL; }
+    if (g_vbo_buf[0]) { linearFree(g_vbo_buf[0]); g_vbo_buf[0] = NULL; }
+    if (g_vbo_buf[1]) { linearFree(g_vbo_buf[1]); g_vbo_buf[1] = NULL; }
+    g_vbo = NULL;
     if (g_vshader_dvlb) {
         shaderProgramFree(&g_shader_prog);
         DVLB_Free(g_vshader_dvlb);
@@ -245,8 +303,10 @@ void psx_vsync_wait_step(void) {
             g_last_vblank_tick = now;
         }
     } else {
+        u64 ts0 = svcGetSystemTick();
         gspWaitForVBlank();
         g_last_vblank_tick = svcGetSystemTick();
+        g_prof_slp_ticks += g_last_vblank_tick - ts0;
     }
     g_vsync_ticks++;
     psx_snd_tick_60hz();
@@ -310,6 +370,8 @@ static void notify_tex_cache_dirty_pages(int r, uint16_t px_mask, uint32_t ymask
 }
 
 static void mark_vram_rect_dirty(int x0, int y0, int w, int h) {
+    g_vram_gen++;
+    g_last_tex_slot = -1;
     int px0 = (x0 & 1023) >> 6;
     int px1 = ((x0 + w - 1) & 1023) >> 6;
     int bx0 = (x0 & 1023) >> 4;
@@ -412,6 +474,8 @@ int LoadImage(RECT *recp, u_long *p) {
         }
     }
     if (changed) {
+        g_vram_gen++;
+        g_last_tex_slot = -1;
         int px0 = (x0 & 1023) >> 6;
         int px1 = ((x0 + w - 1) & 1023) >> 6;
         uint16_t px_mask = 0;
@@ -569,6 +633,33 @@ static inline uint32_t compute_clut_gen(int tp, uint16_t clut) {
     return gen;
 }
 
+static void update_tex_alpha_flags(TexCacheEntry *e, uint16_t tpage, uint16_t clut) {
+    if (e->compact) {
+        e->has_opaque = 1;
+        e->has_stp = 0;
+        return;
+    }
+    int tp = (tpage >> 7) & 3;
+    if (tp == 2) {
+        e->has_opaque = 1;
+        e->has_stp = 1;
+        return;
+    }
+    int cx = (clut & 0x3F) * 16;
+    int cy = (clut >> 6) & 0x1FF;
+    int count = (tp == 0) ? 16 : 256;
+    uint8_t ho = 0, hs = 0;
+    for (int i = 0; i < count; i++) {
+        uint16_t px = g_vram[cy][(cx + i) & 1023];
+        if (px == 0) continue;
+        if (px & 0x8000u) hs = 1;
+        else ho = 1;
+        if (ho && hs) break;
+    }
+    e->has_opaque = ho;
+    e->has_stp = hs;
+}
+
 /* Opaque PS1 primitives test only zero vs nonzero alpha. Keep all five
  * bits per color and the transparency bit. Semi-transparent draws still
  * need RGBA8 to distinguish STP (128) from ordinary opaque texels. */
@@ -598,6 +689,7 @@ static void decode_vram_page_to_c3d(TexCacheEntry *e, uint16_t tpage, uint16_t c
 
     uint32_t *dst = (uint32_t *)e->tex.data;
     int first_ty = 32, last_ty = -1;
+    const uint32_t win = e->window;
     /* 256x256 -> 32x32 tiles of 8x8 pixels; skip unchanged 8-row tile bands when partial update */
     for (int tile_y = 0; tile_y < 32; tile_y++) {
         if (!(tile_row_mask & (1u << tile_y))) continue;
@@ -606,7 +698,8 @@ static void decode_vram_page_to_c3d(TexCacheEntry *e, uint16_t tpage, uint16_t c
         uint32_t tile_y_base = (uint32_t)tile_y * 32u * 64u;
         int y_base = tile_y << 3;
         for (int ly = 0; ly < 8; ly++) {
-            int vy = (ty + window_coord(y_base+ly, e->window >> 5, e->window >> 15)) & 511;
+            int vy = win ? ((ty + window_coord(y_base + ly, win >> 5, win >> 15)) & 511)
+                         : ((ty + y_base + ly) & 511);
             const uint16_t *vrow = g_vram[vy];
             const uint8_t *mrow = g_morton8[ly];
 
@@ -614,16 +707,23 @@ static void decode_vram_page_to_c3d(TexCacheEntry *e, uint16_t tpage, uint16_t c
                 uint16_t *row = (uint16_t *)e->tex.data + tile_y_base;
                 for (int tile_x = 0; tile_x < 32; ++tile_x) {
                     uint16_t *tile = row + tile_x * 64;
-                    int u = window_coord(tile_x * 8, e->window, e->window >> 10);
+                    int u = win ? window_coord(tile_x * 8, win, win >> 10) : (tile_x * 8);
                     if (tp == 0) {
-                        for (int k = 0; k < 2; ++k) {
-                            unsigned w = vrow[(tx + u/4 + k) & 1023];
-                            for (int j = 0; j < 4; ++j)
-                                tile[mrow[4*k+j]] = small_pal[(w >> (4*j)) & 15];
-                        }
+                        int base_hw = tx + (u >> 2);
+                        unsigned w0 = vrow[base_hw & 1023];
+                        unsigned w1 = vrow[(base_hw + 1) & 1023];
+                        tile[mrow[0]] = small_pal[w0 & 15];
+                        tile[mrow[1]] = small_pal[(w0 >> 4) & 15];
+                        tile[mrow[2]] = small_pal[(w0 >> 8) & 15];
+                        tile[mrow[3]] = small_pal[(w0 >> 12) & 15];
+                        tile[mrow[4]] = small_pal[w1 & 15];
+                        tile[mrow[5]] = small_pal[(w1 >> 4) & 15];
+                        tile[mrow[6]] = small_pal[(w1 >> 8) & 15];
+                        tile[mrow[7]] = small_pal[(w1 >> 12) & 15];
                     } else if (tp == 1) {
+                        int base_hw = tx + (u >> 1);
                         for (int k = 0; k < 4; ++k) {
-                            unsigned w = vrow[(tx + u/2 + k) & 1023];
+                            unsigned w = vrow[(base_hw + k) & 1023];
                             tile[mrow[2*k]] = small_pal[w & 255];
                             tile[mrow[2*k+1]] = small_pal[w >> 8];
                         }
@@ -636,7 +736,7 @@ static void decode_vram_page_to_c3d(TexCacheEntry *e, uint16_t tpage, uint16_t c
                 /* 4-bit: 64 halfwords = 256 texels */
                 for (int tile_x = 0; tile_x < 32; tile_x++) {
                     uint32_t *tdst = dst + tile_y_base + (uint32_t)tile_x * 64u;
-                    int base_hw = tx + (window_coord(tile_x*8, e->window, e->window >> 10) / 4);
+                    int base_hw = tx + (win ? (window_coord(tile_x * 8, win, win >> 10) >> 2) : (tile_x * 2));
                     uint16_t w0 = vrow[base_hw & 1023];
                     uint16_t w1 = vrow[(base_hw + 1) & 1023];
                     tdst[mrow[0]] = pal[w0 & 0xF];
@@ -652,7 +752,7 @@ static void decode_vram_page_to_c3d(TexCacheEntry *e, uint16_t tpage, uint16_t c
                 /* 8-bit: 128 halfwords = 256 texels */
                 for (int tile_x = 0; tile_x < 32; tile_x++) {
                     uint32_t *tdst = dst + tile_y_base + (uint32_t)tile_x * 64u;
-                    int base_hw = tx + (window_coord(tile_x*8, e->window, e->window >> 10) / 2);
+                    int base_hw = tx + (win ? (window_coord(tile_x * 8, win, win >> 10) >> 1) : (tile_x * 4));
                     for (int k = 0; k < 4; k++) {
                         uint16_t w = vrow[(base_hw + k) & 1023];
                         tdst[mrow[k * 2 + 0]] = pal[w & 0xFF];
@@ -663,7 +763,7 @@ static void decode_vram_page_to_c3d(TexCacheEntry *e, uint16_t tpage, uint16_t c
                 /* 15-bit direct */
                 for (int tile_x = 0; tile_x < 32; tile_x++) {
                     uint32_t *tdst = dst + tile_y_base + (uint32_t)tile_x * 64u;
-                    int base_hw = tx + (window_coord(tile_x*8, e->window, e->window >> 10) / 1);
+                    int base_hw = tx + (win ? window_coord(tile_x * 8, win, win >> 10) : (tile_x * 8));
                     for (int k = 0; k < 8; k++) {
                         tdst[mrow[k]] = psx555_to_ctr_abgr(vrow[(base_hw + k) & 1023]);
                     }
@@ -682,13 +782,31 @@ static void decode_vram_page_to_c3d(TexCacheEntry *e, uint16_t tpage, uint16_t c
 
 static inline void refresh_tex_if_dirty(TexCacheEntry *e, uint16_t tpage, uint16_t clut, int tp, uint32_t pgen, uint32_t cgen) {
     (void)tp;
-    if (e->page_gen == pgen && e->clut_gen == cgen) return;
+    if (e->page_gen == pgen && e->clut_gen == cgen) {
+        e->vram_gen = g_vram_gen;
+        return;
+    }
     /* Accumulate-per-entry dirty tile-row mask: works across 4-bit, 8-bit, 15-bit AND multi-write frames! */
     uint32_t rmask = (!e->window && e->clut_gen == cgen && e->dirty_ymask != 0u) ? e->dirty_ymask : 0xFFFFFFFFu;
+    ensure_frame_began();
+    update_tex_alpha_flags(e, tpage, clut);
     decode_vram_page_to_c3d(e, tpage, clut, rmask);
     e->page_gen = pgen;
     e->clut_gen = cgen;
+    e->vram_gen = g_vram_gen;
     e->dirty_ymask = 0u;
+}
+
+static inline void tex_hash_insert(uint32_t h0, int slot) {
+    for (int p = 0; p < 8; p++) {
+        uint32_t idx = (h0 + (uint32_t)p) & TEX_HASH_MASK;
+        int cur = g_tex_hash[idx];
+        if (cur < 0 || cur == slot || !g_tex_cache[cur].valid) {
+            g_tex_hash[idx] = (int8_t)slot;
+            return;
+        }
+    }
+    g_tex_hash[h0 & TEX_HASH_MASK] = (int8_t)slot;
 }
 
 /* A batch retains the exact texels seen at its OT position until both eyes finish.
@@ -704,19 +822,51 @@ static int resolve_tex_slot(uint16_t tpage, uint16_t clut, bool semi) {
     uint16_t c_key = (tp == 2) ? 0u : clut;
     uint32_t key = ((uint32_t)tp_key << 16) | (uint32_t)c_key;
 
-    uint32_t pgen = compute_page_gen(tpage);
-    uint32_t cgen = compute_clut_gen(tp, clut);
+    /* 1-entry hot register fast-path (adjacent OT primitives sharing tpage+clut) */
+    if (g_last_tex_slot >= 0 && g_last_tex_key == key && g_last_tex_win == g_window &&
+        g_last_tex_vram_gen == g_vram_gen && (!semi || !g_tex_cache[g_last_tex_slot].compact)) {
+        g_tex_cache[g_last_tex_slot].last_frame = g_pass;
+        return g_last_tex_slot;
+    }
 
-    /* O(1) direct hash fast-path (avoids 64-entry scan on every single triangle!) */
-    uint32_t h = ((key ^ (key >> 8) ^ (key >> 16)) * 2654435761u) >> 24;
-    int hint = g_tex_hash[h];
-    if (hint >= 0) {
+    /* 1024-entry open-addressed hash table: avoids 96-slot scans and skips compute_page/clut_gen when VRAM clean */
+    uint32_t h0 = ((key ^ (key >> 8) ^ (key >> 16) ^ g_window) * 2654435761u) >> 22;
+    uint32_t pgen = 0, cgen = 0;
+    bool gen_computed = false;
+
+    for (int p = 0; p < 8; p++) {
+        int hint = g_tex_hash[(h0 + (uint32_t)p) & TEX_HASH_MASK];
+        if (hint < 0) break;
         TexCacheEntry *he = &g_tex_cache[hint];
-        if ((!semi || !he->compact) && tex_reusable(he, key, pgen, cgen)) {
+        if (!he->valid || he->key != key || he->window != g_window) continue;
+        if (semi && he->compact) continue;
+        if (he->vram_gen == g_vram_gen) {
             he->last_frame = g_pass;
-            refresh_tex_if_dirty(he, tpage, clut, tp, pgen, cgen);
+            g_last_tex_key = key;
+            g_last_tex_win = g_window;
+            g_last_tex_vram_gen = g_vram_gen;
+            g_last_tex_slot = hint;
             return hint;
         }
+        if (!gen_computed) {
+            pgen = compute_page_gen(tpage);
+            cgen = compute_clut_gen(tp, clut);
+            gen_computed = true;
+        }
+        if (he->last_frame != g_pass || (he->page_gen == pgen && he->clut_gen == cgen)) {
+            he->last_frame = g_pass;
+            refresh_tex_if_dirty(he, tpage, clut, tp, pgen, cgen);
+            g_last_tex_key = key;
+            g_last_tex_win = g_window;
+            g_last_tex_vram_gen = g_vram_gen;
+            g_last_tex_slot = hint;
+            return hint;
+        }
+    }
+
+    if (!gen_computed) {
+        pgen = compute_page_gen(tpage);
+        cgen = compute_clut_gen(tp, clut);
     }
 
     int free_idx = -1;
@@ -729,7 +879,11 @@ static int resolve_tex_slot(uint16_t tpage, uint16_t clut, bool semi) {
         if (tex_reusable(e, key, pgen, cgen)) {
             e->last_frame = g_pass;
             refresh_tex_if_dirty(e, tpage, clut, tp, pgen, cgen);
-            g_tex_hash[h] = (int8_t)i;
+            tex_hash_insert(h0, i);
+            g_last_tex_key = key;
+            g_last_tex_win = g_window;
+            g_last_tex_vram_gen = g_vram_gen;
+            g_last_tex_slot = i;
             return i;
         }
         if (!e->valid && free_idx < 0) free_idx = i;
@@ -774,6 +928,7 @@ static int resolve_tex_slot(uint16_t tpage, uint16_t clut, bool semi) {
             if (slot == g_tex_slot_cap) ++g_tex_slot_cap;
             GPU_TEXTURE_FILTER_PARAM flt = g_3ds_smooth_tex ? GPU_LINEAR : GPU_NEAREST;
             C3D_TexSetFilter(&e->tex, flt, flt);
+            e->cur_filter = g_3ds_smooth_tex ? 1 : 0;
             C3D_TexSetWrap(&e->tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
             e->inited = 1;
         }
@@ -782,11 +937,18 @@ static int resolve_tex_slot(uint16_t tpage, uint16_t clut, bool semi) {
     e->key = key;
     e->page_gen = pgen;
     e->clut_gen = cgen;
+    e->vram_gen = g_vram_gen;
     e->dirty_ymask = 0u;
     e->last_frame = g_pass;
     e->valid = 1;
+    ensure_frame_began();
+    update_tex_alpha_flags(e, tpage, clut);
     decode_vram_page_to_c3d(e, tpage, clut, 0xFFFFFFFFu);
-    g_tex_hash[h] = (int8_t)slot;
+    tex_hash_insert(h0, slot);
+    g_last_tex_key = key;
+    g_last_tex_win = g_window;
+    g_last_tex_vram_gen = g_vram_gen;
+    g_last_tex_slot = slot;
     return slot;
 }
 
@@ -924,26 +1086,29 @@ static inline uint32_t min_ot_words_for_cmd(uint8_t cmd) {
     return 1u;
 }
 
-static inline void emit_tri(const PsxVert *a, const PsxVert *b, const PsxVert *c,
-                            int tex_slot, uint8_t raw_tex, uint8_t semi, uint8_t abr, uint8_t nearest) {
-    if (g_cur_verts + 3 > g_vert_capacity && g_vert_capacity < MAX_PSX_VERTS * 4u &&
-        linearSpaceFree() > 2u*g_vert_capacity*sizeof(PsxVert) + 1024u*1024u) {
-        PsxVert *larger = linearAlloc(2u*g_vert_capacity*sizeof(PsxVert));
+static inline bool ensure_vbo_room(uint32_t need) {
+    if (g_cur_verts + need <= g_vert_capacity) return true;
+    if (g_vert_capacity < MAX_PSX_VERTS * 4u &&
+        linearSpaceFree() > 2u * g_vert_capacity * sizeof(PsxVert) + 1024u * 1024u) {
+        PsxVert *larger = (PsxVert *)linearAlloc(2u * g_vert_capacity * sizeof(PsxVert));
         if (larger) {
-            memcpy(larger, g_vbo, g_cur_verts*sizeof(PsxVert));
+            memcpy(larger, g_vbo, g_cur_verts * sizeof(PsxVert));
             linearFree(g_vbo);
             g_vbo = larger;
-            g_vert_capacity *= 2;
+            g_vert_capacity *= 2u;
+            g_vbo_buf[g_vbo_idx] = g_vbo;
+            g_vbo_cap[g_vbo_idx] = g_vert_capacity;
+            return true;
         }
     }
-    if (g_cur_verts + 3 > g_vert_capacity) {
-        if (g_vbo_overflow_warns < 8) {
-            g_vbo_overflow_warns++;
-            psx_logf("WARN: VBO vertex cap reached (%u) at frame %u", (unsigned)g_vert_capacity, (unsigned)g_frame_count);
-        }
-        return;
+    if (g_vbo_overflow_warns < 8) {
+        g_vbo_overflow_warns++;
+        psx_logf("WARN: VBO vertex cap reached (%u) at frame %u", (unsigned)g_vert_capacity, (unsigned)g_frame_count);
     }
+    return false;
+}
 
+static inline DrawBatch *acquire_batch(uint32_t nverts, int tex_slot, uint8_t raw_tex, uint8_t semi, uint8_t abr, uint8_t nearest) {
     if (g_cur_batches > 0) {
         DrawBatch *prev = &g_batches[g_cur_batches - 1];
         if (prev->tex_slot == tex_slot &&
@@ -954,30 +1119,26 @@ static inline void emit_tri(const PsxVert *a, const PsxVert *b, const PsxVert *c
             prev->clip_x == g_clip_x && prev->clip_y == g_clip_y &&
             prev->clip_w == g_clip_w && prev->clip_h == g_clip_h &&
             prev->first_vert + prev->vert_count == g_cur_verts) {
-            g_vbo[g_cur_verts++] = *a;
-            g_vbo[g_cur_verts++] = *b;
-            g_vbo[g_cur_verts++] = *c;
-            prev->vert_count += 3;
-            return;
+            prev->vert_count += nverts;
+            return prev;
         }
     }
-
-    if (g_cur_batches >= g_batch_capacity && g_batch_capacity < 4u*MAX_PSX_BATCHES) {
-        DrawBatch *larger = malloc(2u*g_batch_capacity*sizeof(*larger));
+    if (g_cur_batches >= g_batch_capacity && g_batch_capacity < 4u * MAX_PSX_BATCHES) {
+        DrawBatch *larger = (DrawBatch *)malloc(2u * g_batch_capacity * sizeof(*larger));
         if (larger) {
-            memcpy(larger, g_batches, g_cur_batches*sizeof(*larger));
+            memcpy(larger, g_batches, g_cur_batches * sizeof(*larger));
             if (g_batches != g_initial_batches) free(g_batches);
             g_batches = larger;
-            g_batch_capacity *= 2;
+            g_batch_capacity *= 2u;
         }
     }
     if (g_cur_batches >= g_batch_capacity) {
         if (g_vbo_overflow_warns++ < 8) psx_logf("WARN: batch capacity reached");
-        return;
+        return NULL;
     }
     DrawBatch *nb = &g_batches[g_cur_batches++];
     nb->first_vert = g_cur_verts;
-    nb->vert_count = 3;
+    nb->vert_count = nverts;
     nb->tex_slot = tex_slot;
     nb->raw_tex = raw_tex;
     nb->semi = semi;
@@ -987,9 +1148,32 @@ static inline void emit_tri(const PsxVert *a, const PsxVert *b, const PsxVert *c
     nb->clip_y = g_clip_y;
     nb->clip_w = g_clip_w;
     nb->clip_h = g_clip_h;
-    g_vbo[g_cur_verts++] = *a;
-    g_vbo[g_cur_verts++] = *b;
-    g_vbo[g_cur_verts++] = *c;
+    return nb;
+}
+
+static inline void emit_tri(const PsxVert *a, const PsxVert *b, const PsxVert *c,
+                            int tex_slot, uint8_t raw_tex, uint8_t semi, uint8_t abr, uint8_t nearest) {
+    if (!ensure_vbo_room(3u)) return;
+    if (!acquire_batch(3u, tex_slot, raw_tex, semi, abr, nearest)) return;
+    PsxVert *dst = g_vbo + g_cur_verts;
+    dst[0] = *a;
+    dst[1] = *b;
+    dst[2] = *c;
+    g_cur_verts += 3u;
+}
+
+static inline void emit_quad(const PsxVert *v0, const PsxVert *v1, const PsxVert *v2, const PsxVert *v3,
+                             int tex_slot, uint8_t raw_tex, uint8_t semi, uint8_t abr, uint8_t nearest) {
+    if (!ensure_vbo_room(6u)) return;
+    if (!acquire_batch(6u, tex_slot, raw_tex, semi, abr, nearest)) return;
+    PsxVert *dst = g_vbo + g_cur_verts;
+    dst[0] = *v0;
+    dst[1] = *v1;
+    dst[2] = *v2;
+    dst[3] = *v1;
+    dst[4] = *v3;
+    dst[5] = *v2;
+    g_cur_verts += 6u;
 }
 
 static inline PsxVert make_v(float x, float y, float u, float v, uint8_t r, uint8_t g, uint8_t b) {
@@ -998,6 +1182,20 @@ static inline PsxVert make_v(float x, float y, float u, float v, uint8_t r, uint
     pv.y = y;
     pv.u = u;
     pv.v = 1.0f - v;
+    pv.r = r;
+    pv.g = g;
+    pv.b = b;
+    pv.a = 255;
+    pv.depth = g_cur_stereo_depth;
+    return pv;
+}
+
+static inline PsxVert make_v_tex(float x, float y, uint8_t u8, uint8_t v8, uint8_t r, uint8_t g, uint8_t b) {
+    PsxVert pv;
+    pv.x = x;
+    pv.y = y;
+    pv.u = g_uv_lut[u8];
+    pv.v = g_v_lut[v8];
     pv.r = r;
     pv.g = g;
     pv.b = b;
@@ -1033,20 +1231,31 @@ static void set_opaque_blend(void) {
 }
 
 void DrawOTag(u_long *ot) {
+    u64 t_enter = svcGetSystemTick();
+    if (!g_psx_in_interp_frame && g_prof_last_end_tick != 0) {
+        g_prof_sim_ticks += t_enter - g_prof_last_end_tick;
+    }
+
     uint32_t prims = 0;
     uint32_t guard = 0;
     uintptr_t cur = (uintptr_t)ot & 0x00FFFFFFu;
 
-    /* Wait for PICA200 to finish rendering the previous frame BEFORE mutating g_vbo or
-     * decoding into g_tex_cache[slot].tex.data (eliminates real-3DS CPU/GPU race streaks!). */
-    if (g_c3d_ready) {
-        C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
-    }
+    /* Double-buffer the VBO so the entire OT walk & vertex build overlaps PICA200
+     * rendering the previous frame. C3D_FrameBegin(C3D_FRAME_SYNCDRAW) is deferred
+     * lazily until either a texture upload mutates VRAM or GPU submission begins. */
+    g_vbo_idx ^= 1;
+    g_vbo = g_vbo_buf[g_vbo_idx];
+    g_vert_capacity = g_vbo_cap[g_vbo_idx];
+    g_frame_began = false;
+
+    float slider = g_3ds_stereo_enabled ? osGet3DSliderState() : 0.0f;
+    bool stereo_on = (slider > 0.01f);
 
     g_tex_alloc_blocked = false;
     ++g_pass; /* Distinct even for two submissions in one simulation tick. */
     g_cur_tpage = g_draw_env.tpage;
     g_window = texture_window(&g_draw_env.tw);
+    g_last_tex_slot = -1;
     g_cur_verts = 0;
     g_cur_batches = 0;
     /* Framebuffer-local origin offset (normally (0, 0) since ofs == clip.xy) */
@@ -1086,26 +1295,36 @@ void DrawOTag(u_long *ot) {
         const P_TAG *tag = (const P_TAG *)cur;
         uint32_t len = tag->len;
         uint32_t next = tag->addr;
-        if (len > 0 && (cur + (len + 1u) * 4u > (uintptr_t)__end__)) {
-            psx_logf("ERR: OT prim len=%u overflows RAM at 0x%08X (skipped)", (unsigned)len, (unsigned)cur);
-            cur = next;
-            continue;
-        }
         if (len == 0) {
             g_cur_tpage &= 0x7FFFu; /* Never leak wx<=10 skybox stretch flag across OT buckets */
             if (cur >= ot3d_0 && cur < ot3d_end) {
-                uint32_t ot_z = (uint32_t)(((cur >= ot3d_1) ? (cur - ot3d_1) : (cur - ot3d_0)) >> 2);
-                /* Perspective-calibrated 3DS stereo depth:
-                 * ot_z ~135 (Mega Man) = 0.0px focal plane; near <135 pops out (-1.5..-2.7px);
-                 * mid/far 300..3500 recedes smoothly into screen (+2..+7.5px). */
-                float norm = 1.0f - 1.0f / (1.0f + (float)ot_z * 0.0025f);
-                g_cur_stereo_depth = (norm - 0.25f) * 11.0f;
+                uintptr_t ot_base = (cur >= ot3d_1) ? ot3d_1 : ot3d_0;
+                /* Fast-skip contiguous empty 3D OT buckets (avoids ~3700 empty iterations/frame) */
+                while (next == cur - 4u && next >= ot_base) {
+                    const P_TAG *nt = (const P_TAG *)next;
+                    if (nt->len != 0) break;
+                    cur = next;
+                    next = nt->addr;
+                }
+                if (stereo_on) {
+                    uint32_t ot_z = (uint32_t)((cur - ot_base) >> 2);
+                    g_cur_stereo_depth = g_ot_depth_lut[ot_z & 0xFFFu];
+                } else {
+                    g_cur_stereo_depth = 0.0f;
+                }
             } else if (!((cur >= otpl0_lo && cur < otpl0_hi) || (cur >= otpl1_lo && cur < otpl1_hi))) {
                 /* 2D HUD / menus / dialogue buckets stay locked at screen depth 0.0 */
                 g_cur_stereo_depth = 0.0f;
             }
+            cur = next;
+            continue;
         }
-        if (len > 0) {
+        if (cur + (len + 1u) * 4u > (uintptr_t)__end__) {
+            psx_logf("ERR: OT prim len=%u overflows RAM at 0x%08X (skipped)", (unsigned)len, (unsigned)cur);
+            cur = next;
+            continue;
+        }
+        {
             prims++;
             const uint32_t *words = (const uint32_t *)cur;
             uint8_t cmd = (uint8_t)(words[1] >> 24);
@@ -1120,9 +1339,10 @@ void DrawOTag(u_long *ot) {
 
             if (cmd == 0xE1) {
                 g_cur_tpage = (uint16_t)(words[1] & 0xFFFFu);
-                if (len >= 2 && (words[2] >> 24) == 0xE2) g_window = words[2] & 0xFFFFFu;
+                if (len >= 2 && (words[2] >> 24) == 0xE2) { g_window = words[2] & 0xFFFFFu; g_last_tex_slot = -1; }
             } else if (cmd == 0xE2) {
                 g_window = words[1] & 0xFFFFFu;
+                g_last_tex_slot = -1;
             } else if (cmd == 0x80 && len >= 4) {
                 /* DR_MOVE: VRAM-to-VRAM copy inside OT */
                 RECT r;
@@ -1151,8 +1371,7 @@ void DrawOTag(u_long *ot) {
                 PsxVert v2 = make_v(x0,     y0 + h, 0, 0, t->r0, t->g0, t->b0);
                 PsxVert v3 = make_v(x0 + w, y0 + h, 0, 0, t->r0, t->g0, t->b0);
                 uint8_t abr = (uint8_t)((g_cur_tpage >> 5) & 3);
-                emit_tri(&v0, &v1, &v2, -1, 0, semi, abr, 0);
-                emit_tri(&v1, &v3, &v2, -1, 0, semi, abr, 0);
+                emit_quad(&v0, &v1, &v2, &v3, -1, 0, semi, abr, 0);
             } else if (base == 0x64 || base == 0x74 || base == 0x7C) {
                 const SPRT *s = (const SPRT *)cur;
                 float w = (base == 0x64) ? (float)s->w : (base == 0x74 ? 8.0f : 16.0f);
@@ -1165,17 +1384,14 @@ void DrawOTag(u_long *ot) {
                         x0 = -40.0f + x0 * 1.25f;
                         dw = w * 1.25f;
                     }
-                    float u0 = ((float)s->u0 + 0.02f) / 256.0f, v0_t = ((float)s->v0 + 0.02f) / 256.0f;
-                    float u1 = ((float)s->u0 + w - 0.02f) / 256.0f, v1_t = ((float)s->v0 + h - 0.02f) / 256.0f;
+                    float u0 = ((float)s->u0 + 0.02f) * (1.0f / 256.0f), v0_t = ((float)s->v0 + 0.02f) * (1.0f / 256.0f);
+                    float u1 = ((float)s->u0 + w - 0.02f) * (1.0f / 256.0f), v1_t = ((float)s->v0 + h - 0.02f) * (1.0f / 256.0f);
                     PsxVert p0 = make_v(x0,      y0,     u0, v0_t, s->r0, s->g0, s->b0);
                     PsxVert p1 = make_v(x0 + dw, y0,     u1, v0_t, s->r0, s->g0, s->b0);
                     PsxVert p2 = make_v(x0,      y0 + h, u0, v1_t, s->r0, s->g0, s->b0);
                     PsxVert p3 = make_v(x0 + dw, y0 + h, u1, v1_t, s->r0, s->g0, s->b0);
                     uint8_t abr = (uint8_t)((g_cur_tpage >> 5) & 3);
-                    /* SPRT tiles (skybox/ocean 32x32 grids, fonts, HUD) use GPU_NEAREST to prevent
-                     * adjacent black VRAM texels from bleeding across tile seams on PICA200. */
-                    emit_tri(&p0, &p1, &p2, slot, raw, semi, abr, 1);
-                    emit_tri(&p1, &p3, &p2, slot, raw, semi, abr, 1);
+                    emit_quad(&p0, &p1, &p2, &p3, slot, raw, semi, abr, 1);
                 }
             } else if (base == 0x20) {
                 const POLY_F4 *q = (const POLY_F4 *)cur;
@@ -1195,8 +1411,7 @@ void DrawOTag(u_long *ot) {
                 PsxVert v2 = make_v(x2, q->y2 + oy, 0, 0, q->r0, q->g0, q->b0);
                 PsxVert v3 = make_v(x3, q->y3 + oy, 0, 0, q->r0, q->g0, q->b0);
                 uint8_t abr = (uint8_t)((g_cur_tpage >> 5) & 3);
-                emit_tri(&v0, &v1, &v2, -1, 0, semi, abr, 0);
-                emit_tri(&v1, &v3, &v2, -1, 0, semi, abr, 0);
+                emit_quad(&v0, &v1, &v2, &v3, -1, 0, semi, abr, 0);
             } else if (base == 0x30) {
                 const POLY_G3 *q = (const POLY_G3 *)cur;
                 PsxVert v0 = make_v(q->x0 + ox, q->y0 + oy, 0, 0, q->r0, q->g0, q->b0);
@@ -1215,16 +1430,15 @@ void DrawOTag(u_long *ot) {
                 PsxVert v2 = make_v(x2, q->y2 + oy, 0, 0, q->r2, q->g2, q->b2);
                 PsxVert v3 = make_v(x3, q->y3 + oy, 0, 0, q->r3, q->g3, q->b3);
                 uint8_t abr = (uint8_t)((g_cur_tpage >> 5) & 3);
-                emit_tri(&v0, &v1, &v2, -1, 0, semi, abr, 0);
-                emit_tri(&v1, &v3, &v2, -1, 0, semi, abr, 0);
+                emit_quad(&v0, &v1, &v2, &v3, -1, 0, semi, abr, 0);
             } else if (base == 0x24) {
                 const POLY_FT3 *q = (const POLY_FT3 *)cur;
                 g_cur_tpage = q->tpage;
                 int slot = resolve_tex_slot(q->tpage, q->clut, semi);
                 if (slot >= 0) {
-                    PsxVert v0 = make_v(q->x0 + ox, q->y0 + oy, (q->u0 + 0.5f) / 256.f, (q->v0 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
-                    PsxVert v1 = make_v(q->x1 + ox, q->y1 + oy, (q->u1 + 0.5f) / 256.f, (q->v1 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
-                    PsxVert v2 = make_v(q->x2 + ox, q->y2 + oy, (q->u2 + 0.5f) / 256.f, (q->v2 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
+                    PsxVert v0 = make_v_tex(q->x0 + ox, q->y0 + oy, q->u0, q->v0, q->r0, q->g0, q->b0);
+                    PsxVert v1 = make_v_tex(q->x1 + ox, q->y1 + oy, q->u1, q->v1, q->r0, q->g0, q->b0);
+                    PsxVert v2 = make_v_tex(q->x2 + ox, q->y2 + oy, q->u2, q->v2, q->r0, q->g0, q->b0);
                     emit_tri(&v0, &v1, &v2, slot, raw, semi, (uint8_t)((q->tpage >> 5) & 3), 0);
                 }
             } else if (base == 0x2C) {
@@ -1232,33 +1446,28 @@ void DrawOTag(u_long *ot) {
                 g_cur_tpage = q->tpage;
                 int slot = resolve_tex_slot(q->tpage, q->clut, semi);
                 if (slot >= 0) {
-                    PsxVert v0 = make_v(q->x0 + ox, q->y0 + oy, (q->u0 + 0.5f) / 256.f, (q->v0 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
-                    PsxVert v1 = make_v(q->x1 + ox, q->y1 + oy, (q->u1 + 0.5f) / 256.f, (q->v1 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
-                    PsxVert v2 = make_v(q->x2 + ox, q->y2 + oy, (q->u2 + 0.5f) / 256.f, (q->v2 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
-                    PsxVert v3 = make_v(q->x3 + ox, q->y3 + oy, (q->u3 + 0.5f) / 256.f, (q->v3 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
+                    PsxVert v0 = make_v_tex(q->x0 + ox, q->y0 + oy, q->u0, q->v0, q->r0, q->g0, q->b0);
+                    PsxVert v1 = make_v_tex(q->x1 + ox, q->y1 + oy, q->u1, q->v1, q->r0, q->g0, q->b0);
+                    PsxVert v2 = make_v_tex(q->x2 + ox, q->y2 + oy, q->u2, q->v2, q->r0, q->g0, q->b0);
+                    PsxVert v3 = make_v_tex(q->x3 + ox, q->y3 + oy, q->u3, q->v3, q->r0, q->g0, q->b0);
                     uint8_t abr = (uint8_t)((q->tpage >> 5) & 3);
-                    emit_tri(&v0, &v1, &v2, slot, raw, semi, abr, 0);
-                    emit_tri(&v1, &v3, &v2, slot, raw, semi, abr, 0);
+                    emit_quad(&v0, &v1, &v2, &v3, slot, raw, semi, abr, 0);
 
-                    /* Seamless 400x240 widescreen title screen sky/wall mirror extension (from frontend_backdrop_widescreen):
-                     * Left half (0..160, u 0->160) continues mirrored left (-40..0, u 40->0);
-                     * Right half (160..320, u 160->0) continues mirrored right (320..360, u 0->40). */
+                    /* Seamless 400x240 widescreen title screen sky/wall mirror extension */
                     if (g_3ds_widescreen && q->y0 == 0 && q->y2 == 160 && q->v0 == 0 && q->v2 == 160 &&
                         q->tpage == getTPage(1, 2, 576, 256) && q->clut == getClut(0, 0x1F2)) {
                         if (q->x0 == 0 && q->x1 == 160 && q->u0 == 0 && q->u1 == 160) {
-                            PsxVert w0 = make_v(-40.0f + ox, 0.0f + oy,   (40.0f + 0.5f) / 256.f, 0.5f / 256.f,     q->r0, q->g0, q->b0);
-                            PsxVert w1 = make_v(  0.0f + ox, 0.0f + oy,   0.5f / 256.f,           0.5f / 256.f,     q->r0, q->g0, q->b0);
-                            PsxVert w2 = make_v(-40.0f + ox, 160.0f + oy, (40.0f + 0.5f) / 256.f, 160.5f / 256.f,   q->r0, q->g0, q->b0);
-                            PsxVert w3 = make_v(  0.0f + ox, 160.0f + oy, 0.5f / 256.f,           160.5f / 256.f,   q->r0, q->g0, q->b0);
-                            emit_tri(&w0, &w1, &w2, slot, raw, semi, abr, 0);
-                            emit_tri(&w1, &w3, &w2, slot, raw, semi, abr, 0);
+                            PsxVert w0 = make_v_tex(-40.0f + ox,   0.0f + oy, 40,   0, q->r0, q->g0, q->b0);
+                            PsxVert w1 = make_v_tex(  0.0f + ox,   0.0f + oy,  0,   0, q->r0, q->g0, q->b0);
+                            PsxVert w2 = make_v_tex(-40.0f + ox, 160.0f + oy, 40, 160, q->r0, q->g0, q->b0);
+                            PsxVert w3 = make_v_tex(  0.0f + ox, 160.0f + oy,  0, 160, q->r0, q->g0, q->b0);
+                            emit_quad(&w0, &w1, &w2, &w3, slot, raw, semi, abr, 0);
                         } else if (q->x0 == 160 && q->x1 == 320 && q->u0 == 160 && q->u1 == 0) {
-                            PsxVert w0 = make_v(320.0f + ox, 0.0f + oy,   0.5f / 256.f,           0.5f / 256.f,     q->r0, q->g0, q->b0);
-                            PsxVert w1 = make_v(360.0f + ox, 0.0f + oy,   (40.0f + 0.5f) / 256.f, 0.5f / 256.f,     q->r0, q->g0, q->b0);
-                            PsxVert w2 = make_v(320.0f + ox, 160.0f + oy, 0.5f / 256.f,           160.5f / 256.f,   q->r0, q->g0, q->b0);
-                            PsxVert w3 = make_v(360.0f + ox, 160.0f + oy, (40.0f + 0.5f) / 256.f, 160.5f / 256.f,   q->r0, q->g0, q->b0);
-                            emit_tri(&w0, &w1, &w2, slot, raw, semi, abr, 0);
-                            emit_tri(&w1, &w3, &w2, slot, raw, semi, abr, 0);
+                            PsxVert w0 = make_v_tex(320.0f + ox,   0.0f + oy,  0,   0, q->r0, q->g0, q->b0);
+                            PsxVert w1 = make_v_tex(360.0f + ox,   0.0f + oy, 40,   0, q->r0, q->g0, q->b0);
+                            PsxVert w2 = make_v_tex(320.0f + ox, 160.0f + oy,  0, 160, q->r0, q->g0, q->b0);
+                            PsxVert w3 = make_v_tex(360.0f + ox, 160.0f + oy, 40, 160, q->r0, q->g0, q->b0);
+                            emit_quad(&w0, &w1, &w2, &w3, slot, raw, semi, abr, 0);
                         }
                     }
                 }
@@ -1267,9 +1476,9 @@ void DrawOTag(u_long *ot) {
                 g_cur_tpage = q->tpage;
                 int slot = resolve_tex_slot(q->tpage, q->clut, semi);
                 if (slot >= 0) {
-                    PsxVert v0 = make_v(q->x0 + ox, q->y0 + oy, (q->u0 + 0.5f) / 256.f, (q->v0 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
-                    PsxVert v1 = make_v(q->x1 + ox, q->y1 + oy, (q->u1 + 0.5f) / 256.f, (q->v1 + 0.5f) / 256.f, q->r1, q->g1, q->b1);
-                    PsxVert v2 = make_v(q->x2 + ox, q->y2 + oy, (q->u2 + 0.5f) / 256.f, (q->v2 + 0.5f) / 256.f, q->r2, q->g2, q->b2);
+                    PsxVert v0 = make_v_tex(q->x0 + ox, q->y0 + oy, q->u0, q->v0, q->r0, q->g0, q->b0);
+                    PsxVert v1 = make_v_tex(q->x1 + ox, q->y1 + oy, q->u1, q->v1, q->r1, q->g1, q->b1);
+                    PsxVert v2 = make_v_tex(q->x2 + ox, q->y2 + oy, q->u2, q->v2, q->r2, q->g2, q->b2);
                     emit_tri(&v0, &v1, &v2, slot, raw, semi, (uint8_t)((q->tpage >> 5) & 3), 0);
                 }
             } else if (base == 0x3C) {
@@ -1277,13 +1486,12 @@ void DrawOTag(u_long *ot) {
                 g_cur_tpage = q->tpage;
                 int slot = resolve_tex_slot(q->tpage, q->clut, semi);
                 if (slot >= 0) {
-                    PsxVert v0 = make_v(q->x0 + ox, q->y0 + oy, (q->u0 + 0.5f) / 256.f, (q->v0 + 0.5f) / 256.f, q->r0, q->g0, q->b0);
-                    PsxVert v1 = make_v(q->x1 + ox, q->y1 + oy, (q->u1 + 0.5f) / 256.f, (q->v1 + 0.5f) / 256.f, q->r1, q->g1, q->b1);
-                    PsxVert v2 = make_v(q->x2 + ox, q->y2 + oy, (q->u2 + 0.5f) / 256.f, (q->v2 + 0.5f) / 256.f, q->r2, q->g2, q->b2);
-                    PsxVert v3 = make_v(q->x3 + ox, q->y3 + oy, (q->u3 + 0.5f) / 256.f, (q->v3 + 0.5f) / 256.f, q->r3, q->g3, q->b3);
+                    PsxVert v0 = make_v_tex(q->x0 + ox, q->y0 + oy, q->u0, q->v0, q->r0, q->g0, q->b0);
+                    PsxVert v1 = make_v_tex(q->x1 + ox, q->y1 + oy, q->u1, q->v1, q->r1, q->g1, q->b1);
+                    PsxVert v2 = make_v_tex(q->x2 + ox, q->y2 + oy, q->u2, q->v2, q->r2, q->g2, q->b2);
+                    PsxVert v3 = make_v_tex(q->x3 + ox, q->y3 + oy, q->u3, q->v3, q->r3, q->g3, q->b3);
                     uint8_t abr = (uint8_t)((q->tpage >> 5) & 3);
-                    emit_tri(&v0, &v1, &v2, slot, raw, semi, abr, 0);
-                    emit_tri(&v1, &v3, &v2, slot, raw, semi, abr, 0);
+                    emit_quad(&v0, &v1, &v2, &v3, slot, raw, semi, abr, 0);
                 }
             }
         }
@@ -1298,6 +1506,11 @@ void DrawOTag(u_long *ot) {
         if (g_cur_verts > 0) {
             GSPGPU_FlushDataCache(g_vbo, g_cur_verts * sizeof(PsxVert));
         }
+        u64 t_after_ot = svcGetSystemTick();
+        if (!g_psx_in_interp_frame) g_prof_ot_ticks += t_after_ot - t_enter;
+
+        ensure_frame_began();
+        u64 t_sub0 = svcGetSystemTick();
 
         uint32_t clear_rgba = 0x000000FFu;
         if (g_disp_mask && g_draw_env.isbg) {
@@ -1306,8 +1519,13 @@ void DrawOTag(u_long *ot) {
                          ((uint32_t)g_draw_env.b0 << 8) | 0xFFu;
         }
 
-        float slider = g_3ds_stereo_enabled ? osGet3DSliderState() : 0.0f;
-        int num_eyes = (slider > 0.01f) ? 2 : 1;
+        int num_eyes = stereo_on ? 2 : 1;
+        int disp_h = g_disp_env.disp.h;
+        int disp_w = g_disp_env.disp.w;
+        if (disp_h <= 0 || disp_h > 240) disp_h = 240;
+        if (disp_w <= 0 || disp_w > 320) disp_w = 320;
+        int min_sc_l = 240 - disp_h;
+        int max_sc_t = (disp_w < 320) ? (40 + disp_w) : 400;
 
         for (int eye = 0; eye < num_eyes; eye++) {
             C3D_RenderTarget *tgt = (eye == 0) ? g_top_target : g_top_right;
@@ -1339,51 +1557,61 @@ void DrawOTag(u_long *ot) {
 
                 int bound_slot = -2;
                 int bound_nearest = -1;
+                int16_t prev_cx = -32768, prev_cy = -32768, prev_cw = -1, prev_ch = -1;
+                int sc_empty = 0;
                 int last_sc_l = -1, last_sc_b = -1, last_sc_r = -1, last_sc_t = -1;
                 int last_env_mode = -1; /* 0=untex, 1=tex_raw, 2=tex_mod */
-                int last_alpha_mode = -1; /* 0=off, 1=gt0, 2=gt128, 3=eq128 */
+                int last_alpha_mode = -1; /* 0=off, 1=gt63, 2=gt128, 3=eq128 */
                 int last_blend_mode = -1; /* 0=opaque, 1..4=abr 0..3 */
                 for (uint32_t i = 0; i < g_cur_batches; i++) {
                     const DrawBatch *b = &g_batches[i];
-                    int height = g_disp_env.disp.h;
-                    int width = g_disp_env.disp.w;
-                    if (height <= 0 || height > 240) height = 240;
-                    if (width <= 0 || width > 320) width = 320;
-                    int sc_left   = 240 - (b->clip_y + b->clip_h);
-                    int sc_right  = 240 - b->clip_y;
-                    int sc_bottom, sc_top;
-                    if (g_3ds_widescreen) {
-                        if (b->clip_x == 0 && b->clip_w == 320) {
-                            sc_bottom = 0;
-                            sc_top = 400;
+                    if (b->clip_x != prev_cx || b->clip_y != prev_cy ||
+                        b->clip_w != prev_cw || b->clip_h != prev_ch) {
+                        prev_cx = b->clip_x; prev_cy = b->clip_y;
+                        prev_cw = b->clip_w; prev_ch = b->clip_h;
+                        int sc_left  = 240 - (b->clip_y + b->clip_h);
+                        int sc_right = 240 - b->clip_y;
+                        int sc_bottom, sc_top;
+                        if (g_3ds_widescreen) {
+                            if (b->clip_x == 0 && b->clip_w == 320) {
+                                sc_bottom = 0;
+                                sc_top = 400;
+                            } else {
+                                sc_bottom = 40 + b->clip_x;
+                                sc_top    = 40 + (b->clip_x + b->clip_w);
+                            }
+                            if (sc_bottom < 0) sc_bottom = 0;
+                            if (sc_top > 400) sc_top = 400;
                         } else {
                             sc_bottom = 40 + b->clip_x;
                             sc_top    = 40 + (b->clip_x + b->clip_w);
+                            if (sc_bottom < 40) sc_bottom = 40;
+                            if (sc_top > 360) sc_top = 360;
                         }
-                        if (sc_bottom < 0) sc_bottom = 0;
-                        if (sc_top > 400) sc_top = 400;
-                    } else {
-                        sc_bottom = 40 + b->clip_x;
-                        sc_top    = 40 + (b->clip_x + b->clip_w);
-                        if (sc_bottom < 40) sc_bottom = 40;
-                        if (sc_top > 360) sc_top = 360;
+                        if (sc_left < min_sc_l) sc_left = min_sc_l;
+                        if (sc_top > max_sc_t) sc_top = max_sc_t;
+                        if (sc_left < 0) sc_left = 0;
+                        if (sc_right > 240) sc_right = 240;
+                        sc_empty = (sc_left >= sc_right || sc_bottom >= sc_top);
+                        if (!sc_empty && (sc_left != last_sc_l || sc_bottom != last_sc_b ||
+                                          sc_right != last_sc_r || sc_top != last_sc_t)) {
+                            C3D_SetScissor(GPU_SCISSOR_NORMAL, (u32)sc_left, (u32)sc_bottom, (u32)sc_right, (u32)sc_top);
+                            last_sc_l = sc_left; last_sc_b = sc_bottom; last_sc_r = sc_right; last_sc_t = sc_top;
+                        }
                     }
-                    if (sc_left < 240-height) sc_left = 240-height;
-                    if (width < 320 && sc_top > 40+width) sc_top = 40+width;
-                    if (sc_left < 0) sc_left = 0;
-                    if (sc_right > 240) sc_right = 240;
-                    if (sc_left >= sc_right || sc_bottom >= sc_top) continue;
-                    if (sc_left != last_sc_l || sc_bottom != last_sc_b || sc_right != last_sc_r || sc_top != last_sc_t) {
-                        C3D_SetScissor(GPU_SCISSOR_NORMAL, (u32)sc_left, (u32)sc_bottom, (u32)sc_right, (u32)sc_top);
-                        last_sc_l = sc_left; last_sc_b = sc_bottom; last_sc_r = sc_right; last_sc_t = sc_top;
-                    }
+                    if (sc_empty) continue;
 
                     if (b->tex_slot >= 0) {
+                        TexCacheEntry *te = &g_tex_cache[b->tex_slot];
                         int want_nearest = (b->nearest || b->semi || !g_3ds_smooth_tex) ? 1 : 0;
                         if (bound_slot != b->tex_slot || bound_nearest != want_nearest) {
-                            GPU_TEXTURE_FILTER_PARAM flt = want_nearest ? GPU_NEAREST : GPU_LINEAR;
-                            C3D_TexSetFilter(&g_tex_cache[b->tex_slot].tex, flt, flt);
-                            C3D_TexBind(0, &g_tex_cache[b->tex_slot].tex);
+                            uint8_t want_flt_idx = want_nearest ? 0 : 1;
+                            if (te->cur_filter != want_flt_idx) {
+                                GPU_TEXTURE_FILTER_PARAM flt = want_nearest ? GPU_NEAREST : GPU_LINEAR;
+                                C3D_TexSetFilter(&te->tex, flt, flt);
+                                te->cur_filter = want_flt_idx;
+                            }
+                            C3D_TexBind(0, &te->tex);
                             bound_slot = b->tex_slot;
                             bound_nearest = want_nearest;
                         }
@@ -1413,14 +1641,18 @@ void DrawOTag(u_long *ot) {
                             if (last_blend_mode != 0) { set_opaque_blend(); last_blend_mode = 0; }
                             C3D_DrawArrays(GPU_TRIANGLES, (int)b->first_vert, (int)b->vert_count);
                         } else {
-                            if (last_alpha_mode != 2) { C3D_AlphaTest(true, GPU_GREATER, 128); last_alpha_mode = 2; }
-                            if (last_blend_mode != 0) { set_opaque_blend(); last_blend_mode = 0; }
-                            C3D_DrawArrays(GPU_TRIANGLES, (int)b->first_vert, (int)b->vert_count);
-                            C3D_AlphaTest(true, GPU_EQUAL, 128);
-                            last_alpha_mode = 3;
-                            int want_blend = 1 + (b->abr & 3);
-                            if (last_blend_mode != want_blend) { apply_abr_blend(b->abr); last_blend_mode = want_blend; }
-                            C3D_DrawArrays(GPU_TRIANGLES, (int)b->first_vert, (int)b->vert_count);
+                            /* Skip empty pass when CLUT contains only STP or only opaque texels! */
+                            if (te->has_opaque) {
+                                if (last_alpha_mode != 2) { C3D_AlphaTest(true, GPU_GREATER, 128); last_alpha_mode = 2; }
+                                if (last_blend_mode != 0) { set_opaque_blend(); last_blend_mode = 0; }
+                                C3D_DrawArrays(GPU_TRIANGLES, (int)b->first_vert, (int)b->vert_count);
+                            }
+                            if (te->has_stp) {
+                                if (last_alpha_mode != 3) { C3D_AlphaTest(true, GPU_EQUAL, 128); last_alpha_mode = 3; }
+                                int want_blend = 1 + (b->abr & 3);
+                                if (last_blend_mode != want_blend) { apply_abr_blend(b->abr); last_blend_mode = want_blend; }
+                                C3D_DrawArrays(GPU_TRIANGLES, (int)b->first_vert, (int)b->vert_count);
+                            }
                         }
                     } else {
                         if (last_env_mode != 0) {
@@ -1445,10 +1677,13 @@ void DrawOTag(u_long *ot) {
                 set_opaque_blend();
             }
         }
+        u64 t_bot0 = svcGetSystemTick();
+        if (!g_psx_in_interp_frame) g_prof_sub_ticks += t_bot0 - t_sub0;
 
         /* Refresh the touch panel once per simulation tick. */
         if (!g_psx_in_interp_frame) {
             psx_botui_draw(g_bot_target, slider, g_frame_count);
+            g_prof_bot_ticks += svcGetSystemTick() - t_bot0;
         }
 
         C3D_FrameEnd(0);
@@ -1475,17 +1710,32 @@ void DrawOTag(u_long *ot) {
     }
 
     psx_cd_tick();
+    g_prof_frames++;
+    g_prof_last_end_tick = svcGetSystemTick();
 
     if (g_frame_count <= 3 || (g_frame_count % 300) == 0) {
         uint32_t asfx = 0, aseq = 0, axa = 0;
         psx_snd_get_stats(&asfx, &aseq, &axa);
-        psx_logf("FRAME %u [st=%u ar=%u sc=%u]: %d.%dfps prims=%u batches=%u verts=%u tex_up=%u mem=%uKB mid=%u snd(sfx=%u seq=%u xa=%u ur=%u)",
+        uint32_t nf = g_prof_frames ? g_prof_frames : 1u;
+        /* Average ms*10 per phase over the window */
+        u64 pure_sim = (g_prof_sim_ticks > g_prof_slp_ticks) ? (g_prof_sim_ticks - g_prof_slp_ticks) : 0ULL;
+        unsigned ms_sim = (unsigned)((pure_sim          * 10000ULL) / ((u64)SYSCLOCK_ARM11 * nf));
+        unsigned ms_slp = (unsigned)((g_prof_slp_ticks  * 10000ULL) / ((u64)SYSCLOCK_ARM11 * nf));
+        unsigned ms_ot  = (unsigned)((g_prof_ot_ticks   * 10000ULL) / ((u64)SYSCLOCK_ARM11 * nf));
+        unsigned ms_syn = (unsigned)((g_prof_sync_ticks * 10000ULL) / ((u64)SYSCLOCK_ARM11 * nf));
+        unsigned ms_sub = (unsigned)((g_prof_sub_ticks  * 10000ULL) / ((u64)SYSCLOCK_ARM11 * nf));
+        unsigned ms_bot = (unsigned)((g_prof_bot_ticks  * 10000ULL) / ((u64)SYSCLOCK_ARM11 * nf));
+        g_prof_sim_ticks = g_prof_slp_ticks = g_prof_ot_ticks = g_prof_sync_ticks = g_prof_sub_ticks = g_prof_bot_ticks = 0;
+        g_prof_frames = 0;
+        unsigned ms_gpu = (unsigned)(C3D_GetDrawingTime() * 10.0f);
+        psx_logf("FRAME %u [st=%u ar=%u sc=%u]: %d.%dfps prims=%u batches=%u verts=%u tex_up=%u mem=%uKB t(sim=%u.%u ot=%u.%u syn=%u.%u sub=%u.%u bot=%u.%u gpu=%u.%u slp=%u.%u) snd(sfx=%u seq=%u xa=%u ur=%u)",
                  (unsigned)g_frame_count, (unsigned)Game_work.stage_no, (unsigned)Game_work.area_no,
                  (unsigned)Scene_work.id_01, g_3ds_fps_x10 / 10, g_3ds_fps_x10 % 10,
                  (unsigned)prims, (unsigned)g_cur_batches,
                  (unsigned)g_cur_verts, (unsigned)g_tex_uploads,
                  (unsigned)(linearSpaceFree() / 1024u),
-                 (unsigned)g_mid_count, (unsigned)asfx, (unsigned)aseq, (unsigned)axa, (unsigned)psx_snd_get_underruns());
+                 ms_sim/10, ms_sim%10, ms_ot/10, ms_ot%10, ms_syn/10, ms_syn%10, ms_sub/10, ms_sub%10, ms_bot/10, ms_bot%10, ms_gpu/10, ms_gpu%10, ms_slp/10, ms_slp%10,
+                 (unsigned)asfx, (unsigned)aseq, (unsigned)axa, (unsigned)psx_snd_get_underruns());
     }
 
     if (!aptMainLoop()) {

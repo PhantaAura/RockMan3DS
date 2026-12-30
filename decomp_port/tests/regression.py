@@ -598,13 +598,14 @@ int main(void){
 print('PASS RGB555, transparent black, windowed and wrapped texture pages and partial flush')
 
 # Mock only the hardware APIs. Exercise production slot selection and signed hash hints.
-run(section(gpu,'#define TEX_NORMAL_SLOTS','#define TEX_CACHE_SLOTS').splitlines()[0] + '\n' +
-    next(l for l in (ROOT/'src'/gpu).read_text().splitlines() if l.startswith('#define TEX_CACHE_SLOTS')) +
+run(section(gpu,'#define TEX_NORMAL_SLOTS','typedef struct {') +
     '''
 typedef int C3D_Tex;
 ''' + section(gpu,'typedef struct {\n    uint32_t key;', '/* 1 MB PS1 shadow') + '''
 static TexCacheEntry g_tex_cache[TEX_CACHE_SLOTS];
-static int8_t g_tex_hash[256];
+static int8_t g_tex_hash[TEX_HASH_SIZE];
+static uint32_t g_vram_gen = 1, g_last_tex_key = 0xFFFFFFFFu, g_last_tex_win = 0xFFFFFFFFu, g_last_tex_vram_gen = 0;
+static int g_last_tex_slot = -1;
 static int g_tex_slot_cap=TEX_NORMAL_SLOTS;
 static bool g_tex_alloc_blocked;
 static unsigned g_window, g_pass=1, available=8000000;
@@ -612,6 +613,8 @@ static unsigned g_window, g_pass=1, available=8000000;
 #define compute_page_gen(x) 0
 #define compute_clut_gen(x,y) 0
 #define refresh_tex_if_dirty(...) ((void)0)
+#define ensure_frame_began() ((void)0)
+#define update_tex_alpha_flags(...) ((void)0)
 #define decode_vram_page_to_c3d(...) ((void)0)
 #define C3D_TexInit(...) 1
 #define C3D_TexSetFilter(...) ((void)0)
@@ -620,7 +623,7 @@ static unsigned g_window, g_pass=1, available=8000000;
 #define g_3ds_smooth_tex 0
 #define GPU_LINEAR 0
 #define GPU_NEAREST 1
-''' + section(gpu,'static bool tex_reusable','/* --- Hardware Top-Screen BMP') + '''
+''' + section(gpu,'static inline void tex_hash_insert','/* --- Hardware Top-Screen BMP') + '''
 int main(void) {
     memset(g_tex_hash,-1,sizeof(g_tex_hash));
     for(int i=0;i<32;i++) assert(resolve_tex_slot(0,i,false)==i);

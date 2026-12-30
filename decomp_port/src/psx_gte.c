@@ -5,32 +5,8 @@
 #include <string.h>
 
 /* Compact, accurate fixed-point PS1 GTE state & libgte implementation. */
-typedef struct {
-    int16_t rt[3][3];
-    int32_t tr[3];
-    int16_t llm[3][3];
-    int32_t bk[3];
-    int16_t lcm[3][3];
-    int32_t fc[3];
-    int32_t ofx, ofy; /* 16.16 fixed */
-    uint16_t h;
-    int16_t dqa;
-    int32_t dqb;
-    int16_t zsf3, zsf4;
-
-    int16_t v[3][3];
-    uint8_t rgbc[4];
-    uint16_t otz;
-    int16_t ir0;
-    int16_t ir[3];
-    int16_t sxy[3][2]; /* [0]=SXY0, [1]=SXY1, [2]=SXY2 */
-    uint16_t sz[4];    /* [0]=SZ0 .. [3]=SZ3 */
-    uint8_t rgb_fifo[3][4];
-    int32_t mac0;
-    int32_t mac[3];
-} PsxGte;
-
-static PsxGte g_gte;
+PsxGte g_psx_gte;
+#define g_gte g_psx_gte
 static int16_t g_sin_tab[4096];
 static int g_sin_inited = 0;
 
@@ -195,59 +171,11 @@ void gte_c_ldsz4(int32_t z0, int32_t z1, int32_t z2, int32_t z3) {
     g_gte.sz[2] = (uint16_t)z2; g_gte.sz[3] = (uint16_t)z3;
 }
 
-static void gte_rtp_one(int idx, int calc_dp) {
-    int64_t vx = g_gte.v[idx][0], vy = g_gte.v[idx][1], vz = g_gte.v[idx][2];
-    int64_t x = ((int64_t)g_gte.tr[0] << 12) + g_gte.rt[0][0]*vx + g_gte.rt[0][1]*vy + g_gte.rt[0][2]*vz;
-    int64_t y = ((int64_t)g_gte.tr[1] << 12) + g_gte.rt[1][0]*vx + g_gte.rt[1][1]*vy + g_gte.rt[1][2]*vz;
-    int64_t z = ((int64_t)g_gte.tr[2] << 12) + g_gte.rt[2][0]*vx + g_gte.rt[2][1]*vy + g_gte.rt[2][2]*vz;
-
-    g_gte.mac[0] = (int32_t)(x >> 12);
-    g_gte.mac[1] = (int32_t)(y >> 12);
-    g_gte.mac[2] = (int32_t)(z >> 12);
-    g_gte.ir[0]  = (int16_t)clamp_i32(g_gte.mac[0], -32768, 32767);
-    g_gte.ir[1]  = (int16_t)clamp_i32(g_gte.mac[1], -32768, 32767);
-    g_gte.ir[2]  = (int16_t)clamp_i32(g_gte.mac[2], -32768, 32767);
-
-    int32_t sz3 = clamp_i32(z >> 12, 0, 65535);
-    g_gte.sz[0] = g_gte.sz[1];
-    g_gte.sz[1] = g_gte.sz[2];
-    g_gte.sz[2] = g_gte.sz[3];
-    g_gte.sz[3] = (uint16_t)sz3;
-
-    uint32_t div = 0x1FFFFu;
-    if ((uint32_t)sz3 > ((uint32_t)g_gte.h >> 1)) {
-        /* Single-precision VFPv2 hardware vdiv.f32 (24-bit mantissa > 17-bit GTE div, 10x faster than 64-bit soft-div!) */
-        float fdiv = ((float)((uint32_t)g_gte.h << 16) / (float)sz3) + 0.5f;
-        div = (fdiv >= 131071.0f) ? 0x1FFFFu : (uint32_t)fdiv;
-    }
-
-    int32_t sx = clamp_i32(((int64_t)g_gte.ir[0] * (int64_t)div + g_gte.ofx) >> 16, -1024, 1023);
-    int32_t sy = clamp_i32(((int64_t)g_gte.ir[1] * (int64_t)div + g_gte.ofy) >> 16, -1024, 1023);
-
-    g_gte.sxy[0][0] = g_gte.sxy[1][0]; g_gte.sxy[0][1] = g_gte.sxy[1][1];
-    g_gte.sxy[1][0] = g_gte.sxy[2][0]; g_gte.sxy[1][1] = g_gte.sxy[2][1];
-    g_gte.sxy[2][0] = (int16_t)sx;     g_gte.sxy[2][1] = (int16_t)sy;
-
-    if (calc_dp) {
-        int64_t mac0 = (int64_t)g_gte.dqa * (int64_t)div + g_gte.dqb;
-        g_gte.mac0 = (int32_t)mac0;
-        g_gte.ir0  = (int16_t)clamp_i32(mac0 >> 12, 0, 4096);
-    }
-}
-
-void gte_c_rtps(void) { gte_rtp_one(0, 1); }
-void gte_c_rtpt(void) { gte_rtp_one(0, 0); gte_rtp_one(1, 0); gte_rtp_one(2, 1); }
+void gte_c_rtps(void) { gte_inl_rtps(); }
+void gte_c_rtpt(void) { gte_inl_rtpt(); }
 
 static void gte_mvmva_rt(int16_t vx, int16_t vy, int16_t vz, int use_tr) {
-    int64_t tx = use_tr ? ((int64_t)g_gte.tr[0] << 12) : 0;
-    int64_t ty = use_tr ? ((int64_t)g_gte.tr[1] << 12) : 0;
-    int64_t tz = use_tr ? ((int64_t)g_gte.tr[2] << 12) : 0;
-    g_gte.mac[0] = (int32_t)((tx + (int64_t)g_gte.rt[0][0]*vx + (int64_t)g_gte.rt[0][1]*vy + (int64_t)g_gte.rt[0][2]*vz) >> 12);
-    g_gte.mac[1] = (int32_t)((ty + (int64_t)g_gte.rt[1][0]*vx + (int64_t)g_gte.rt[1][1]*vy + (int64_t)g_gte.rt[1][2]*vz) >> 12);
-    g_gte.mac[2] = (int32_t)((tz + (int64_t)g_gte.rt[2][0]*vx + (int64_t)g_gte.rt[2][1]*vy + (int64_t)g_gte.rt[2][2]*vz) >> 12);
-    g_gte.ir[0] = (int16_t)clamp_i32(g_gte.mac[0], -32768, 32767);
-    g_gte.ir[1] = (int16_t)clamp_i32(g_gte.mac[1], -32768, 32767);
-    g_gte.ir[2] = (int16_t)clamp_i32(g_gte.mac[2], -32768, 32767);
+    gte_inl_mvmva_rt(vx, vy, vz, use_tr);
 }
 
 void gte_c_rt(void)   { gte_mvmva_rt(g_gte.v[0][0], g_gte.v[0][1], g_gte.v[0][2], 1); }
@@ -271,24 +199,9 @@ void gte_c_dpcs(void) {
     memcpy(g_gte.rgb_fifo[2], out, 4);
 }
 
-void gte_c_nclip(void) {
-    int64_t sx0 = g_gte.sxy[0][0], sy0 = g_gte.sxy[0][1];
-    int64_t sx1 = g_gte.sxy[1][0], sy1 = g_gte.sxy[1][1];
-    int64_t sx2 = g_gte.sxy[2][0], sy2 = g_gte.sxy[2][1];
-    g_gte.mac0 = (int32_t)(sx0*sy1 + sx1*sy2 + sx2*sy0 - sx0*sy2 - sx1*sy0 - sx2*sy1);
-}
-
-void gte_c_avsz3(void) {
-    int64_t m = (int64_t)g_gte.zsf3 * ((int64_t)g_gte.sz[1] + g_gte.sz[2] + g_gte.sz[3]);
-    g_gte.mac0 = (int32_t)m;
-    g_gte.otz = (uint16_t)clamp_i32(m >> 12, 0, 65535);
-}
-
-void gte_c_avsz4(void) {
-    int64_t m = (int64_t)g_gte.zsf4 * ((int64_t)g_gte.sz[0] + g_gte.sz[1] + g_gte.sz[2] + g_gte.sz[3]);
-    g_gte.mac0 = (int32_t)m;
-    g_gte.otz = (uint16_t)clamp_i32(m >> 12, 0, 65535);
-}
+void gte_c_nclip(void) { gte_inl_nclip(); }
+void gte_c_avsz3(void) { gte_inl_avsz3(); }
+void gte_c_avsz4(void) { gte_inl_avsz4(); }
 
 void gte_c_stlvnl(void *v) {
     int32_t *p = (int32_t *)v;
@@ -383,10 +296,11 @@ long ratan2(long y, long x) {
 static void mat_mul(const MATRIX *a, const MATRIX *b, MATRIX *out) {
     MATRIX tmp;
     for (int r = 0; r < 3; r++) {
+        int32_t a0 = a->m[r][0], a1 = a->m[r][1], a2 = a->m[r][2];
         for (int c = 0; c < 3; c++) {
-            int64_t sum = (int64_t)a->m[r][0]*b->m[0][c] +
-                          (int64_t)a->m[r][1]*b->m[1][c] +
-                          (int64_t)a->m[r][2]*b->m[2][c];
+            int64_t sum = (int64_t)a0 * (int32_t)b->m[0][c] +
+                          (int64_t)a1 * (int32_t)b->m[1][c] +
+                          (int64_t)a2 * (int32_t)b->m[2][c];
             tmp.m[r][c] = (short)(sum >> 12);
         }
     }

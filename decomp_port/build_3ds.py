@@ -231,6 +231,7 @@ def main():
     pre_h_mtime = max(
         os.path.getmtime(cc_decomp),
         os.path.getmtime(os.path.join(shim_inc, "decomp_pre.h")),
+        os.path.getmtime(os.path.join(shim_inc, "psyq", "inline_c.h")),
         os.path.getmtime(os.path.join(shim_inc, "stage_common", "gte.h")),
     )
 

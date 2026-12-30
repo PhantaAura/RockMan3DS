@@ -567,7 +567,7 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
      * Keep the foreground spans intact when only the pattern moves. */
     static uint32_t first_tile,end_tile;
     static int previous_phase;
-    int phase=bottom_motion && !off ? (g_psx_scratchpad[2]&63) : 0;
+    int phase=bottom_motion && !off ? (g_3ds_is_n3ds ? (g_psx_scratchpad[2]&63) : (g_psx_scratchpad[2]&62)) : 0;
     if(g_bot_force_redraw>0){
         --g_bot_force_redraw;
         g_bot_verts=g_bot_span_count=0;
