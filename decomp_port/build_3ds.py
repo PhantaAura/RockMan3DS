@@ -199,7 +199,10 @@ def main():
     ap.add_argument("--cia", action="store_true", help="Also package RockMan3DS.cia (requires bannertool + makerom)")
     ap.add_argument("--release-artwork", type=Path,
                     help="Use verified original packaged icon and banner files from this directory")
+    ap.add_argument("--report-host", default="rockman3ds-reports.phantaaura.workers.dev", help="Cloudflare Worker hostname, or an empty string for local export only")
     args = ap.parse_args()
+    if args.report_host and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}\.[a-z0-9][a-z0-9-]{0,62}\.workers\.dev",args.report_host):
+        ap.error("Expected worker.account.workers.dev")
     tls = Path(os.environ.get("ROCKMAN_MBEDTLS", f"{DKP}/portlibs/3ds"))
     if not (tls / "include/mbedtls/ssl.h").is_file():
         ap.error("Install 3ds-mbedtls with dkp-pacman or set ROCKMAN_MBEDTLS to its prefix.")
@@ -399,6 +402,8 @@ def main():
         f"-I{args.decomp}/include",
         f"-I{args.decomp}/include/rock_neo.exe",
     ]
+    if args.report_host:
+        common_shim_flags.append(f'-DREPORT_HOST="{args.report_host}"')
     for src in shim_srcs:
         base = os.path.basename(src).replace(".", "_")
         out_o = os.path.join(obj_shim_dir, f"{base}.o")

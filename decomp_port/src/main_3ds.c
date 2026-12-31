@@ -1,5 +1,6 @@
 #include "psx_mem.h"
 #include "psx_botui.h"
+#include "report_format.h"
 #include <3ds.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,6 +26,7 @@ static void on_apt_hook(APT_HookType hook, void *param) {
     (void)param;
     psx_interp60_reset();
     if (hook == APTHOOK_ONSUSPEND || hook == APTHOOK_ONSLEEP) {
+        psx_ui_cancel_update();
         psx_ui_restore_light();
         psx_snd_set_paused(1);
         psx_cd_set_paused(1);
@@ -35,6 +37,7 @@ static void on_apt_hook(APT_HookType hook, void *param) {
     }
 }
 
+static int fatal_exit;
 static FILE *g_log_fp = NULL;
 
 void psx_logf(const char *fmt, ...) {
@@ -51,7 +54,7 @@ void psx_logf(const char *fmt, ...) {
         if (strncmp(buf, "ERR", 3) == 0 || strncmp(buf, "WARN", 4) == 0 ||
             strncmp(buf, "===", 3) == 0 || strncmp(buf, "OVL ", 4) == 0 ||
             strncmp(buf, "MC ", 3) == 0 || strncmp(buf, "DATA ANY", 8) == 0 ||
-            strncmp(buf, "FRAME ", 6) == 0) {
+            strncmp(buf, "Update ", 7) == 0 || strncmp(buf, "FRAME ", 6) == 0) {
             fflush(g_log_fp);
         }
     }
@@ -79,6 +82,7 @@ void psx_app_exit_clean(void) {
         aptUnhook(&g_apt_hook);
         g_apt_hooked = 0;
     }
+    if(g_log_fp && !fatal_exit)fputs(CLEAN_END "\n",g_log_fp);
     on_exit_flush_log();
     gfxExit();
     exit(0);
@@ -97,6 +101,7 @@ static void show_fatal_error_and_wait(const char *msg) {
 }
 
 void psx_runtime_error(const char *reason) {
+    fatal_exit=1;
     psx_ui_restore_light();
     psx_logf("ERR: %s", reason);
     psx_snd_set_paused(1);

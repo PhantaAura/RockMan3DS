@@ -323,6 +323,7 @@ static void bot_emit_quad_raw(float,float,float,float,float,float,float,float,
     uint8_t,uint8_t,uint8_t,uint8_t,uint8_t,uint8_t,uint8_t,uint8_t,int);
 #include "ui_assets.h"
 #include "ui_services.h"
+#include "ui_report.h"
 
 #include "ui_language.h"
 bool psx_botui_init(shaderProgram_s *prog, int u_proj, int u_eye) {
@@ -356,6 +357,8 @@ bool psx_botui_init(shaderProgram_s *prog, int u_proj, int u_eye) {
 
 void psx_botui_shutdown(void) {
     if (!g_bot_ready) return;
+    psx_ui_cancel_update();
+    finish_report(true);
     finish_update(true);
     art_exit();
     psx_ui_restore_light();
@@ -502,6 +505,7 @@ static int energy_slot(const PL_WORK *pl){
 void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_count) {
     (void)slider_3d;
     if (!g_bot_ready || !target) return;
+    finish_report(false);
     finish_update(false);
     if(tab!=MAP && map_asset<0)map_asset=-1;
     int off=g_3ds_ui_theme==3 && !psx_ui_modal();

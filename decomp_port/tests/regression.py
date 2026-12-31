@@ -670,7 +670,13 @@ int Moji_flag,D_80098004,g_3ds_ui_theme,g_3ds_is_n3ds,g_3ds_widescreen,
     g_3ds_60fps,g_3ds_show_fps,notify_updates,bottom_motion=1,bottom_gauges=1,g_3ds_touch_cam_dx,g_3ds_touch_cam_dy,
     g_3ds_lockon_toggle,g_3ds_lockon_latched,export_result,
     g_3ds_swap_arm_req,g_3ds_data_save_req,g_ui_center;
-enum {UPDATE_EXISTS=5};
+enum {UPDATE_EXISTS=5,UPDATE_UNAVAILABLE=2,REPORT_HOME=0};
+struct {int revision;} latest;
+int report_screen;
+static int report_hit(int x,int y){return y<36 && x>=236?74:-1;}
+static void report_action(int id){}
+static void report_init(void){}
+static void report_info(const char *s){}
 int checking,confirm_download,update_result,available,downloads,checks;
 int update_available(void){return available && !checking;}
 void start_update(int download){
@@ -779,14 +785,14 @@ int main(void){
     assert(bottom_gauges && bottom_motion && !g_3ds_60fps);
     tap(120,55);assert(g_3ds_ui_theme==1);
     tab=OPTIONS;page=HOME;
-    tap(170,214);assert(page==UPDATES);
-    tap(250,210);assert(checks==1 && !downloads);
+    tap(170,214);assert(page==UPDATES && checks==1);
+    tap(250,210);assert(checks==2 && !downloads);
     tap(165,162);assert(!confirm_download);
     available=1;tap(165,162);assert(confirm_download && !downloads);
     tap(130,210);assert(!confirm_download && !downloads);
     tap(165,162);tap(265,20);assert(!confirm_download && page==UPDATES);
     tap(165,162);tap(255,210);assert(downloads==1 && !confirm_download);
-    checking=1;tap(165,162);tap(255,210);assert(downloads==1 && checks==1);
+    checking=1;tap(165,162);tap(255,210);assert(downloads==1 && checks==2);
     // A ring read completes between touch-down and the next draw.
     tab=FINDS;page=HOME;Game_work.area_no=2;
     progress=count_finds(&finds,0,2,Sce_flag);
@@ -1760,11 +1766,12 @@ typedef uint32_t u32;
 #define UI_REVISION 13
 static ReleaseInfo latest,incoming;
 static int update_done,update_result,download_job,checking,mode,network_status;
+static int cancelled(void){return 0;}
 static int called;
 static int download_release(void){called++;return -1;}
 static int update_get(char *url,u8 *buf,u32 capacity,u32 *got){
-    assert(!strcmp(url,"https://phantaaura.github.io/RockMan3DS/update.txt"));
-    if(mode==1){network_status=NET_TLS;return 0;}
+    assert(!strcmp(url,"https://phantaaura.github.io/RockMan3DS/update.txt") || !strcmp(url,UPDATE_MIRROR));
+    if(mode==1 || (mode==3 && strcmp(url,UPDATE_MIRROR))){network_status=NET_TLS;return 0;}
     network_status=NET_OK;
     const char *text="RockMan3DS v1.5.2 14\\n1778112 "
         "fe172c33b656651375622f822636709176601354a2a36bcae3d027a4cca18516\\n2588692 "
@@ -1786,14 +1793,37 @@ static void psx_botui_invalidate(void){}
     'static void finish_update' + (ROOT/'src/ui_services.h').read_text().split('static void finish_update',1)[1] + '''
 int main(void) {
     for(int i=0;i<4;i++){
-        mode=i%3;checking=1;update_done=0;
+        mode=i;checking=1;update_done=0;
         update_worker(NULL);
         finish_update(false);
         assert(!checking && latest.revision==14 && !called);
-        assert(update_available()==(mode==0));
-        assert(update_result==(mode?UPDATE_UNAVAILABLE:UPDATE_READY));
+        assert(update_available()==(mode==0 || mode==3));
+        assert(update_result==((mode==1 || mode==2)?UPDATE_UNAVAILABLE:UPDATE_READY));
         assert(network_status==(mode==1?NET_TLS:NET_OK));
     }
 }
 ''')
 print('PASS live-format update state, failed refresh, malformed reply and successful retry')
+
+run((ROOT/'src/report_format.h').read_text().replace('#pragma once','') + r'''
+int main(void){
+    char out[REPORT_LIMIT+1];bool clean;
+    FILE *f=tmpfile();assert(f);
+    assert(!report_tail(f,out,sizeof out,&clean));
+    fputs("=== RockMan3DS v1.5.4 r16 ===\nUpdate result=2 network=4 detail=-9984 revision=0\nMC open fd=10 path=secret.dat\n"
+          "FRAME 320 [st=3 ar=5 sc=2]: 29.9fps mem=123KB snd(xa=1 ur=2)\n"
+          "OVL activate r3_st03 (stage=3 area=5): secret\n"
+          "ERR: missing CD file sdmc:/secret\n",f);
+    assert(report_tail(f,out,sizeof out,&clean) && !clean);
+    assert(!strstr(out,"secret") && !strstr(out,"sdmc:") && strstr(out,"network 4 detail -9984"));
+    assert(strstr(out,"Session v1.5.4 r16") && strstr(out,"Frame 320 stage 3/5") &&
+           strstr(out,"Load stage 3/5") && strstr(out,"Error disc") && strstr(out,"underruns 2"));
+    fseek(f,0,SEEK_END);
+    for(int i=0;i<1000;i++)fprintf(f,"FRAME %u [st=1 ar=2 sc=3]: 30.0fps\n",i);
+    fputs(CLEAN_END "\n",f);
+    assert(report_tail(f,out,240,&clean) && clean);
+    assert(strlen(out)<240 && !strncmp(out,"Frame ",6) && strstr(out,"Frame 999 "));
+    fclose(f);
+}
+''')
+print('PASS previous-session diagnostic filtering, interruption marker and bounded log tails')

@@ -69,7 +69,7 @@ static int hit(int x,int y,int mode){
         if(page==CONTROLS && row==4 && x>=189)return 64;
         return row<5?11+row:-1;
     }
-    if(tab==REPORT)return y<36 && x>=236?74:y>=195?(x<195?20:21):-1;
+    if(tab==REPORT)return report_hit(x,y);
     if(mode==INVENTORY || mode==MENU){
         if(y<81)return -1;
         if(y<131)return x<148?30:x<232?31:32;
@@ -115,7 +115,10 @@ static void option_press(int row){
             case 1:g_3ds_eight_way=!(g_3ds_modern_move && g_3ds_eight_way);g_3ds_modern_move=1;break;
             case 2:page=CONTROLS;return;
             case 3:page=VIDEO;return;
-            case 4:page=UPDATES;return;
+            case 4:
+                page=UPDATES;
+                if(!checking && (update_result==UPDATE_UNAVAILABLE || !latest.revision))start_update(0);
+                return;
         }
     }else if(page==CONTROLS){
         switch(row){
@@ -228,7 +231,9 @@ static uint16_t touch_event(int held,int down,int up,int x,int y){
     else if(b==66)g_ui_center=1;
     else if(b==76)world_view=!world_view;
     else if(b==77)world_view=3-world_view;
-    else if(b==73){tab=REPORT;export_result=0;}
+    else if(b==73){tab=REPORT;export_result=0;report_init();report_screen=REPORT_HOME;}
+    else if(tab==REPORT && b>=100 && b<=109)report_action(b);
+    else if(b==74 && report_screen){report_screen--;report_info("");}
     else if(b==74){tab=OPTIONS;page=HOME;}
     else if(category_button(b)){
         int r=category_target(&finds,Game_work.stage_no,Game_work.area_no,b-80,Sce_flag,&find_page);

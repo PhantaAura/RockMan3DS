@@ -146,7 +146,8 @@ static void options_view(void){
             label(68,155,244,.43f,state,MINT,1);
         }
         button(66,193,117,40,notify_updates?"Alerts on":"Alerts off",90);
-        if(!checking)button(191,193,122,40,"Check now",91);
+        if(report_sending)label(191,202,122,.40f,"Sending report...",GOLD,1);
+        else if(!checking)button(191,193,122,40,"Check now",91);
         return;
     }
     if(page==BOTTOM){
@@ -184,24 +185,63 @@ static void options_view(void){
     }
 }
 static void report_view(void){
-    char s[96];
-    label(68,6,162,.54f,"Report Bug",WHITE,0);
-    button(240,4,76,29,"Back",74);
-    snprintf(s,sizeof(s),"%s   %s",UI_VERSION,console_name());
-    label(68,31,244,.45f,s,SILVER,0);
-    snprintf(s,sizeof(s),ui_tr("Stage %02X / %02X"),Game_work.stage_no,Game_work.area_no);
-    label(68,56,114,.42f,s,WHITE,0);
-    snprintf(s,sizeof(s),ui_tr("%lu KB free"),(unsigned long)linearSpaceFree()/1024);
-    label(68,75,114,.42f,s,WHITE,0);
-    snprintf(s,sizeof(s),ui_tr("DSP %s  UR %lu"),psx_snd_is_ready()?"on":"off",(unsigned long)psx_snd_get_underruns());
-    label(68,94,114,.42f,s,WHITE,0);
-    label(68,119,114,.41f,"Scan to open",WHITE,0);
-    label(68,137,114,.41f,"GitHub Issues",WHITE,0);
-    label(68,165,245,.39f,export_result>0?"Saved in /3ds/RockMan3DS/":export_result<0?"Save failed. Check SD card.":"Review before sharing. Local only.",SILVER,0);
-    box(190,41,123,123,0xffffff);
-    for(int y=0;y<ISSUE_QR_SIZE;y++)for(int x=0;x<ISSUE_QR_SIZE;x++)
-        if(issue_qr[y][x]=='1')box(202+x*3,53+y*3,3,3,0);
-    button(65,195,127,40,"Export report",20);button(196,195,119,40,"View log",21);
+    char s[112];
+    label(68,6,162,.52f,report_sending?"Sending...":report_screen==REPORT_REVIEW?"Review report":"Report Bug",WHITE,0);
+    if(!report_sending)button(240,4,76,29,"Back",74);
+    if(report_screen==REPORT_HOME){
+        label(68,39,119,.44f,UI_VERSION,SILVER,0);
+        label(68,60,117,.44f,console_name(),WHITE,0);
+        snprintf(s,sizeof s,"Stage %02X / %02X",Game_work.stage_no,Game_work.area_no);
+        label(68,81,117,.41f,s,WHITE,0);
+        label(68,105,117,.40f,"GitHub Issues >",SILVER,0);
+        box(200,33,110,110,WHITE);
+        int scale=100/ISSUE_QR_SIZE;
+        int offset=(110-scale*ISSUE_QR_SIZE)/2;
+        for(int y=0;y<ISSUE_QR_SIZE;y++)for(int x=0;x<ISSUE_QR_SIZE;x++)
+            if(issue_qr[y][x]=='1')box(200+offset+x*scale,33+offset+y*scale,scale,scale,0);
+        button(66,146,248,29,REPORT_HOST[0]?"Wi-Fi report":"Prepare report",100);
+        label(68,177,244,.37f,export_result>0?"Saved in /3ds/RockMan3DS/":export_result<0?"Save failed. Check SD card.":
+            *report_message?report_message:report_unclean?"Last session may have ended early.":"No automatic uploads.",GOLD,1);
+        button(65,195,127,40,"Export report",20);button(196,195,119,40,"View log",21);
+        return;
+    }
+    if(report_screen==REPORT_EDIT){
+        snprintf(s,sizeof s,"Model   %s%s",report_console(),report_model<0?" (auto)":"");
+        button(66,36,248,30,s,101);
+        snprintf(s,sizeof s,"Issue   %s",report_types[report_type]);
+        button(66,69,248,30,s,102);
+        button(66,102,248,30,*report_desc?"Edit description":"Describe issue",103);
+        const char *sessions[]={"No log","Current session","Previous session","2 sessions ago","3 sessions ago","4 sessions ago"};
+        snprintf(s,sizeof s,"Log   %s",sessions[report_session+1]);
+        button(66,135,248,30,s,104);
+        label(68,171,244,.38f,*report_message?report_message:report_unclean?"Previous session may have crashed.":"Tap a row to change it.",GOLD,1);
+        button(66,195,248,39,"Review report",105);
+        return;
+    }
+    const char *p=report_payload;
+    for(int row=0;*p && row<6*(report_page+1);row++){
+        int n=0;
+        while(*p && *p!='\n'){
+            int bytes=1;
+            while((p[bytes]&0xc0)==0x80)bytes++;
+            if(n+bytes>=(int)sizeof s)break;
+            memcpy(s+n,p,bytes);s[n+bytes]=0;
+            if(n && measure_text(.43f,s)>237)break;
+            n+=bytes;p+=bytes;
+        }
+        s[n]=0;
+        if(*p=='\n')p++;
+        if(row>=6*report_page)label(68,36+16*(row%6),242,.37f,s,WHITE,0);
+    }
+    report_last=!*p;
+    if(report_page)button(66,135,117,30,"Previous",106);
+    if(!report_last)button(191,135,122,30,"Next",107);
+    label(68,171,244,.37f,*report_message?report_message:
+        !REPORT_HOST[0]?"Wi-Fi uploads not configured.":report_last?"Send privately to RockMan3DS?":"Review all pages before sending.",GOLD,1);
+    if(!report_sending){
+        button(66,195,117,39,"Save locally",109);
+        if(REPORT_HOST[0] && report_last)button(191,195,122,39,"Send Wi-Fi",108);
+    }
 }
 /* Both pointers can change during a room load. Resolve the raw PS1
  * address and reject any range outside its backing storage. */

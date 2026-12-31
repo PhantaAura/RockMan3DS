@@ -48,6 +48,7 @@ static bool export_report(bool full){
 static Thread update_thread;
 static ReleaseInfo latest,incoming;
 #include "update_http.h"
+static int report_sending;
 static int network_status;
 static int checking,update_cancelled,update_done,update_result,download_job;
 static int confirm_download,download_dsx;
@@ -59,7 +60,7 @@ static int update_available(void){
 }
 static int cancelled(void){return __atomic_load_n(&update_cancelled,__ATOMIC_ACQUIRE);}
 void psx_ui_cancel_update(void){
-    if(!checking)return;
+    if(!checking && !report_sending)return;
     __atomic_store_n(&update_cancelled,1,__ATOMIC_RELEASE);
 }
 static int update_get(char url[3072],u8 *data,u32 capacity,u32 *received){
@@ -110,16 +111,23 @@ static void update_worker(void *unused){
     int result=download_job?UPDATE_FAILED:UPDATE_UNAVAILABLE;
     if(download_job)result=download_release();
     else{
-        char url[3072]="https://phantaaura.github.io/RockMan3DS/update.txt";
-        u8 buf[512]={0};
-        u32 got=0;
-        if(update_get(url,buf,sizeof(buf)-1,&got) && strlen((char*)buf)==got &&
-           parse_release((char*)buf,&incoming))result=UPDATE_READY;
+        const char *sites[]={"https://phantaaura.github.io/RockMan3DS/update.txt",UPDATE_MIRROR};
+        for(unsigned i=0;i<2 && !cancelled();i++){
+            char url[3072];
+            strcpy(url,sites[i]);
+            u8 buf[512]={0};
+            u32 got=0;
+            if(update_get(url,buf,sizeof(buf)-1,&got) && strlen((char*)buf)==got &&
+               parse_release((char*)buf,&incoming)){
+                result=UPDATE_READY;
+                break;
+            }
+        }
     }
     __atomic_store_n(&update_done,result,__ATOMIC_RELEASE);
 }
 static void start_update(int download){
-    if(checking || (download && (!confirm_download || !update_available())))return;
+    if(report_sending || checking || (download && (!confirm_download || !update_available())))return;
     confirm_download=0;
     download_job=download;
     download_dsx=envIsHomebrew();
@@ -139,6 +147,8 @@ static void finish_update(bool shutdown){
         checking=0;
         update_result=__atomic_load_n(&update_done,__ATOMIC_ACQUIRE);
         if(update_result==UPDATE_READY)latest=incoming;
+        if(!shutdown)psx_logf("Update result=%d network=%d detail=%d revision=%u",
+            update_result,network_status,network_detail(),latest.revision);
 
         psx_botui_invalidate();
     }

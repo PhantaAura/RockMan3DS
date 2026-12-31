@@ -2,11 +2,15 @@
  * Only the release endpoint can redirect, once, to the release asset host. */
 #include "update_http.h"
 #include "update_roots.h"
+#include "report_http.h"
+#include "report_root.h"
 #include <mbedtls/ssl.h>
 #include <mbedtls/x509_crt.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <poll.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -19,6 +23,10 @@
 #include <3ds.h>
 #include <malloc.h>
 #endif
+
+/* Only one network worker can run at a time. Read diagnostics after joining. */
+static int net_detail;
+int network_detail(void){return net_detail;}
 
 static int random_bytes(void *unused, unsigned char *buf, size_t size) {
     (void)unused;
@@ -42,6 +50,8 @@ typedef struct {
     int fd;
     int (*cancelled)(void);
     uint64_t end;
+    const char *body;
+    char *receipt;
 } Transfer;
 
 static int ready(Transfer *t,int events) {
@@ -75,7 +85,26 @@ static int fetch(Transfer *t,const char *host,char url[3072],uint8_t *data,
     struct addrinfo hints={0},*list=NULL;
     hints.ai_family=AF_INET;
     hints.ai_socktype=SOCK_STREAM;
-    if(getaddrinfo(host,"443",&hints,&list))return NET_DNS;
+    struct addrinfo fallback={0};
+    struct sockaddr_in endpoint={0};
+    net_detail=getaddrinfo(host,"443",&hints,&list);
+    if(net_detail || !list){
+#ifdef __3DS__
+        /* Older SOC implementations may fail service-name resolution. */
+        struct hostent *answer=gethostbyname(host);
+        if(!answer || answer->h_addrtype!=AF_INET || answer->h_length!=4 ||
+           !answer->h_addr_list || !answer->h_addr_list[0])return NET_DNS;
+        endpoint.sin_family=AF_INET;
+        endpoint.sin_port=htons(443);
+        memcpy(&endpoint.sin_addr,answer->h_addr_list[0],4);
+        fallback.ai_addr=(struct sockaddr*)&endpoint;
+        fallback.ai_addrlen=sizeof endpoint;
+        list=&fallback;
+#else
+        (void)endpoint;
+        return NET_DNS;
+#endif
+    }
     for(struct addrinfo *a=list;a && !t->cancelled();a=a->ai_next) {
         t->fd=socket(AF_INET,SOCK_STREAM,0);
         if(t->fd<0)continue;
@@ -83,13 +112,15 @@ static int fetch(Transfer *t,const char *host,char url[3072],uint8_t *data,
         socklen_t len=sizeof(err);
         if(fcntl(t->fd,F_SETFL,O_NONBLOCK)>=0 &&
            (!connect(t->fd,a->ai_addr,a->ai_addrlen) ||
-            (errno==EINPROGRESS && ready(t,POLLOUT) &&
+            ((errno==EINPROGRESS || errno==EWOULDBLOCK || errno==EALREADY) && ready(t,POLLOUT) &&
              !getsockopt(t->fd,SOL_SOCKET,SO_ERROR,&err,&len) && !err)))break;
+        net_detail=err?err:errno;
         close(t->fd);
         t->fd=-1;
     }
-    freeaddrinfo(list);
+    if(list!=&fallback)freeaddrinfo(list);
     if(t->fd<0)return NET_CONNECT;
+    net_detail=0;
     mbedtls_ssl_context ssl;
     mbedtls_ssl_config cfg;
     mbedtls_x509_crt roots;
@@ -97,7 +128,8 @@ static int fetch(Transfer *t,const char *host,char url[3072],uint8_t *data,
     mbedtls_ssl_config_init(&cfg);
     mbedtls_x509_crt_init(&roots);
     int result=NET_TLS,r;
-    if(mbedtls_x509_crt_parse(&roots,update_roots,sizeof(update_roots)) ||
+    if((t->body && mbedtls_x509_crt_parse(&roots,report_root,sizeof(report_root))) ||
+       mbedtls_x509_crt_parse(&roots,update_roots,sizeof(update_roots)) ||
        mbedtls_ssl_config_defaults(&cfg,MBEDTLS_SSL_IS_CLIENT,MBEDTLS_SSL_TRANSPORT_STREAM,
                                    MBEDTLS_SSL_PRESET_DEFAULT))goto done;
     mbedtls_ssl_conf_min_version(&cfg,MBEDTLS_SSL_MAJOR_VERSION_3,MBEDTLS_SSL_MINOR_VERSION_3);
@@ -107,13 +139,19 @@ static int fetch(Transfer *t,const char *host,char url[3072],uint8_t *data,
     if(mbedtls_ssl_setup(&ssl,&cfg) || mbedtls_ssl_set_hostname(&ssl,host))goto done;
     mbedtls_ssl_set_bio(&ssl,t,send_tls,recv_tls,NULL);
     do r=mbedtls_ssl_handshake(&ssl); while(retry_io(r));
-    if(r || mbedtls_ssl_get_verify_result(&ssl))goto done;
+    if(r || mbedtls_ssl_get_verify_result(&ssl)){
+        net_detail=r?r:(int)mbedtls_ssl_get_verify_result(&ssl);
+        goto done;
+    }
     result=NET_RESPONSE;
     /* Request identity encoding and a length-delimited reply. Never accept a
      * truncated body as a complete release or follow an arbitrary Location. */
     char buf[8192];
     int size=snprintf(buf,sizeof(buf),"GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: RockMan3DS\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
                       url+8+strlen(host),host);
+    if(t->body)size=snprintf(buf,sizeof buf,
+        "POST /v1/reports HTTP/1.1\r\nHost: %s\r\nContent-Type: text/plain; charset=utf-8\r\n"
+        "Content-Length: %u\r\nConnection: close\r\n\r\n%s",host,(unsigned)strlen(t->body),t->body);
     if(size<=0 || size>=(int)sizeof(buf))goto done;
     for(int pos=0;pos<size;pos+=r) {
         do r=mbedtls_ssl_write(&ssl,(unsigned char*)buf+pos,size-pos);while(retry_io(r));
@@ -131,7 +169,20 @@ static int fetch(Transfer *t,const char *host,char url[3072],uint8_t *data,
     if(!end)goto done;
     int status=0;
     if(sscanf(buf,"HTTP/1.%*d %d",&status)!=1)goto done;
+    net_detail=status;
     *end=0;
+    if(t->body){
+        if(status==429)result=NET_LIMIT;
+        if(status!=201)goto done;
+        for(char *line=strstr(buf,"\r\n");line;line=strstr(line+2,"\r\n")){
+            if(strncasecmp(line+2,"X-Report-ID: ",13))continue;
+            const char *id=line+15;
+            if(strspn(id,"0123456789abcdef")!=12 || (id[12] && id[12]!='\r'))goto done;
+            memcpy(t->receipt,id,12); t->receipt[12]=0;result=NET_OK;
+            break;
+        }
+        goto done;
+    }
     char *save=NULL,*location=NULL;
     size_t length=0;
     for(char *line=strtok_r(buf,"\r\n",&save);line;line=strtok_r(NULL,"\r\n",&save)) {
@@ -171,19 +222,33 @@ done:
     return result;
 }
 
-int release_get(char url[3072],uint8_t *data,uint32_t capacity,uint32_t *received,
+static int perform(const char *host,const char *body,char *receipt,char url[3072],uint8_t *data,uint32_t capacity,uint32_t *received,
                 int download,int (*cancelled)(void)) {
-    const char *host=download?"github.com":"phantaaura.github.io";
+
+    net_detail=0;
     if(cancelled())return NET_CANCEL;
     if(strncmp(url,"https://",8) || strncmp(url+8,host,strlen(host)) ||
        url[8+strlen(host)]!='/')return NET_RESPONSE;
 #ifdef __3DS__
+    /* Wi-Fi association can finish after app startup or HOME resume.
+     * AC status is advisory. Never reject a working socket based on it. */
+    if(R_SUCCEEDED(acInit())){
+        for(int retry=0; retry<20 && !cancelled();retry++){
+            u32 status=0;
+            if(R_FAILED(ACU_GetStatus(&status)) || status==3)break;
+            svcSleepThread(100000000LL);
+        }
+        acExit();
+    }
+    if(cancelled())return NET_CANCEL;
     void *pool=memalign(4096,0x40000);
     if(!pool)return NET_SERVICE;
-    if(R_FAILED(socInit(pool,0x40000))){free(pool);return NET_SERVICE;}
-    if(R_FAILED(sslcInit(0))){socExit();free(pool);return NET_SERVICE;}
+    net_detail=socInit(pool,0x40000);
+    if(R_FAILED(net_detail)){free(pool);return NET_SERVICE;}
+    net_detail=sslcInit(0);
+    if(R_FAILED(net_detail)){socExit();free(pool);return NET_SERVICE;}
 #endif
-    Transfer t={-1,cancelled,now_ms()+(download?120000:20000)};
+    Transfer t={-1,cancelled,now_ms()+(download?120000:20000),body,receipt};
     int rc=fetch(&t,host,url,data,capacity,received,download);
     if(rc==-1 && !cancelled())rc=fetch(&t,"release-assets.githubusercontent.com",url,data,capacity,received,0);
 #ifdef __3DS__
@@ -192,4 +257,19 @@ int release_get(char url[3072],uint8_t *data,uint32_t capacity,uint32_t *receive
     free(pool);
 #endif
     return cancelled()?NET_CANCEL:rc;
+}
+
+
+int release_get(char url[3072],uint8_t *data,uint32_t capacity,uint32_t *received,
+                int download,int (*cancelled)(void)){
+    const char *host=download?"github.com":"phantaaura.github.io";
+    if(!download && !strcmp(url,UPDATE_MIRROR))host="raw.githubusercontent.com";
+    *received=0;
+    return perform(host,NULL,NULL,url,data,capacity,received,download,cancelled);
+}
+int report_post(const char *body,char receipt[13],int (*cancelled)(void)){
+    char url[3072]="https://" REPORT_HOST "/v1/reports";
+    if(!REPORT_HOST[0] || !body || !*body || strlen(body)>6144)return NET_RESPONSE;
+    receipt[0]=0;
+    return perform(REPORT_HOST,body,receipt,url,NULL,0,NULL,0,cancelled);
 }
