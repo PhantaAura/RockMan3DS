@@ -3,6 +3,16 @@
   "use strict";
   const builds = [
   {
+    "tag": "v1.5.5",
+    "revision": 17,
+    "built": "2026-12-31",
+    "notes": "Fixes cutscene crashes and improves dialogue rendering, audio recovery, area loading and Wi-Fi timeouts.",
+    "sha256": {
+      "cia": "31781c4eb272fb35b7793e6693a06daa307eead44614dc0ab7d2852552332c64",
+      "3dsx": "c1b678c6c90df31f1fe19af8248c2d1ea3a229ce0655d600ba6984e3aefba589"
+    }
+  },
+  {
     "tag": "v1.5.4",
     "revision": 16,
     "built": "2026-12-30",
