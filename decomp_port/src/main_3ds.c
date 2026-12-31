@@ -11,6 +11,7 @@
 extern void psx_threads_init_tot(void);
 extern bool psx_gpu_init_3ds(void);
 extern void psx_gpu_shutdown_3ds(void);
+extern const char *psx_cd_missing_asset(void);
 extern void psx_cd_init_index(const char *base_dir);
 extern void psx_cd_set_paused(int paused);
 extern void psx_cd_shutdown(void);
@@ -163,6 +164,17 @@ int main(int argc, char **argv) {
     int language=psx_language_pack();
     if(language<0){
         show_fatal_error_and_wait("Incomplete language pack. Replace or rename the language folder.");
+        aptUnhook(&g_apt_hook);
+        gfxExit();
+        return 1;
+    }
+
+    const char *missing = psx_cd_missing_asset();
+    if (missing) {
+        char msg[256];
+        snprintf(msg, sizeof(msg), "Missing or incomplete: %s\nRe-extract game data. Keep your saves folder.", missing);
+        psx_logf("ERR: %s", msg);
+        show_fatal_error_and_wait(msg);
         aptUnhook(&g_apt_hook);
         gfxExit();
         return 1;

@@ -164,7 +164,7 @@ static void ensure_frame_began(void) {
 static DrawBatch g_initial_batches[MAX_PSX_BATCHES];
 static DrawBatch *g_batches = g_initial_batches;
 static uint32_t g_batch_capacity = MAX_PSX_BATCHES;
-static TexCacheEntry g_tex_cache[TEX_CACHE_SLOTS];
+static TexCacheEntry g_tex_cache[TEX_CACHE_SLOTS + 1]; /* Last entry never enters the signed hash. */
 static int g_tex_slot_cap = TEX_NORMAL_SLOTS;
 static bool g_tex_alloc_blocked;
 
@@ -249,6 +249,13 @@ bool psx_gpu_init_3ds(void) {
     }
     g_vbo = g_vbo_buf[0];
 
+    TexCacheEntry *atlas = &g_tex_cache[TEX_CACHE_SLOTS];
+    if (C3D_TexInit(&atlas->tex, 256, 256, GPU_RGBA5551)) {
+        C3D_TexSetFilter(&atlas->tex, GPU_NEAREST, GPU_NEAREST);
+        C3D_TexSetWrap(&atlas->tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+        atlas->inited = atlas->compact = atlas->has_opaque = 1;
+    } else psx_logf("WARN: small sprite reserve unavailable");
+
     if (!psx_botui_init(&g_shader_prog, g_u_proj, g_u_eye)) return false;
     psx_logf("citro3d PICA200 GPU initialized (400x240 3D top + 320x240 bot UI, %d tex slots, linearFree=%u KB)",
              g_tex_slot_cap, (unsigned)(linearSpaceFree() / 1024u));
@@ -261,7 +268,7 @@ void psx_gpu_shutdown_3ds(void) {
     if (g_batches != g_initial_batches) free(g_batches);
     g_batches = g_initial_batches;
     g_batch_capacity = MAX_PSX_BATCHES;
-    for (int i = 0; i < TEX_CACHE_SLOTS; i++) {
+    for (int i = 0; i <= TEX_CACHE_SLOTS; i++) {
         if (g_tex_cache[i].inited) {
             C3D_TexDelete(&g_tex_cache[i].tex);
             g_tex_cache[i].inited = 0;
@@ -1086,9 +1093,65 @@ static inline uint32_t min_ot_words_for_cmd(uint8_t cmd) {
     return 1u;
 }
 
+/* Moji's font is a 21-column grid of 12x12 sprites at (960,256).
+ * Reserve the tail of the existing buffers in case growth fails. */
+enum { DRAW_WORLD, DRAW_UI, DRAW_FONT };
+static unsigned draw_class;
+static struct {
+    unsigned bad_ptr, bad_len, textures, vertices, batches, sprites;
+    unsigned glyphs, missing, clipped, rescued, hud;
+} drops;
+
+static unsigned reserved_quads(unsigned priority) {
+    return priority == DRAW_FONT ? 0 : priority == DRAW_UI ? 192 : 384;
+}
+
+static bool is_font_sprite(unsigned page, unsigned w, unsigned h) {
+    return (page & 0x19f) == 0x1f && w == 12 && h == 12;
+}
+
+/* Emergency 16x16 cells are immutable until both eyes have submitted.
+ * Sample the actual OT-time VRAM, including texture window and palette.
+ * Semi-transparent primitives need two alpha levels, so never convert them. */
+static int rescue_sprite(uint16_t page, uint16_t clut, bool semi, int w, int h,
+                         int *u, int *v) {
+    TexCacheEntry *atlas = &g_tex_cache[TEX_CACHE_SLOTS];
+    unsigned depth = (page >> 7) & 3;
+    bool font = draw_class == DRAW_FONT;
+    if (!atlas->inited || semi || depth == 3 || w < 1 || h < 1 || w > 16 || h > 16 ||
+        drops.rescued == 256 || (!font && drops.hud == 64)) return -1;
+
+    unsigned cell = drops.rescued++;
+    if (!font) ++drops.hud;
+    unsigned x0 = (cell & 15) * 16, y0 = (cell >> 4) * 16;
+    unsigned px = (page & 15) * 64, py = (page & 16) * 16;
+    unsigned cx = (clut & 63) * 16, cy = (clut >> 6) & 511;
+    ensure_frame_began();
+    uint16_t *dst = atlas->tex.data;
+    for (int y = 0; y < h; ++y) {
+        unsigned sy = window_coord((*v + y) & 255, g_window >> 5, g_window >> 15);
+        const uint16_t *row = g_vram[py + sy];
+        for (int x = 0; x < w; ++x) {
+            unsigned sx = window_coord((*u + x) & 255, g_window, g_window >> 10);
+            unsigned word = row[(px + (sx >> (2 - depth))) & 1023];
+            if (depth < 2) {
+                unsigned bits = 4u << depth;
+                unsigned index = (word >> ((sx * bits) & 15)) & ((1u << bits) - 1);
+                word = g_vram[cy][(cx + index) & 1023];
+            }
+            unsigned tile = ((y0 + y) >> 3) * 32 + ((x0 + x) >> 3);
+            dst[tile * 64 + g_morton8[y & 7][x & 7]] = opaque_texel(word);
+        }
+    }
+    *u = x0;
+    *v = y0;
+    return TEX_CACHE_SLOTS;
+}
+
 static inline bool ensure_vbo_room(uint32_t need) {
+    need += 6u * reserved_quads(draw_class);
     if (g_cur_verts + need <= g_vert_capacity) return true;
-    if (g_vert_capacity < MAX_PSX_VERTS * 4u &&
+    if (!drops.vertices && g_vert_capacity < MAX_PSX_VERTS * 4u &&
         linearSpaceFree() > 2u * g_vert_capacity * sizeof(PsxVert) + 1024u * 1024u) {
         PsxVert *larger = (PsxVert *)linearAlloc(2u * g_vert_capacity * sizeof(PsxVert));
         if (larger) {
@@ -1101,6 +1164,7 @@ static inline bool ensure_vbo_room(uint32_t need) {
             return true;
         }
     }
+    ++drops.vertices;
     if (g_vbo_overflow_warns < 8) {
         g_vbo_overflow_warns++;
         psx_logf("WARN: VBO vertex cap reached (%u) at frame %u", (unsigned)g_vert_capacity, (unsigned)g_frame_count);
@@ -1123,7 +1187,8 @@ static inline DrawBatch *acquire_batch(uint32_t nverts, int tex_slot, uint8_t ra
             return prev;
         }
     }
-    if (g_cur_batches >= g_batch_capacity && g_batch_capacity < 4u * MAX_PSX_BATCHES) {
+    uint32_t required = g_cur_batches + reserved_quads(draw_class);
+    if (!drops.batches && required >= g_batch_capacity && g_batch_capacity < 4u * MAX_PSX_BATCHES) {
         DrawBatch *larger = (DrawBatch *)malloc(2u * g_batch_capacity * sizeof(*larger));
         if (larger) {
             memcpy(larger, g_batches, g_cur_batches * sizeof(*larger));
@@ -1132,7 +1197,8 @@ static inline DrawBatch *acquire_batch(uint32_t nverts, int tex_slot, uint8_t ra
             g_batch_capacity *= 2u;
         }
     }
-    if (g_cur_batches >= g_batch_capacity) {
+    if (required >= g_batch_capacity) {
+        ++drops.batches;
         if (g_vbo_overflow_warns++ < 8) psx_logf("WARN: batch capacity reached");
         return NULL;
     }
@@ -1230,6 +1296,12 @@ static void set_opaque_blend(void) {
     C3D_BlendingColor(0);
 }
 
+/* RGB8 targets consume the low 24 bits (B,G,R in memory).
+ * An RGBA8 clear would put the alpha byte in blue and discard red. */
+static inline uint32_t rgb8_clear(uint8_t r, uint8_t g, uint8_t b) {
+    return ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
+}
+
 void DrawOTag(u_long *ot) {
     u64 t_enter = svcGetSystemTick();
     if (!g_psx_in_interp_frame && g_prof_last_end_tick != 0) {
@@ -1251,6 +1323,7 @@ void DrawOTag(u_long *ot) {
     float slider = g_3ds_stereo_enabled ? osGet3DSliderState() : 0.0f;
     bool stereo_on = (slider > 0.01f);
 
+    memset(&drops, 0, sizeof(drops));
     g_tex_alloc_blocked = false;
     ++g_pass; /* Distinct even for two submissions in one simulation tick. */
     g_cur_tpage = g_draw_env.tpage;
@@ -1284,6 +1357,7 @@ void DrawOTag(u_long *ot) {
     while (cur != 0x00FFFFFFu && cur != 0 && guard < 65536) {
         guard++;
         if (!is_valid_ot_ptr(cur)) {
+            ++drops.bad_ptr;
             static int bad_ot_logs = 0;
             if (bad_ot_logs < 8) {
                 bad_ot_logs++;
@@ -1320,7 +1394,8 @@ void DrawOTag(u_long *ot) {
             continue;
         }
         if (cur + (len + 1u) * 4u > (uintptr_t)__end__) {
-            psx_logf("ERR: OT prim len=%u overflows RAM at 0x%08X (skipped)", (unsigned)len, (unsigned)cur);
+            ++drops.bad_len;
+            if (drops.bad_len == 1) psx_logf("ERR: OT prim len=%u overflows RAM at 0x%08X (skipped)", (unsigned)len, (unsigned)cur);
             cur = next;
             continue;
         }
@@ -1330,12 +1405,14 @@ void DrawOTag(u_long *ot) {
             uint8_t cmd = (uint8_t)(words[1] >> 24);
             uint32_t need_words = min_ot_words_for_cmd(cmd);
             if (len < need_words || (cur + (need_words + 1u) * 4u > (uintptr_t)__end__)) {
+                ++drops.bad_len;
                 cur = next;
                 continue;
             }
             uint8_t semi = (cmd & 0x02) ? 1 : 0;
             uint8_t raw  = (cmd & 0x01) ? 1 : 0;
             uint8_t base = cmd & 0xFC;
+            draw_class = (base >= 0x60 && base <= 0x7c) ? DRAW_UI : DRAW_WORLD;
 
             if (cmd == 0xE1) {
                 g_cur_tpage = (uint16_t)(words[1] & 0xFFFFu);
@@ -1376,7 +1453,18 @@ void DrawOTag(u_long *ot) {
                 const SPRT *s = (const SPRT *)cur;
                 float w = (base == 0x64) ? (float)s->w : (base == 0x74 ? 8.0f : 16.0f);
                 float h = (base == 0x64) ? (float)s->h : w;
+                int u = s->u0, v = s->v0;
+                bool font = is_font_sprite(g_cur_tpage, w, h);
+                if (font) {
+                    draw_class = DRAW_FONT;
+                    ++drops.glyphs;
+                    float x = s->x0 + ox, y = s->y0 + oy;
+                    if (!g_clip_w || !g_clip_h || x + w <= g_clip_x || y + h <= g_clip_y ||
+                        x >= g_clip_x + g_clip_w || y >= g_clip_y + g_clip_h) ++drops.clipped;
+                }
+                uint32_t before = g_cur_verts;
                 int slot = resolve_tex_slot(g_cur_tpage, s->clut, semi);
+                if (slot < 0) slot = rescue_sprite(g_cur_tpage, s->clut, semi, w, h, &u, &v);
                 if (slot >= 0) {
                     float x0 = (float)s->x0 + ox, y0 = (float)s->y0 + oy;
                     float dw = w;
@@ -1384,14 +1472,18 @@ void DrawOTag(u_long *ot) {
                         x0 = -40.0f + x0 * 1.25f;
                         dw = w * 1.25f;
                     }
-                    float u0 = ((float)s->u0 + 0.02f) * (1.0f / 256.0f), v0_t = ((float)s->v0 + 0.02f) * (1.0f / 256.0f);
-                    float u1 = ((float)s->u0 + w - 0.02f) * (1.0f / 256.0f), v1_t = ((float)s->v0 + h - 0.02f) * (1.0f / 256.0f);
+                    float u0 = ((float)u + 0.02f) * (1.0f / 256.0f), v0_t = ((float)v + 0.02f) * (1.0f / 256.0f);
+                    float u1 = ((float)u + w - 0.02f) * (1.0f / 256.0f), v1_t = ((float)v + h - 0.02f) * (1.0f / 256.0f);
                     PsxVert p0 = make_v(x0,      y0,     u0, v0_t, s->r0, s->g0, s->b0);
                     PsxVert p1 = make_v(x0 + dw, y0,     u1, v0_t, s->r0, s->g0, s->b0);
                     PsxVert p2 = make_v(x0,      y0 + h, u0, v1_t, s->r0, s->g0, s->b0);
                     PsxVert p3 = make_v(x0 + dw, y0 + h, u1, v1_t, s->r0, s->g0, s->b0);
                     uint8_t abr = (uint8_t)((g_cur_tpage >> 5) & 3);
                     emit_quad(&p0, &p1, &p2, &p3, slot, raw, semi, abr, 1);
+                } else ++drops.textures;
+                if (before == g_cur_verts) {
+                    ++drops.sprites;
+                    if (font) ++drops.missing;
                 }
             } else if (base == 0x20) {
                 const POLY_F4 *q = (const POLY_F4 *)cur;
@@ -1435,6 +1527,7 @@ void DrawOTag(u_long *ot) {
                 const POLY_FT3 *q = (const POLY_FT3 *)cur;
                 g_cur_tpage = q->tpage;
                 int slot = resolve_tex_slot(q->tpage, q->clut, semi);
+                if (slot < 0) ++drops.textures;
                 if (slot >= 0) {
                     PsxVert v0 = make_v_tex(q->x0 + ox, q->y0 + oy, q->u0, q->v0, q->r0, q->g0, q->b0);
                     PsxVert v1 = make_v_tex(q->x1 + ox, q->y1 + oy, q->u1, q->v1, q->r0, q->g0, q->b0);
@@ -1445,6 +1538,7 @@ void DrawOTag(u_long *ot) {
                 const POLY_FT4 *q = (const POLY_FT4 *)cur;
                 g_cur_tpage = q->tpage;
                 int slot = resolve_tex_slot(q->tpage, q->clut, semi);
+                if (slot < 0) ++drops.textures;
                 if (slot >= 0) {
                     PsxVert v0 = make_v_tex(q->x0 + ox, q->y0 + oy, q->u0, q->v0, q->r0, q->g0, q->b0);
                     PsxVert v1 = make_v_tex(q->x1 + ox, q->y1 + oy, q->u1, q->v1, q->r0, q->g0, q->b0);
@@ -1475,6 +1569,7 @@ void DrawOTag(u_long *ot) {
                 const POLY_GT3 *q = (const POLY_GT3 *)cur;
                 g_cur_tpage = q->tpage;
                 int slot = resolve_tex_slot(q->tpage, q->clut, semi);
+                if (slot < 0) ++drops.textures;
                 if (slot >= 0) {
                     PsxVert v0 = make_v_tex(q->x0 + ox, q->y0 + oy, q->u0, q->v0, q->r0, q->g0, q->b0);
                     PsxVert v1 = make_v_tex(q->x1 + ox, q->y1 + oy, q->u1, q->v1, q->r1, q->g1, q->b1);
@@ -1485,6 +1580,7 @@ void DrawOTag(u_long *ot) {
                 const POLY_GT4 *q = (const POLY_GT4 *)cur;
                 g_cur_tpage = q->tpage;
                 int slot = resolve_tex_slot(q->tpage, q->clut, semi);
+                if (slot < 0) ++drops.textures;
                 if (slot >= 0) {
                     PsxVert v0 = make_v_tex(q->x0 + ox, q->y0 + oy, q->u0, q->v0, q->r0, q->g0, q->b0);
                     PsxVert v1 = make_v_tex(q->x1 + ox, q->y1 + oy, q->u1, q->v1, q->r1, q->g1, q->b1);
@@ -1498,6 +1594,22 @@ void DrawOTag(u_long *ot) {
         cur = next;
     }
 
+    if (guard == 65536 && cur && cur != 0x00FFFFFFu) ++drops.bad_ptr;
+    if (drops.rescued) {
+        unsigned rows = (drops.rescued + 15) / 16;
+        GSPGPU_FlushDataCache(g_tex_cache[TEX_CACHE_SLOTS].tex.data, rows * 16 * 256 * 2);
+    }
+    /* Count each submission independently. Throttle SD writes on persistent
+     * pressure and keep clipped (e.g. scrolling) glyphs separate from loss. */
+    static unsigned warnings, font_warnings;
+    unsigned lost = drops.textures + drops.vertices + drops.batches + drops.bad_ptr + drops.bad_len;
+    if ((drops.missing && ++font_warnings <= 8) ||
+        ((lost || drops.rescued) && (++warnings <= 8 || warnings % 120 == 0)) ||
+        (drops.glyphs && g_pass % 300 == 0)) {
+        psx_logf("%sGPU pass=%u font=%u missing=%u clipped=%u rescued=%u sprite_lost=%u tex=%u vbo=%u batch=%u ptr=%u len=%u",
+                 lost ? "WARN: " : "", (unsigned)g_pass, drops.glyphs, drops.missing, drops.clipped,
+                 drops.rescued, drops.sprites, drops.textures, drops.vertices, drops.batches, drops.bad_ptr, drops.bad_len);
+    }
     if (!g_psx_in_interp_frame) g_frame_count++;
     else ++g_mid_count;
     g_total_prims += prims;
@@ -1512,12 +1624,8 @@ void DrawOTag(u_long *ot) {
         ensure_frame_began();
         u64 t_sub0 = svcGetSystemTick();
 
-        uint32_t clear_rgba = 0x000000FFu;
-        if (g_disp_mask && g_draw_env.isbg) {
-            clear_rgba = ((uint32_t)g_draw_env.r0 << 24) |
-                         ((uint32_t)g_draw_env.g0 << 16) |
-                         ((uint32_t)g_draw_env.b0 << 8) | 0xFFu;
-        }
+        uint32_t clear_rgb = g_disp_mask && g_draw_env.isbg
+            ? rgb8_clear(g_draw_env.r0, g_draw_env.g0, g_draw_env.b0) : 0;
 
         int num_eyes = stereo_on ? 2 : 1;
         int disp_h = g_disp_env.disp.h;
@@ -1532,7 +1640,7 @@ void DrawOTag(u_long *ot) {
             float eye_shift = (num_eyes == 1) ? 0.0f : ((eye == 0) ? -slider : slider);
 
             if (!g_target_valid[eye] || !g_disp_mask || g_draw_env.isbg)
-                C3D_RenderTargetClear(tgt, C3D_CLEAR_COLOR, clear_rgba, 0);
+                C3D_RenderTargetClear(tgt, C3D_CLEAR_COLOR, clear_rgb, 0);
             g_target_valid[eye] = true;
             C3D_FrameDrawOn(tgt);
 

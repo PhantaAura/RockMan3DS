@@ -80,31 +80,86 @@ static int retry_io(int r) {
     return r==MBEDTLS_ERR_SSL_WANT_READ || r==MBEDTLS_ERR_SSL_WANT_WRITE;
 }
 
-static int fetch(Transfer *t,const char *host,char url[3072],uint8_t *data,
-                 uint32_t capacity,uint32_t *received,int allow_redirect) {
-    struct addrinfo hints={0},*list=NULL;
+#ifdef __3DS__
+/* SOC DNS calls cannot be cancelled. Only one network job runs at once.
+ * A timed-out lookup retains its own hostname, results and SOC memory
+ * until the next job can join it. Never retain a report or Transfer. */
+static struct {
+    Thread thread;
+    void *pool;
+    char host[128];
+    struct addrinfo *list;
+    struct sockaddr_in fallback;
+    int detail;
+} dns;
+
+static void resolve_host(void *unused) {
+    (void)unused;
+    struct addrinfo hints={0};
     hints.ai_family=AF_INET;
     hints.ai_socktype=SOCK_STREAM;
-    struct addrinfo fallback={0};
-    struct sockaddr_in endpoint={0};
-    net_detail=getaddrinfo(host,"443",&hints,&list);
-    if(net_detail || !list){
-#ifdef __3DS__
-        /* Older SOC implementations may fail service-name resolution. */
-        struct hostent *answer=gethostbyname(host);
-        if(!answer || answer->h_addrtype!=AF_INET || answer->h_length!=4 ||
-           !answer->h_addr_list || !answer->h_addr_list[0])return NET_DNS;
-        endpoint.sin_family=AF_INET;
-        endpoint.sin_port=htons(443);
-        memcpy(&endpoint.sin_addr,answer->h_addr_list[0],4);
-        fallback.ai_addr=(struct sockaddr*)&endpoint;
-        fallback.ai_addrlen=sizeof endpoint;
-        list=&fallback;
-#else
-        (void)endpoint;
-        return NET_DNS;
-#endif
+    dns.detail=getaddrinfo(dns.host,"443",&hints,&dns.list);
+    if(!dns.detail && dns.list)return;
+    struct hostent *answer=gethostbyname(dns.host);
+    if(!answer || answer->h_addrtype!=AF_INET || answer->h_length!=4 ||
+       !answer->h_addr_list || !answer->h_addr_list[0])return;
+    dns.fallback.sin_family=AF_INET;
+    dns.fallback.sin_port=htons(443);
+    memcpy(&dns.fallback.sin_addr,answer->h_addr_list[0],4);
+}
+
+static int reap_dns(void) {
+    if(!dns.thread)return 1;
+    if(R_FAILED(threadJoin(dns.thread,0)))return 0;
+    threadFree(dns.thread);
+    if(dns.list)freeaddrinfo(dns.list);
+    socExit();
+    free(dns.pool);
+    memset(&dns,0,sizeof(dns));
+    return 1;
+}
+
+static int lookup(Transfer *t,const char *host) {
+    if(dns.thread || strlen(host)>=sizeof(dns.host))return NET_DNS;
+    memset(&dns,0,sizeof(dns));
+    strcpy(dns.host,host);
+    dns.thread=threadCreate(resolve_host,NULL,16384,0x36,-2,false);
+    if(!dns.thread)return NET_SERVICE;
+    /* Count waits too, since the console clock can change. */
+    for(int i=0;i<200 && now_ms()<t->end;i++){
+        if(t->cancelled())return NET_CANCEL;
+        if(R_SUCCEEDED(threadJoin(dns.thread,25000000ULL))){
+            threadFree(dns.thread);
+            dns.thread=NULL;
+            net_detail=dns.detail;
+            return dns.list || dns.fallback.sin_family ? NET_OK : NET_DNS;
+        }
     }
+    net_detail=ETIMEDOUT;
+    return NET_DNS;
+}
+#endif
+
+static int fetch(Transfer *t,const char *host,char url[3072],uint8_t *data,
+                 uint32_t capacity,uint32_t *received,int allow_redirect) {
+    struct addrinfo fallback={0},*list=NULL;
+#ifdef __3DS__
+    int resolved=lookup(t,host);
+    if(resolved!=NET_OK)return resolved;
+    list=dns.list;
+    dns.list=NULL;
+    if(!list){
+        fallback.ai_addr=(struct sockaddr*)&dns.fallback;
+        fallback.ai_addrlen=sizeof dns.fallback;
+        list=&fallback;
+    }
+#else
+    struct addrinfo hints={0};
+    hints.ai_family=AF_INET;
+    hints.ai_socktype=SOCK_STREAM;
+    net_detail=getaddrinfo(host,"443",&hints,&list);
+    if(net_detail || !list)return NET_DNS;
+#endif
     for(struct addrinfo *a=list;a && !t->cancelled();a=a->ai_next) {
         t->fd=socket(AF_INET,SOCK_STREAM,0);
         if(t->fd<0)continue;
@@ -230,6 +285,7 @@ static int perform(const char *host,const char *body,char *receipt,char url[3072
     if(strncmp(url,"https://",8) || strncmp(url+8,host,strlen(host)) ||
        url[8+strlen(host)]!='/')return NET_RESPONSE;
 #ifdef __3DS__
+    if(!reap_dns())return NET_DNS;
     /* Wi-Fi association can finish after app startup or HOME resume.
      * AC status is advisory. Never reject a working socket based on it. */
     if(R_SUCCEEDED(acInit())){
@@ -253,8 +309,8 @@ static int perform(const char *host,const char *body,char *receipt,char url[3072
     if(rc==-1 && !cancelled())rc=fetch(&t,"release-assets.githubusercontent.com",url,data,capacity,received,0);
 #ifdef __3DS__
     sslcExit();
-    socExit();
-    free(pool);
+    if(dns.thread)dns.pool=pool;
+    else {socExit();free(pool);}
 #endif
     return cancelled()?NET_CANCEL:rc;
 }

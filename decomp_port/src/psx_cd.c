@@ -1,5 +1,6 @@
 #include <3ds.h>
 #include <errno.h>
+#include <sys/stat.h>
 #include "psx_mem.h"
 #include "psyq/libcd.h"
 #include <stdio.h>
@@ -24,6 +25,7 @@ static char g_base_dir[192] = "sdmc:/3ds/RockMan3DS";
 static DiscFileEntry g_files[MAX_DISC_FILES];
 static int g_file_count = 0;
 static int language_pack;
+static int index_incomplete;
 
 /* Cached open file for fast sequential sector reads (64 KB stdio buffer, zero fseek when sequential!) */
 static int g_open_idx = -1;
@@ -88,6 +90,7 @@ int CdPosToInt(CdlLOC *p) {
 
 void psx_cd_init_index(const char *base_dir) {
     language_pack=0;
+    index_incomplete=1;
     if (g_open_fp) fclose(g_open_fp);
     g_open_fp = NULL;
     g_open_idx = g_open_next_lba = -1;
@@ -147,12 +150,38 @@ void psx_cd_init_index(const char *base_dir) {
             snprintf(e->path, sizeof(e->path), "%s", rel);
         }
     }
-    if(language_pack && (skipped || ferror(f) || g_file_count!=247))language_pack=-1;
+    index_incomplete = skipped || ferror(f) || g_file_count != 247;
+    if (language_pack && index_incomplete) language_pack = -1;
     fclose(f);
     psx_logf("CD index loaded: %d files from %s (skipped=%d)", g_file_count, idx_path, skipped);
 }
 
 int psx_language_pack(void){return language_pack;}
+
+/* Both installer modes retain the full index. Compact omits XA, and
+ * neither mode needs the original disc logo movie. Check once at boot. */
+const char *psx_cd_missing_asset(void) {
+    if (index_incomplete) return "disc_lba.txt";
+    for (int i = 0; i < g_file_count; i++) {
+        DiscFileEntry *e = &g_files[i];
+        const char *ext = strrchr(e->path, '.');
+        if (ext && (!strcmp(ext, ".XA") || !strcmp(ext, ".STR"))) continue;
+        if (language_pack && !strncmp(e->path, "language/", 9)) continue;
+        char path[384];
+        struct stat st;
+        snprintf(path, sizeof(path), "%s/%s", g_base_dir, e->path);
+        if (!stat(path, &st) && S_ISREG(st.st_mode) && st.st_size >= e->size) continue;
+        if (!language_pack) {
+            snprintf(path, sizeof(path), "%s/mods/%s", g_base_dir, e->path);
+            if (!stat(path, &st) && S_ISREG(st.st_mode) && st.st_size > 0 &&
+                st.st_size <= 512L*1024*1024 &&
+                (i+1 == g_file_count || (st.st_size+2047)/2048 <= g_files[i+1].lba_start - e->lba_start))
+                continue;
+        }
+        return e->path;
+    }
+    return NULL;
+}
 
 static bool read_lba_user_data(int32_t lba, uint8_t *dst2048) {
     memset(dst2048, 0, 2048);
@@ -289,12 +318,30 @@ u_long CdReadyCallback(CdlCB func) {
     return (u_long)(uintptr_t)prev;
 }
 
-int CdSync(int mode, u_char *result) {
-    (void)mode;
-    if (result) {
-        result[0] = g_xa_playing ? (CdlStatStandby | CdlStatRead) : CdlStatStandby;
+static u_char cd_drive_status(void) {
+    return CdlStatStandby | ((g_reading || g_xa_playing) ? CdlStatRead : 0);
+}
+
+/* Pause and seek finish locally. Their callbacks may be registered just
+ * after CdControl. Deliver once, even if the callback polls or queues work. */
+static void cd_finish_sync(void) {
+    if (!g_sync_pending) return;
+    g_sync_pending = 0;
+    CdlCB cb = g_sync_cb;
+    if (cb) {
+        u_char response[sizeof(g_sync_res)];
+        memcpy(response, g_sync_res, sizeof(response));
+        cb(g_sync_status, response);
     }
-    return CdlComplete;
+}
+
+int CdSync(int mode, u_char *result) {
+    /* The retail poll loop does not yield to psx_cd_tick. Command completion
+     * is independent of sector delivery via CdReadyCallback. */
+    (void)mode;
+    cd_finish_sync();
+    if (result) result[0] = cd_drive_status();
+    return g_sync_pending ? 0 : CdlComplete;
 }
 
 /* Missing Compact files stay absent until the next disc index load.
@@ -322,8 +369,7 @@ static void start_xa_at(int32_t lba, uint8_t file, uint8_t channel) {
 }
 
 static int cd_exec_cmd(u_char com, u_char *param, u_char *result, int blocking) {
-    u_char stat = CdlStatStandby;
-    if (g_xa_playing) stat |= CdlStatRead;
+    u_char stat = cd_drive_status();
 
     switch (com) {
         case CdlNop:
@@ -456,13 +502,7 @@ void psx_cd_shutdown(void) {
 /* Called once per frame from VSync / DrawOTag to pump CD callbacks safely */
 void psx_cd_tick(void) {
     /* 1. Deliver pending async CdlComplete (CdlPause / CdlSeekL) */
-    if (g_sync_pending) {
-        g_sync_pending = 0;
-        CdlCB cb = g_sync_cb;
-        if (cb) {
-            cb(g_sync_status, g_sync_res);
-        }
-    }
+    cd_finish_sync();
 
     /* 2. Pump real XA ADPCM stream (or wall-clock 150/75 sec/s silent fallback if .XA missing) */
     if (g_xa_playing) {

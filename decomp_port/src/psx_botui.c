@@ -604,7 +604,7 @@ void psx_botui_draw(C3D_RenderTarget *target, float slider_3d, uint32_t frame_co
     }
     previous_phase=phase;
 
-    C3D_RenderTargetClear(target, C3D_CLEAR_COLOR, 0x060D20FFu, 0);
+    C3D_RenderTargetClear(target, C3D_CLEAR_COLOR, 0x060D20u, 0);
     C3D_FrameDrawOn(target);
     C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
     C3D_CullFace(GPU_CULL_NONE);

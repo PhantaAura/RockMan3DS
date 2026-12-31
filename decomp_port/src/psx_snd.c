@@ -299,6 +299,8 @@ typedef struct {
     int valid;
     int playing;
     int eos;
+    uint8_t *owned;
+    size_t owned_size;
     int loop_count; /* 0 = infinite, >0 = remaining loops */
     const uint8_t *start;
     const uint8_t *end;
@@ -349,8 +351,15 @@ static size_t seq_ram_available(const uint8_t *p) {
     if (at < base || at - base >= sizeof(g_psx_ram)) return 0;
     return sizeof(g_psx_ram) - (at - base);
 }
+/* Overlay loads reuse PS1 memory. Keep only the bounded event data
+ * for open tracks, outside the 3DS linear audio and graphics pools. */
+static void seq_release(SeqSlot *sl) {
+    for (int i = 0; i < sl->sub_count; ++i) free(sl->sub[i].owned);
+    memset(sl, 0, sizeof(*sl));
+}
+
 static void seq_track_reset(SeqTrack *t) {
-    size_t avail = seq_ram_available(t->start);
+    size_t avail = t->owned && t->start == t->owned ? t->owned_size : seq_ram_available(t->start);
     uintptr_t start = (uintptr_t)t->start, end = (uintptr_t)t->end;
     if (!avail || end <= start || end - start > avail) {
         t->valid = t->playing = 0;
@@ -610,6 +619,7 @@ static int32_t g_xa_next_lba = 0;
 static int g_xa_stride = 32; /* sectors per audio sector at 2x (8=37.8k stereo, 16=18.9k stereo/37.8k mono, 32=18.9k mono) */
 static int g_xa_write_idx = 0;
 static int g_xa_eof = 0;
+static int g_xa_read_failed;
 static int g_xa_had_audio = 0;
 static uint8_t g_xa_file_no = 1;
 static uint8_t g_xa_chan_no = 0;
@@ -710,21 +720,35 @@ static int decode_xa_sector_adpcm(const uint8_t *sec2352, int16_t *dst_pcm, int 
 static const uint8_t *xa_read_next_sector_seq(void) {
     if (!g_xa_fp || g_xa_cur_lba >= g_xa_end_lba) return NULL;
     if (g_xa_rbuf_pos >= g_xa_rbuf_count) {
+        if (g_xa_read_failed) return NULL;
         int32_t rem = g_xa_end_lba - g_xa_cur_lba;
         int want = (rem < XA_READ_SECTORS) ? (int)rem : XA_READ_SECTORS;
         FILE *fp = g_xa_fp;
-        g_xa_reading = fp;
-        LightLock_Unlock(&g_xa_lock);
-        size_t got = fread(g_xa_rbuf, XA_SECTOR_BYTES, (size_t)want, fp);
-        LightLock_Lock(&g_xa_lock);
-        g_xa_reading = NULL;
-        if (fp != g_xa_fp) {
+        /* A short stdio read can consume a partial sector. Retry from
+         * the exact file offset, never from the resulting file cursor. */
+        long offset = (long)(g_xa_cur_lba - g_xa_base_lba) * XA_SECTOR_BYTES;
+        size_t got = 0;
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            g_xa_reading = fp;
             LightLock_Unlock(&g_xa_lock);
-            fclose(fp);
+            if (attempt) clearerr(fp);
+            if (!attempt || fseek(fp, offset, SEEK_SET) == 0)
+                got = fread(g_xa_rbuf, XA_SECTOR_BYTES, (size_t)want, fp);
             LightLock_Lock(&g_xa_lock);
-            return NULL;
+            g_xa_reading = NULL;
+            if (fp != g_xa_fp) {
+                LightLock_Unlock(&g_xa_lock);
+                fclose(fp);
+                LightLock_Lock(&g_xa_lock);
+                return NULL;
+            }
+            if (got == (size_t)want) break;
         }
-        if (got == 0) return NULL;
+        if (got != (size_t)want) {
+            g_xa_read_failed = 1;
+
+            if (!got) return NULL;
+        }
         g_xa_rbuf_pos = 0;
         g_xa_rbuf_count = (int)got;
         if (g_xa_paused) return NULL; /* Keep the batch for resume. */
@@ -801,7 +825,13 @@ static void xa_fill_ring_locked(int max_slots) {
             int32_t pos = g_xa_cur_lba;
             const uint8_t *sec = xa_read_next_sector_seq();
             if (generation != g_xa_generation || g_xa_paused) return;
-            if (!sec) { g_xa_eof = 1; break; }
+            if (!sec) {
+                /* Keep queued audio and the normal DSP clock. A damaged
+                 * stream runs silently until the next XA request. */
+                if (g_xa_read_failed) g_xa_cur_lba = limit;
+                else g_xa_eof = 1;
+                break;
+            }
             if (!(sec[18]&4) || sec[16]!=g_xa_file_no || sec[17]!=g_xa_chan_no) continue;
             int stereo = sec[19]&1, rate = (sec[19]&4) ? 18900 : 37800;
             bool change = g_xa_rate && (stereo != st || rate != rt);
@@ -919,6 +949,7 @@ int psx_xa_start(const char *path, int32_t base_lba, int32_t start_lba, int32_t 
     }
 
     if (g_xa_lock_inited) LightLock_Lock(&g_xa_lock);
+    g_xa_read_failed = 0;
     g_xa_fp = f;
     g_xa_base_lba = base_lba;
     g_xa_cur_lba = base_lba + rel_sec;
@@ -995,7 +1026,10 @@ int psx_xa_pump(int32_t *out_lba) {
     }
     if (playing_lba > g_xa_played_lba) g_xa_played_lba = playing_lba;
     if (out_lba) *out_lba = g_xa_played_lba;
+    int warn = g_xa_read_failed == 1;
+    if (warn) g_xa_read_failed = 2;
     if (g_xa_lock_inited) LightLock_Unlock(&g_xa_lock);
+    if (warn) psx_logf("WARN: XA short read after 3 attempts; using timed silence");
     return 1;
 }
 
@@ -1051,7 +1085,7 @@ void psx_snd_tick_60hz(void) {
 /* --- PsyQ libsnd / libspu public API --- */
 void SsInit(void) {
     memset(g_vabs, 0, sizeof(g_vabs));
-    memset(g_seqs, 0, sizeof(g_seqs));
+    for (int i = 0; i < MAX_SEQ_SLOTS; ++i) seq_release(&g_seqs[i]);
     memset(g_voices, 0, sizeof(g_voices));
     memset(g_pcm_cache, 0, sizeof(g_pcm_cache));
 
@@ -1101,13 +1135,17 @@ void SsInit(void) {
 }
 
 void SsQuit(void) {
+    for (int i = 0; i < MAX_SEQ_SLOTS; ++i) seq_release(&g_seqs[i]);
     psx_xa_stop();
     if (g_xa_thread) {
         g_xa_thread_run = 0;
         __sync_synchronize();
         /* Never free a live thread or its PCM ring. A pending device read
          * must complete, but stop prevents a second read or NDSP enqueue. */
-        threadJoin(g_xa_thread, U64_MAX);
+        if (R_FAILED(threadJoin(g_xa_thread, 1500000000ULL))) {
+            psx_logf("XA shutdown timed out; leaving live worker allocations intact");
+            return;
+        }
         threadFree(g_xa_thread);
         g_xa_thread = NULL;
     }
@@ -1177,6 +1215,20 @@ static int alloc_seq_slot(void) {
     return -1;
 }
 
+static void seq_capture(SeqTrack *t) {
+    size_t len = t->end - t->start;
+    if (!len || !(t->owned = malloc(len))) {
+        t->valid = 0;
+        t->start = t->end = NULL;
+        return;
+    }
+    memcpy(t->owned, t->start, len);
+    t->owned_size = len;
+    t->start = t->owned;
+    t->end = t->owned + len;
+    seq_track_reset(t);
+}
+
 short SsSeqOpen(u_long *addr, short vab_id) {
     int id = alloc_seq_slot();
     if (id < 0) return -1;
@@ -1198,10 +1250,10 @@ short SsSeqOpen(u_long *addr, short vab_id) {
         size_t lim = (max_avail < 65536u) ? max_avail : 65536u;
         t->end = p + lim; /* bounded by FF 2F 00 and g_psx_ram end */
         t->vol_l = t->vol_r = 1.0f;
-        seq_track_reset(t);
+        seq_capture(t);
     }
     if (!sl->sub[0].valid) {
-        sl->in_use = 0;
+        seq_release(sl);
         psx_logf("WARN: unable to open music sequence");
         return -1;
     }
@@ -1231,7 +1283,7 @@ void SsSeqStop(short seq_access_num) {
 void SsSeqClose(short seq_access_num) {
     if (seq_access_num < 0 || seq_access_num >= MAX_SEQ_SLOTS) return;
     seq_stop_voices(seq_access_num, -1);
-    g_seqs[seq_access_num].in_use = 0;
+    seq_release(&g_seqs[seq_access_num]);
 }
 
 static void refresh_seq_voice_vols(int slot, int sub, float vl, float vr) {
@@ -1289,14 +1341,14 @@ short SsSepOpen(u_long *addr, short vab_id, short seq_num) {
             t->start = dstart;
             t->end = dstart + dlen;
             t->vol_l = t->vol_r = 1.0f;
-            seq_track_reset(t);
+            seq_capture(t);
             cur = dstart + dlen;
         }
     }
     int valid = 0;
     for (int i = 0; i < n; ++i) valid += sl->sub[i].valid != 0;
     if (!valid) {
-        sl->in_use = 0;
+        seq_release(sl);
         psx_logf("WARN: unable to open music sequence collection");
         return -1;
     }
@@ -1328,7 +1380,7 @@ void SsSepStop(short sep_access_num, short seq_num) {
 void SsSepClose(short sep_access_num) {
     if (sep_access_num < 0 || sep_access_num >= MAX_SEQ_SLOTS) return;
     seq_stop_voices(sep_access_num, -1);
-    g_seqs[sep_access_num].in_use = 0;
+    seq_release(&g_seqs[sep_access_num]);
 }
 
 void SsSepSetVol(short sep_access_num, short seq_num, short voll, short volr) {

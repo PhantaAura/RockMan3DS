@@ -129,7 +129,120 @@ def guard_gate_effects(text):
     return text[:begin] + body + text[end:]
 
 
+def guard_scene_effects(name, text):
+    # Pool release routines compute a slot from the address before clearing
+    # be_flag. An absent child owns no slot, including during scene skips.
+    if name == 'code_8002E7A8.c':
+        text, n = re.subn(
+            r'void (?:func_80031(?:824|87C|988|A4C)|Close_(?:PL_SHL|SHL|EVE)_WORK)\(\w+ \*wp\)\n\{',
+            r'\g<0>\n    if (!wp) return;', text)
+        if n != 7:
+            raise ValueError('Unexpected pool release functions')
+        return text
+
+    # Guard only the effect setup. The parent must keep ticking and expiring
+    # even if the effects pool stays full for its entire lifetime.
+    def wrap(first, last, count=1):
+        nonlocal text
+        var = first.split()[0]
+        pattern = re.escape(first) + r'(?=\n +'+var+r'->be_flag)(.*?)' + re.escape(last)
+        def protect(m):
+            return first + ' if (' + var + ') {' + m[1] + last + ' }'
+        text, n = re.subn(pattern, protect, text, flags=re.S)
+        if n != count:
+            raise ValueError('Unexpected effect setup in ' + name)
+
+    ep = 'ep = (STAGE_FX *)func_80031618();'
+    if name == 'stcom35.c':
+        wrap('fx = func_80031618();', 'fx->routine_3 = 0xF0;\n        }')
+    elif name == 'r3_st00_1216C.c':
+        wrap('ep = func_80031618();', 'ep->routine_3 = 0x18;')
+        wrap(ep, 'ep->x_2C.value = ep->w_24 << 8;')
+    elif name == 'r3_st07.c':
+        wrap(ep, 'ep->flags |= 0x20;')
+        wrap('fx = (STAGE_FX *)func_80031618();', 'fx->flags |= 0x20;', 2)
+        text = text.replace('if (*child->anim_98 == 9)',
+                            'if (child && child->anim_98 && *child->anim_98 == 9)')
+    elif name == 'r3_st00.c':
+        wrap(ep, 'ep->z_20 = 0xDF0;')
+        wrap(ep, 'ep->z_20 = 0xE00;')
+        call = 'obj = Scene_obj_ent_open(&D_8011AE0C[i]);'
+        if text.count(call) != 1:
+            raise ValueError('Unexpected tutorial group')
+        text = text.replace(call, call + ' if (!obj) continue;')
+        text = text.replace('obj = wp->child_24;\n        '+ep,
+                            'obj = wp->child_24; if (!obj) return;\n        '+ep)
+
+    # Timed actors are optional in these scripts. Limit this to standalone
+    # writes, keeping camera changes and frame counters outside the guards.
+    aliases = {'r3_st00.c': 'child', 'r3_st07.c': r'child|other|obj|temp_v1(?:_\d+)?',
+               'r3_st06_3438.c': 'child'}
+    if name in aliases:
+        actor = r'wp->child_[0-9A-F]+|' + aliases[name]
+        def guarded(m):
+            refs = list(dict.fromkeys(re.findall(r'\b(' + actor + r')->', m[2])))
+            return m[1] + '{ if (' + ' && '.join(refs) + ') ' + m[2] + ' }'
+        text = re.sub(r'^( +)((?:' + actor + r')->[^;\n]+;)$', guarded, text, flags=re.M)
+    return text
+
+
+def guard_actor_groups(name, text):
+    """Keep required pairs together and allow independent effects to fail."""
+    def edit(old, new, count=1):
+        nonlocal text
+        if text.count(old) != count:
+            raise ValueError("Unexpected spawn layout in " + name + ": " + old)
+        text = text.replace(old, new)
+
+    if name == 'r3_st04.c':
+        # Followers copy their starting position from the lead actor.
+        edit('ep->value_C4 = lead->position;',
+             'if (ep && lead) ep->value_C4 = lead->position;', 2)
+    elif name == 'r3_st0f.c':
+        call = 'slot = func_8001EB98(D_80106144);'
+        edit(call, call + ' if (!slot) return 1;')
+    elif name == 'r3_st06_6618.c':
+        call = 'obj = Scene_obj_ent_open(D_80124434[i]);'
+        edit(call + '\n        } while (0);\n        obj->flags',
+             call + '\n        } while (0);\n        if (obj) obj->flags')
+    elif name == 'r3_st05_5E2C.c':
+        # Both entries are pool 0x60. Do not commit quest flags or leave
+        # half of the pair running when the second shell slot is unavailable.
+        call = 'obj->u_B8.part = func_8001EB98(&D_8013232C[1]);'
+        edit(call, 'if (!obj) return 1;\n                ' + call +
+             '\n                if (!obj->u_B8.part) { Close_SHL_WORK(obj); return 1; }')
+    elif name == 'r3_st05_24E28.c':
+        # These four visual spawns are independent of the completion effect.
+        for index, var, last, count in [
+            (0, 'obj', 'obj->value_44.words.integer = -0xC0;', 2),
+            (1, 'mark', 'mark->work_3 = (uint8)wp->rotation.y >> 6;', 1),
+            (2, 'obj', 'Obj_pos_set(obj, 0, 0, -0xC80);', 1),
+        ]:
+            call = f'{var} = func_8001EB98(&D_80132354[{index}]);'
+            edit(call, call + ' if (' + var + ') {', count)
+            edit(last, last + ' }', count)
+    elif name == 'r3_st05_11898.c':
+        # Walker init only changes routine/flags before requesting its child.
+        # Keep the parent and retry before animation or collision uses it.
+        call = 'D_801313DC[0](wp);'
+        edit(call, call + ' if (!wp->ctl.part_34) return;')
+        anchor = 'ctl->part_34->u_C.b.work_1 = wp->work_id;\n    }\n    else\n    {\n        '
+        edit(anchor + 'func_80031824(wp);', anchor + 'wp->routine_0 = 0;')
+        for i in range(3):
+            line = f'D_801380A0[{i}]->u_E.b.work_3 |= 1;'
+            edit(line, f'if (D_801380A0[{i}]) ' + line)
+        turn = 'turn = Muku(&wp->position, &D_801380A0[wp->u_C.b.work_1]->position,'
+        edit(turn, 'if ((unsigned)wp->u_C.b.work_1 >= 3 || !D_801380A0[wp->u_C.b.work_1]) break;\n            ' + turn, 2)
+    elif name == 'r3_st05_13E6C.c':
+        # Delay only the team manoeuvre until all three pairs are present.
+        check = 'if (D_80138078 == 0 && D_80138020 != '
+        edit(check, 'if (D_801380A0[0] && D_801380A0[1] && D_801380A0[2] && '
+             'D_801380B8[0] && D_801380B8[1] && D_801380B8[2] && D_80138078 == 0 && D_80138020 != ')
+    return text
+
+
 def guard_stage_spawns(name, text):
+    text = guard_actor_groups(name, text)
     if name == 'r3_st02.c':
         # Flight shots share five actors and an optional effect. Missing
         # actors must not stop the camera, timers, fade or landing transition.
@@ -229,6 +342,34 @@ def guard_city_hall_scene(text):
     if count < 20:
         raise ValueError('Unexpected City Hall actor references')
     return text[:match.start()] + body + text[match.end():]
+
+
+def guard_downtown_wagon(text):
+    """Retry the ST05 driver after the previous cast's deferred frees."""
+    # Scene 14 replaces three actors with 12 parts while two bystanders
+    # remain. Slot 17 is unavailable until the end of this frame. Reuse
+    # retail's whole driver setup, without rerunning the wagon initializer.
+    update = "void func_80111898(ST05_WAGON *wp)\n{"
+    init = "    ctl->part_44 = func_80031418();"
+    end = "        ctl->part_44->rotation = wp->rotation;\n    }"
+    dispatch = "        D_80131380[0](wp);\n    }"
+    cleanup = "    func_80031824(wp->value_36C);"
+    if any(text.count(marker) != 1 for marker in (update, init, end, dispatch, cleanup)):
+        raise ValueError("Unexpected ST05 wagon layout")
+    start = text.index(init)
+    stop = text.index(end, start) + len(end)
+    helper = ("static void dash_spawn_driver(ST05_WAGON *wp)\n{\n"
+              "    ST05_WAGON_CTL *ctl = &wp->ctl;\n" + text[start:stop] + "\n}\n\n")
+    text = text[:start] + "    dash_spawn_driver(wp);" + text[stop:]
+    text = text.replace(update, helper + update)
+    text = text.replace(dispatch, dispatch + """
+    else if (wp->routine_0 != 2 && (wp->ctl.flags_0 & 0x80) && !wp->ctl.part_44)
+    {
+        dash_spawn_driver(wp);
+    }
+    if (wp->routine_0 != 2 && (wp->ctl.flags_0 & 0x80) && !wp->ctl.part_44)
+        return;""")
+    return text.replace(cleanup, "    if (wp->value_36C) func_80031824(wp->value_36C);")
 
 
 def guard_city_hall_partner(text):
@@ -491,12 +632,15 @@ def main():
         rewritten = rewritten.replace(check, "if (!list || list[Game_work.area_no] != id)")
     if os.path.basename(args.src) == "code_8001F828.c":
         rewritten = guard_map_tiles(rewritten)
+    if os.path.basename(args.src) == "r3_st05_11898.c":
+        rewritten = guard_downtown_wagon(rewritten)
     if os.path.basename(args.src) == "r3_st06_194D8.c":
         rewritten = guard_city_hall_partner(rewritten)
     if os.path.basename(args.src) == "r3_st06_5D20.c":
         rewritten = guard_city_hall_scene(rewritten)
     if os.path.basename(args.src) == "r3_st1b_E5C.c":
         rewritten = guard_ending_actor(rewritten)
+    rewritten = guard_scene_effects(os.path.basename(args.src), rewritten)
     i_path = args.out + ".i"
     with open(i_path, "w") as f:
         f.write(rewritten)

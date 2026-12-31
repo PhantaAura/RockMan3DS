@@ -115,6 +115,11 @@ int depth,draws;
 #define gte_c_rt()
 #define gte_c_stlvnl(p) ((p)->vz=depth)
 #define gte_c_SetTransVector(p)
+/* r16 inlines the same operations. This tile bounds test supplies a fixed depth. */
+#define gte_inl_ldv0(p) gte_c_ldv0(p)
+#define gte_inl_mvmva_rt(x,y,z,s) gte_c_rt()
+#define gte_inl_stlvnl(p) gte_c_stlvnl(p)
+#define gte_inl_SetTransVector(p) gte_c_SetTransVector(p)
 #define tile_model_draw(p,v,i) (++draws)
 #define tile_model_draw_split(p,v,i) (++draws)
 ''' + span[:span.index('}')+1] + '\n' + definition('map_tile_draw') +
@@ -191,6 +196,12 @@ int main(void) {
     assert(SsSepOpen((u_long *)p,0,2)==0);
     assert(g_seqs[0].sub[0].wait_ticks==7 && !g_seqs[0].sub[1].valid);
     assert(SsSeqOpen((u_long *)p,0)==1);
+    memset(p,0,20);
+    seq_track_reset(&g_seqs[0].sub[0]);
+    assert(g_seqs[0].sub[0].wait_ticks==7);
+    assert(g_seqs[1].sub[0].start[4]==7);
+    seq_release(&g_seqs[0]);seq_release(&g_seqs[1]);
+    assert(!g_seqs[0].sub_count && !g_seqs[1].in_use);
     SeqTrack track = {0};
     track.start = g_psx_ram + 64;
     track.end = track.start + 8;
@@ -215,6 +226,7 @@ run('''
 #define XA_PCM_SAMPLES_MAX 4032
 #define NDSP_WBUF_QUEUED 1
 #define NDSP_WBUF_PLAYING 2
+static int g_xa_read_failed;
 static int g_xa_active=1,g_xa_paused,g_xa_fp=1,g_ndsp_ready=1,g_xa_eof,g_xa_write_idx;
 static int g_xa_rate,g_xa_stereo=-1,g_xa_stride=32,g_xa_next_lba,g_xa_cur_lba,g_xa_end_lba=70;
 static int g_xa_rbuf_pos,g_xa_file_no=1,g_xa_chan_no,g_xa_had_audio,g_stat_xa_secs;
@@ -227,6 +239,7 @@ static int16_t g_xa_pcm_ring[8*4032];
 static uint8_t sectors[70][2352];
 static struct { int status, frames, lba, span; } g_xa_bufs[8];
 static const uint8_t *xa_read_next_sector_seq(void) {
+    if (g_xa_read_failed) return NULL;
     ++g_xa_rbuf_pos;
     return sectors[g_xa_cur_lba++];
 }
@@ -272,6 +285,11 @@ int main(void) {
     g_xa_prev[0][0]=321;
     xa_fill_ring_locked(8);
     assert(!g_xa_bufs[0].status && g_xa_prev[0][0]==321 && !g_xa_eof);
+    replace_on_lock=0;g_xa_read_failed=1;
+    g_xa_cur_lba=g_xa_next_lba=10;g_xa_stride=8;
+    xa_fill_ring_locked(1);
+    assert(!g_xa_eof && g_xa_bufs[0].lba==10 && g_xa_next_lba==18);
+    assert(g_xa_cur_lba==18 && !g_xa_pcm_ring[0]);
 }
 ''')
 print('PASS XA gain, gaps, mono/stereo frames, format retry, EOF')
@@ -281,6 +299,7 @@ run('''
 #define XA_SECTOR_BYTES 2352
 #define XA_READ_SECTORS 8
 static FILE *g_xa_fp,*g_xa_reading,*replacement;
+static int g_xa_base_lba,g_xa_read_failed,attempts;
 static int locked=1, action, closed, g_xa_active=1, g_xa_paused, g_xa_eof;
 static int g_xa_had_audio, g_xa_write_idx, g_xa_cur_lba, g_xa_end_lba=12;
 static int g_xa_rbuf_pos,g_xa_rbuf_count,g_xa_lock_inited=1,g_ndsp_ready;
@@ -295,6 +314,9 @@ static int close_file(FILE *fp){assert(!locked);++closed;return fclose(fp);}
 ''' + section(snd,'void psx_xa_stop(void) {','void psx_xa_set_vol') + '''
 static size_t io(void *buf,size_t bytes,size_t count,FILE *fp){
     assert(!locked && fp==g_xa_reading && count<=XA_READ_SECTORS);
+    if(action==3 && ++attempts==1){fputc(1,fp);return 0;}
+    if(action==3)assert(ftell(fp)==XA_SECTOR_BYTES);
+    if(action==4){attempts++;return 0;}
     if(action==1){
         psx_xa_stop();
         assert(!closed && !g_xa_fp);
@@ -314,6 +336,11 @@ int main(void){
     assert(!xa_read_next_sector_seq() && locked && !g_xa_cur_lba);
     g_xa_paused=0;
     assert(*xa_read_next_sector_seq()==42 && g_xa_cur_lba==1 && !g_xa_paused);
+    action=3;g_xa_rbuf_pos=g_xa_rbuf_count;
+    assert(*xa_read_next_sector_seq()==42 && attempts==2 && g_xa_cur_lba==2);
+    action=4;attempts=0;g_xa_rbuf_pos=g_xa_rbuf_count;
+    assert(!xa_read_next_sector_seq() && attempts==3 && g_xa_read_failed);
+    assert(!xa_read_next_sector_seq() && attempts==3 && g_xa_cur_lba==2);
     locked=0;
     psx_xa_stop();assert(closed==2 && !g_xa_fp);
 }
@@ -523,11 +550,18 @@ int main(void) {
     fputs("40\t2048\tb\n10\t2050\ta\n11\t2048\toverlap\n",f); fclose(f);
     psx_cd_init_index(".");
     assert(g_file_count==2 && g_files[0].lba_start==10);
+    assert(!strcmp(psx_cd_missing_asset(),"disc_lba.txt"));
+    index_incomplete=0;
+    assert(!strcmp(psx_cd_missing_asset(),"a"));
     uint8_t buf[2048];
     assert(!read_lba_user_data(10,buf));
     make_data("a",2049);
     assert(!read_lba_user_data(11,buf));
+    assert(!strcmp(psx_cd_missing_asset(),"a"));
     make_data("a",2050);
+    assert(!strcmp(psx_cd_missing_asset(),"b"));
+    strcpy(g_files[1].path,"compact.XA");assert(!psx_cd_missing_asset());
+    strcpy(g_files[1].path,"logo.STR");assert(!psx_cd_missing_asset());
     assert(read_lba_user_data(11,buf) && buf[1]==42 && buf[2]==0);
     assert(!CdGetSector(buf,1));
     g_sec_offset=0;
@@ -1827,3 +1861,393 @@ int main(void){
 }
 ''')
 print('PASS previous-session diagnostic filtering, interruption marker and bounded log tails')
+
+# The two bystanders and three departing police/Roll slots leave only 11 of
+# 16 slots for 12 actors. Exercise the actual port rewrite with a stub pool.
+import runpy
+wagon_patch = runpy.run_path(str(ROOT/'tools/cc_decomp.py'))['guard_downtown_wagon']
+run(wagon_patch(r'''
+typedef struct { int rotation; } Driver;
+typedef struct { int flags_0; Driver *part_44; } ST05_WAGON_CTL;
+typedef struct { int routine_0; ST05_WAGON_CTL ctl; int rotation; } ST05_WAGON;
+typedef struct { Driver *value_36C; } ST05_OBJ;
+static Driver slot;
+static int available, calls, updates, frees;
+static Driver *func_80031418(void){calls++;return available?&slot:NULL;}
+static void func_80031824(Driver *p){assert(p);frees++;}
+static void init(ST05_WAGON *wp);
+static void (*D_80131380[])(ST05_WAGON*)={init};
+void func_80111898(ST05_WAGON *wp)
+{
+    if (wp->routine_0 == 0)
+    {
+        D_80131380[0](wp);
+    }
+    assert(wp->ctl.part_44 && wp->ctl.part_44->rotation==99);
+    updates++;
+}
+static void init(ST05_WAGON *wp){
+    ST05_WAGON_CTL *ctl=&wp->ctl;
+    wp->routine_0=5;
+    ctl->flags_0=0xB2;
+    ctl->part_44 = func_80031418();
+    if (ctl->part_44 != NULL)
+    {
+        ctl->part_44->rotation = wp->rotation;
+    }
+}
+static void cleanup(ST05_OBJ *wp){
+    func_80031824(wp->value_36C);
+}
+int main(void){
+    ST05_WAGON w={0}; ST05_OBJ child={0};
+    w.rotation=99;
+    func_80111898(&w);func_80111898(&w);
+    assert(calls==2 && updates==0);
+    cleanup(&child);assert(!frees);
+    available=1;func_80111898(&w);func_80111898(&w);
+    assert(calls==3 && updates==2);
+    child.value_36C=w.ctl.part_44;cleanup(&child);assert(frees==1);
+    return 0;
+}
+'''))
+print('PASS Downtown scene 14 driver allocation retry and null-safe cleanup')
+
+if args.build:
+    def spawn_block(unit, first, last):
+        path = args.build / ('obj_' + unit[:7]) / (unit + '.raw.o.i')
+        code = path.read_text()
+        a = code.index(first)
+        return code[a:code.index(last, a)] + '\n'
+
+    # Execute generated C, including the quest's deferred rollback, with
+    # every subset of the independent actors unavailable.
+    run('''
+typedef struct Actor {
+    int position,value_C4,flags,routine_4,value_3;
+    struct {struct Actor *part;} u_B8;
+} Actor;
+static Actor pool[4],room,*wp=&room;
+static int mask,calls,frees,commits;
+static int D_8010C9DC[4],D_8013232C[2],D_80106144[1],*D_80124434[2];
+static Actor *func_8001EB98(int *unused){
+    int i=calls++;assert(i<4);
+    return (mask&(1<<i))?&pool[i]:NULL;
+}
+#define Scene_obj_ent_open func_8001EB98
+static void Close_SHL_WORK(Actor *a){assert(a==pool);frees++;}
+static void market(void){
+    Actor *lead,*ep;
+''' + spawn_block('r3_st04','lead = func_8001EB98(&D_8010C9DC[0]);','wp->routine_4 = 10;') + '''
+}
+static int pair(void){
+    Actor *obj;
+''' + spawn_block('r3_st05_5E2C','obj = func_8001EB98(&D_8013232C[0]);','stcom36_func_0028(0x17);') + '''
+    commits++;return 1;
+}
+static void city(void){
+    Actor *obj;
+    for(int i=0;i<2;i++){do{
+''' + spawn_block('r3_st06_6618','obj = Scene_obj_ent_open(D_80124434[i]);','Player_work.routine_0 = 3;') + '''
+}
+static int stage_f(void){
+    Actor *slot;
+''' + spawn_block('r3_st0f','slot = func_8001EB98(D_80106144);','if (Sce_flag_test(0x212)') + '''
+    slot->value_3=2;return 1;
+}
+int main(void){
+    for(mask=0;mask<16;mask++){
+        memset(pool,0,sizeof(pool));pool[0].position=77;
+        calls=0;market();assert(calls==4);
+        for(int i=1;i<3;i++)assert(pool[i].value_C4==((mask&1 && mask&(1<<i))?77:0));
+        calls=frees=commits=0;pair();
+        assert(frees==((mask&3)==1) && commits==((mask&3)==3));
+        calls=0;pool[0].flags=pool[1].flags=33;city();
+        for(int i=0;i<2;i++)assert(pool[i].flags==((mask&(1<<i))?1:33));
+    }
+    calls=mask=0;stage_f();assert(!room.routine_4);
+    calls=0;mask=1;stage_f();assert(room.routine_4==1 && pool[0].value_3==2);
+}
+''')
+    print('PASS compiled ST04 followers, ST05 shell pair rollback, ST06 actors and ST0F retry')
+
+    run('''
+typedef unsigned char uint8;
+typedef unsigned short uint16;
+static _Alignas(2) uint8 g_psx_scratchpad[4];
+typedef struct Obj {
+    int position,position_fixed,work_3;
+    struct {int y;} rotation;
+    struct {struct {int integer;} words;} value_44;
+    struct {int position;} sprite;
+    struct {struct Obj *part;} u_B8;
+} Obj;
+static Obj slots[4],parent,part;
+static int mask,calls,D_80132354[3],moved;
+static Obj *func_8001EB98(int *rec){
+    int i=calls++;assert(i<4);
+    return mask&(1<<i)?&slots[i]:NULL;
+}
+static void Obj_pos_set(Obj *obj,int x,int y,int z){assert(obj==slots+3);moved++;}
+static void impact(Obj *wp){
+    Obj *obj,*mark;
+''' + spawn_block('r3_st05_24E28','obj = func_8001EB98(&D_80132354[0]);','fx = func_80031618();') + '''
+}
+int main(void){
+    parent.position=11;parent.u_B8.part=&part;part.position=22;
+    for(mask=0;mask<16;mask++){
+        memset(slots,0,sizeof(slots));calls=moved=0;impact(&parent);
+        assert(calls==4 && moved==!!(mask&8));
+        assert(slots[0].position==(mask&1?11:0) && slots[1].position==(mask&2?11:0));
+        assert(slots[2].sprite.position==(mask&4?11:0) && slots[3].position==(mask&8?22:0));
+    }
+}
+''')
+    print('PASS compiled ST05 impact effects across all 16 allocation masks')
+    run('''
+typedef struct {struct {int work_1;} b;} Work;
+typedef struct {Work u_C;} Part;
+typedef struct {int routine_0,work_id;struct {Part *part_34;} ctl;} Walker;
+static Part child;
+static int ready,ticks;
+static void init(Walker *wp){
+    wp->routine_0=5;
+    wp->ctl.part_34=ready?&child:NULL;
+    if(ready){
+        Part *dummy=&child;
+        struct {Part *part_34;} holder={dummy},*ctl=&holder;
+''' + spawn_block('r3_st05_11898','ctl->part_34->u_C.b.work_1 = wp->work_id;', 'wp->rotation.x = 0;') + '''
+}
+static void (*D_801313DC[])(Walker*)={init};
+static void tick(Walker *wp){
+    if(!wp->routine_0){
+''' + spawn_block('r3_st05_11898','D_801313DC[0](wp);','wp->anim_prev_AD = wp->anim_AC;') + '''
+    assert(wp->ctl.part_34->u_C.b.work_1==42);ticks++;
+}
+typedef unsigned char uint8;
+static uint8 g_psx_scratchpad[2];
+static int D_801380A0[3],D_801380B8[3],D_80138078,D_80138020=1;
+static int team_ready(void){
+''' + spawn_block('r3_st05_13E6C','if (D_801380A0[0] &&','if (D_80138080 != 0)') + '''
+        return 1;
+    }
+    return 0;
+}
+int main(void){
+    Walker w={.work_id=42};tick(&w);tick(&w);assert(!w.routine_0 && !ticks);
+    ready=1;tick(&w);tick(&w);assert(w.routine_0==5 && ticks==2);
+    for(int mask=0;mask<64;mask++){
+        for(int i=0;i<3;i++){D_801380A0[i]=mask&(1<<i);D_801380B8[i]=mask&(8<<i);}
+        assert(team_ready()==(mask==63));
+    }
+}
+''')
+    print('PASS compiled Downtown walker retry and all 64 team combinations')
+
+# Run the console DNS lifetime code with a stalled OS lookup. No traffic.
+run('''
+#include <netdb.h>
+#include <netinet/in.h>
+enum { NET_OK, NET_SERVICE, NET_DNS, NET_CANCEL };
+typedef void *Thread;
+typedef struct {int (*cancelled)(void);uint64_t end;} Transfer;
+static int net_detail,finished,joins,freed,exits,cancel;
+static int cancelled(void){return cancel;}
+static uint64_t now_ms(void){return 1;}
+#define R_FAILED(x) ((x)<0)
+#define R_SUCCEEDED(x) ((x)>=0)
+#define threadCreate(...) ((void*)1)
+static int threadJoin(Thread id,uint64_t ns){assert(id);joins++;return finished?0:-1;}
+static void threadFree(Thread id){assert(finished);freed++;}
+static void socExit(void){assert(finished);exits++;}
+''' + section('update_http.c','/* SOC DNS calls','#endif\n\nstatic int fetch') + '''
+int main(void){
+    Transfer t={cancelled,5000};
+    assert(lookup(&t,"a")==NET_DNS && joins==200 && dns.thread);
+    dns.pool=malloc(16);assert(!reap_dns() && !exits && !freed);
+    assert(lookup(&t,"b")==NET_DNS && !strcmp(dns.host,"a"));
+    finished=1;assert(reap_dns() && exits==1 && freed==1);
+    cancel=1;finished=0;
+    assert(lookup(&t,"a")==NET_CANCEL && dns.thread && !reap_dns());
+    finished=1;assert(reap_dns() && exits==2 && freed==2);
+    cancel=0;assert(lookup(&t,"c")==NET_DNS && !dns.thread && freed==3);
+}
+''')
+print('PASS stalled DNS timeout, cancellation, deferred SOC cleanup and retry')
+
+if args.build:
+    run('''
+typedef int sint16;
+typedef int sint32;
+typedef struct { struct {int pad;} position_fixed_prev; } STAGE_OBJ;
+typedef struct { int be_flag,id,type,work_0,timer,frame,x_1C,y_1E,z_20,routine_1,flags; } STAGE_FX;
+typedef struct { STAGE_OBJ *child_28,*child_60,*child_30; STAGE_FX *fx_64; int tbl_A4; } ST00_ROOM_FX;
+typedef struct {int frame_10;} STAGE_ROOM;
+static int D_800BC7F0,D_8011AF4C,D_8011AE0C[16],D_8011B377[16],D_80122428,D_8011B2E8=9;
+static int D_800BBB38,D_800BBC18,mask,actors,effects,models;
+static STAGE_OBJ group[16];
+static STAGE_FX fx[4];
+#define func_8001E6C0(...) ((void)0)
+static void Model_work_init(STAGE_OBJ *o,int *p){assert(o);models++;}
+static STAGE_OBJ *Scene_obj_ent_open(int *e){
+    int i=actors++;return mask&(1<<i)?group+i:NULL;
+}
+static STAGE_FX *func_80031618(void){
+    int i=effects++;assert(i<4);return mask&(1<<i)?fx+i:NULL;
+}
+''' + stage_body('00','r3_st00','func_80100EFC') + stage_body('07','r3_st07','func_8010086C') + '''
+int main(void){
+    for(mask=0;mask<65536;mask++){
+        ST00_ROOM_FX room={.child_28=mask&2?group+1:NULL,.child_60=mask&32768?group+15:NULL,
+                          .child_30=mask&8?group+3:NULL};
+        actors=models=effects=0;func_80100EFC(&room);
+        assert(actors==16 && models==__builtin_popcount(mask&65534));
+        assert(room.tbl_A4==9 && !!room.fx_64==(mask&1));
+    }
+    for(mask=0;mask<16;mask++){
+        STAGE_ROOM room={0x82};effects=0;memset(fx,0,sizeof(fx));
+        func_8010086C(&room);assert(effects==4);
+        for(int i=0;i<4;i++)assert(fx[i].flags==((mask&(1<<i))?32:0));
+    }
+}
+''')
+    print('PASS compiled tutorial 65536 actor masks and ST07 four-effect loop')
+    emitters = [stage_body(stage,'stcom35','stcom35_func_006C') for stage in ('00','0b','0c','12','19')]
+    assert len(set(emitters))==1
+    run('''
+typedef struct {
+    int be_flag,id,type,work_0,work_1,timer,routine_3;
+    struct {int pos_8[3],mode_0,value_E,value_F,value_10;struct {int word;} color_4;} sprite;
+} STCOM_EFFECT;
+static int calls,closed;
+static STCOM_EFFECT *func_80031618(void){calls++;return NULL;}
+static void func_80031988(STCOM_EFFECT *p){assert(p);closed++;}
+''' + emitters[0] + '''
+int main(void){
+    STCOM_EFFECT parent={0};
+    for(int i=0;i<17;i++)stcom35_func_006C(&parent);
+    assert(calls==2 && closed==1 && parent.routine_3==17);
+}
+''')
+    print('PASS shared emitter expiry with a full effect pool across five overlays')
+
+# Exhaust ordinary geometry, batch and texture storage, then render Moji
+# glyphs. Use production allocation, packing and clipping code with GPU stubs.
+run(section(gpu,'#define MAX_PSX_VERTS','typedef struct {\n    uint32_t key;') + '''
+typedef struct {int inited;struct {void *data;} tex;} TexCacheEntry;
+static TexCacheEntry g_tex_cache[TEX_CACHE_SLOTS+1];
+static uint16_t g_vram[512][1024], atlas[65536];
+static unsigned g_window, g_frame_count, g_vert_capacity=MAX_PSX_VERTS;
+static unsigned g_vbo_idx, g_vbo_cap[2], g_batch_capacity=MAX_PSX_BATCHES;
+static PsxVert verts[MAX_PSX_VERTS], *g_vbo=verts, *g_vbo_buf[2];
+static DrawBatch g_initial_batches[MAX_PSX_BATCHES], *g_batches=g_initial_batches;
+static int waits,allocs;
+#define ensure_frame_began() (++waits)
+#define linearSpaceFree() 0u
+#define linearAlloc(n) NULL
+#define linearFree(p) ((void)0)
+#define malloc(n) (++allocs,(void*)0)
+''' + section(gpu,'static uint8_t g_morton8','bool psx_gpu_init_3ds') +
+    section(gpu,'static inline int window_coord','static volatile VSYNC_FUNC') +
+    section(gpu,'static inline uint16_t opaque_texel','static void decode_vram_page') +
+    section(gpu,'/* --- Batch Builder ---','static inline PsxVert make_v(') + '''
+static unsigned sample(int u,int v) {
+    return atlas[((v>>3)*32+(u>>3))*64+g_morton8[v&7][u&7]];
+}
+int main(void) {
+    init_morton_table();
+    assert(is_font_sprite(31,12,12) && !is_font_sprite(31,16,16) && !is_font_sprite(30,12,12));
+    int u=0,v=0;
+    assert(rescue_sprite(31,0,0,12,12,&u,&v)<0 && !waits);
+    g_tex_cache[TEX_CACHE_SLOTS]=(TexCacheEntry){1,{atlas}};
+    assert(rescue_sprite(31,0,1,12,12,&u,&v)<0);
+    assert(rescue_sprite(31,0,0,17,12,&u,&v)<0);
+    draw_class=DRAW_UI;
+    for(int i=0;i<64;i++){
+        u=v=0;
+        assert(rescue_sprite(0,0,0,8,8,&u,&v)==128);
+    }
+    assert(rescue_sprite(0,0,0,8,8,&u,&v)<0);
+    draw_class=DRAW_FONT;
+    for(int i=0;i<192;i++){
+        int code=i%132;
+        u=code%21*12; v=code/21*12;
+        g_vram[42][32+3]=i+1;
+        for(int y=0;y<12;y++)for(int x=0;x<3;x++)g_vram[256+v+y][960+u/4+x]=0x3030;
+        assert(rescue_sprite(31,42*64+2,0,12,12,&u,&v)==128);
+        assert(u==(i%16)*16 && v==64+(i/16)*16);
+    }
+    assert(waits==256 && rescue_sprite(31,0,0,12,12,&u,&v)<0);
+    for(int i=0;i<192;i++)for(int y=0;y<12;y++)for(int x=0;x<12;x++)
+        assert(sample((i%16)*16+x,64+(i/16)*16+y)==((x&1)?opaque_texel(i+1):0));
+    memset(&drops,0,sizeof(drops));
+    draw_class=DRAW_WORLD;
+    g_cur_verts=g_vert_capacity-384*6;
+    assert(!ensure_vbo_room(3) && drops.vertices==1);
+    g_cur_batches=g_batch_capacity-384;
+    assert(!acquire_batch(6,1,0,0,0,1) && !acquire_batch(6,1,0,0,0,1));
+    assert(allocs==1 && drops.batches==2);
+    PsxVert p={0};
+    for(int i=0;i<384;i++){
+        draw_class=i<192?DRAW_UI:DRAW_FONT;
+        emit_quad(&p,&p,&p,&p,i%2,0,0,0,1);
+    }
+    assert(g_cur_verts==g_vert_capacity && g_cur_batches==g_batch_capacity);
+    assert(!ensure_vbo_room(6) && !acquire_batch(6,0,0,0,0,1));
+    for(int wide=0;wide<2;wide++)for(int page=0;page<=256;page+=256){
+        int r=320,b=240;
+        set_clip_corner(0xe3000000u|80|((page+24)<<10),0,page,wide,&r,&b);
+        set_clip_corner(0xe4000000u|239|((page+76)<<10),0,page,wide,&r,&b);
+        assert(g_clip_x==80 && g_clip_y==24 && g_clip_w==160 && g_clip_h==53);
+    }
+    assert(min_ot_words_for_cmd(0x64)==4 && min_ot_words_for_cmd(0x7c)==3);
+}
+''')
+print('PASS dialogue palette snapshots, 256 fallback cells, reserved vertices and batches, both pages and aspect ratios')
+
+run(section(gpu,'static inline uint32_t rgb8_clear','void DrawOTag') + '''
+int main(void) {
+    assert(rgb8_clear(0,0,0)==0);
+    assert(rgb8_clear(255,0,0)==0xff0000);
+    assert(rgb8_clear(0,255,0)==0x00ff00);
+    assert(rgb8_clear(0,0,255)==0x0000ff);
+    assert(rgb8_clear(6,13,32)==0x060d20);
+}
+''')
+print('PASS RGB8 cutscene backdrop and channel order')
+
+run('''
+typedef unsigned char u_char;
+typedef void (*CdlCB)(u_char,u_char *);
+enum {CdlStatStandby=2,CdlStatRead=32,CdlComplete=2};
+''' + section(cd,'static CdlCB g_sync_cb','static int32_t g_cur_lba') +
+section(cd,'static u_char cd_drive_status','/* Missing Compact') + '''
+static int calls;
+static void done(u_char code,u_char *data) {
+    assert(code==CdlComplete && data[0]==2);
+    calls++;
+    assert(CdSync(1,NULL)==CdlComplete);
+    data[0]=99;
+    if(calls==1) g_sync_pending=1;
+}
+int main(void) {
+    u_char r=0;
+    g_reading=1;
+    assert(CdSync(1,&r)==CdlComplete && r==34);
+    g_reading=0;
+    g_xa_playing=1;
+    assert(CdSync(0,&r)==CdlComplete && r==34);
+    g_xa_playing=0;
+    g_sync_res[0]=2;
+    g_sync_pending=1;
+    g_sync_cb=done;
+    assert(!CdSync(1,&r) && r==2 && calls==1);
+    assert(CdSync(1,&r)==2 && calls==2);
+    cd_finish_sync();
+    assert(calls==2 && g_sync_res[0]==2);
+    g_sync_pending=1;
+    cd_finish_sync();
+    assert(CdSync(0,NULL)==2 && calls==3);
+}
+''')
+print('PASS CD data and XA status, polling, reentrant completion and callback delivery once')
