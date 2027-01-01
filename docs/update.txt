@@ -1,4 +1,4 @@
-RockMan3DS v1.5.6 18
-1987008 8fa52a2ebc0c35d5d218b86fe55c22b07f6bb4dcd5a2c0630c6a70b2437027fd
-2921336 0ba8914bfe903fd7315c540280f5b23ae8cc07658f58c71e201d1101c012fbd9
-Reduces scenery pop-in at screen edges in widescreen and keeps visible sections of large walls and floors on screen.
+RockMan3DS v1.6.0 19
+1987520 7ec53bdecb567ebaa7136ed87766df7756614a850d357bc86dafa31869616751
+2922436 826f9b8b5f93944f1a7dbb78cab28deff118f0188f757aa601d8bf76fa4524bf
+Fixes off-center text clipping, improves audio recovery after sleep and adds Options > Quit with confirmation.

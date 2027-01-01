@@ -72,7 +72,7 @@ static void rail(void){
     }
 }
 static void options_view(void){
-    static const char *title[]={"Options","Controls","Display and text","Bottom screen","Software Updates","Recent log"};
+    static const char *title[]={"Options","Controls","Display and text","Bottom screen","Software Updates","Recent log","Quit game?"};
     static const char *rows[][5]={{"Screen","8-directional movement","Controls","Display and text","Software Updates"},
         {"Buttons","Movement","Shoulders","Invert camera X","Gyro aim"},
         {"Text speed","Textures","Frame rate","FPS counter","Bottom screen"},
@@ -82,9 +82,17 @@ static void options_view(void){
         {presets[g_3ds_btn_preset],g_3ds_modern_move?"Camera":"Classic",g_3ds_shoulder_mode?"Strafe":(g_3ds_is_n3ds?"Orbit":"Lock/Center"),yes[g_3ds_cstick_inv_x],yes[g_3ds_gyro_aim]},
         {g_3ds_fast_text?"Fast":"Normal",g_3ds_smooth_tex?"Smooth":"Sharp",g_3ds_60fps?"60 FPS":"30 FPS",yes[g_3ds_show_fps],">"},
         {themes[g_3ds_ui_theme],yes[bottom_gauges],yes[bottom_motion]}};
-    label(68,7,page?159:76,.56f,title[page],WHITE,0);
+    if(page==HOME)button(68,4,73,29,"Quit",95);
+    else label(68,7,159,.56f,title[page],WHITE,0);
     if(page==HOME)button(147,4,89,29,"Report Bug",73);
     button(240,4,76,29,page?"Back":"Close",10);
+    if(page==QUIT_CONFIRM){
+        label(69,70,240,.50f,"Close RockMan3DS?",WHITE,1);
+        label(69,106,240,.44f,"Unsaved progress will be lost.",GOLD,1);
+        button(66,193,119,40,"Cancel",96);
+        button(191,193,123,40,"Quit game",97);
+        return;
+    }
     if(page==LOG_VIEW){
         for(int i=0;i<9;i++)label(67,39+i*16,245,.39f,g_log_ring[(g_log_head+LOG_RING_LINES-9+i)%LOG_RING_LINES],WHITE,0);
         button(66,193,248,40,"Export full session log",22);

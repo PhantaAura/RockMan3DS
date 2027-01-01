@@ -1,7 +1,8 @@
 #pragma once
 #include "code_8005C258.h"
 enum { STATUS, MAP, EQUIP, FINDS, OPTIONS, REPORT };
-enum { HOME, CONTROLS, VIDEO, BOTTOM, UPDATES, LOG_VIEW };
+enum { HOME, CONTROLS, VIDEO, BOTTOM, UPDATES, LOG_VIEW, QUIT_CONFIRM };
+int g_3ds_quit_requested;
 enum { TITLE, MOVIE, PLAY, MENU, TALK, INVENTORY };
 static int world_view,touch_look,find_open,find_room,find_page,find_stage,find_origin;
 void psx_ui_cancel_look(void) { touch_look = 0; }
@@ -56,7 +57,12 @@ static int hit(int x,int y,int mode){
     if(x<60)return 1+(y-4)/47;
     if(x<64)return -1;
     if(tab==OPTIONS){
-        if(y<35)return page==HOME && x>=146 && x<238?73:10;
+        if(y<35){
+            if(page==HOME && x>=68 && x<141)return 95;
+            if(page==HOME && x>=147 && x<236)return 73;
+            return x>=240?10:-1;
+        }
+        if(page==QUIT_CONFIRM)return y>=193?(x<188?96:97):-1;
         if(page==UPDATES){
             if(confirm_download)return y>=193?(x<188?93:94):-1;
             if(y>=146 && y<187 && update_result!=UPDATE_EXISTS && update_available())return 92;
@@ -231,6 +237,9 @@ static uint16_t touch_event(int held,int down,int up,int x,int y){
     else if(b==66)g_ui_center=1;
     else if(b==76)world_view=!world_view;
     else if(b==77)world_view=3-world_view;
+    else if(b==95 && page==HOME)page=QUIT_CONFIRM;
+    else if(b==96 && page==QUIT_CONFIRM)page=HOME;
+    else if(b==97 && page==QUIT_CONFIRM)g_3ds_quit_requested=1;
     else if(b==73){tab=REPORT;export_result=0;report_init();report_screen=REPORT_HOME;}
     else if(tab==REPORT && b>=100 && b<=109)report_action(b);
     else if(b==74 && report_screen){report_screen--;report_info("");}

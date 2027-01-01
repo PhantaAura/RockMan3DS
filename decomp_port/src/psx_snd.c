@@ -397,19 +397,24 @@ static void seq_stop_voices(int slot, int sub) {
     }
 }
 
+/* The DSP may not have started the queued attack or loop when another
+ * note arrives in this same simulation tick. Both buffers own the channel. */
+static int voice_pending(const NdspVoiceState *v) {
+    for (int i = 0; i < 2; ++i) {
+        int status = v->bufs[i].status;
+        if (status == NDSP_WBUF_QUEUED || status == NDSP_WBUF_PLAYING) return 1;
+    }
+    return 0;
+}
+
 static int alloc_seq_ndsp_chn(void) {
     int best = NDSP_SEQ_FIRST;
-    uint32_t best_score = 0xFFFFFFFFu;
     for (int ch = NDSP_SEQ_FIRST; ch < NDSP_SEQ_FIRST + NDSP_SEQ_COUNT; ch++) {
-        if (!g_voices[ch].active || (g_ndsp_ready && !ndspChnIsPlaying(ch))) {
-            g_voices[ch].active = 0;
-            return ch;
-        }
-        uint32_t score = g_voices[ch].age - (g_voices[ch].released ? 0x40000000u : 0u);
-        if (score < best_score) {
-            best_score = score;
-            best = ch;
-        }
+        const NdspVoiceState *v = &g_voices[ch], *prev = &g_voices[best];
+        if (!v->active || !voice_pending(v)) return ch;
+        /* Prefer fading notes, then the oldest in that group, even at wrap. */
+        if (v->released != prev->released ? v->released :
+            g_voice_clock - v->age > g_voice_clock - prev->age) best = ch;
     }
     return best;
 }
@@ -848,6 +853,13 @@ static void xa_fill_ring_locked(int max_slots) {
             frames = decode_xa_sector_adpcm(sec, pcm, &st, &rt, history);
             LightLock_Lock(&g_xa_lock);
             if (generation != g_xa_generation) return;
+            /* Suspend may have arrived while decoding outside the lock.
+             * Replay this sector on resume without advancing its predictor. */
+            if (g_xa_paused) {
+                --g_xa_rbuf_pos;
+                --g_xa_cur_lba;
+                return;
+            }
             memcpy(g_xa_prev, history, sizeof(history));
             if (frames <= 0) continue;
             span = frames * 150 / rt;
@@ -1054,7 +1066,7 @@ void psx_snd_tick_60hz(void) {
         /* 1. Release decay on SEQ synth voices */
         for (int ch = NDSP_SEQ_FIRST; ch < NDSP_SEQ_FIRST + NDSP_SEQ_COUNT; ch++) {
             if (!g_voices[ch].active) continue;
-            if (!ndspChnIsPlaying(ch)) {
+            if (!voice_pending(&g_voices[ch])) {
                 g_voices[ch].active = 0;
                 continue;
             }
@@ -1588,10 +1600,8 @@ static int assign_sfx_channel(int voice) {
     int oldest = NDSP_SFX_FIRST;
     for (int ch=NDSP_SFX_FIRST; ch<NDSP_XA_CHN; ++ch) {
         NdspVoiceState *v = &g_voices[ch];
-        if (!v->active || ((v->bufs[0].status != NDSP_WBUF_PLAYING && v->bufs[0].status != NDSP_WBUF_QUEUED) &&
-                           (v->bufs[1].status != NDSP_WBUF_PLAYING && v->bufs[1].status != NDSP_WBUF_QUEUED)))
-            return ch;
-        if (v->age < g_voices[oldest].age) oldest = ch;
+        if (!v->active || !voice_pending(v)) return ch;
+        if (g_voice_clock - v->age > g_voice_clock - g_voices[oldest].age) oldest = ch;
     }
     return oldest;
 }
@@ -1633,7 +1643,7 @@ long SpuGetKeyStatus(u_long voice_bit) {
     for (int v = 0; v < 24; v++) {
         if (voice_bit & (1u << v)) {
             int ch = spu_voice_to_ndsp(v);
-            if (ch >= 0 && g_voices[ch].active && ndspChnIsPlaying(ch)) return 1;
+            if (ch >= 0 && g_voices[ch].active && voice_pending(&g_voices[ch])) return 1;
         }
     }
     return 0;

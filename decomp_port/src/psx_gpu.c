@@ -24,7 +24,7 @@ extern char __end__[];
 static inline int is_valid_ot_ptr(uintptr_t p) {
     /* Every valid PS1 OT node / primitive lives 4-byte aligned in ELF static RAM or g_psx_ram */
     uintptr_t hi = (uintptr_t)__end__;
-    return ((p & 3u) == 0u) && (p >= 0x00100000u) && (p + 8u <= hi);
+    return ((p & 3u) == 0u) && (p >= 0x00100000u) && (p <= hi - 8u);
 }
 
 #define DISPLAY_TRANSFER_FLAGS \
@@ -53,7 +53,7 @@ typedef struct {
     uint8_t raw_tex;
     uint8_t semi;
     uint8_t abr;
-    uint8_t nearest;
+    uint8_t nearest; /* 0=default, 1=nearest, 2=nearest with sprite UV wrap */
     int16_t clip_x, clip_y, clip_w, clip_h;
 } DrawBatch;
 
@@ -70,7 +70,7 @@ typedef struct {
     uint8_t valid;
     uint8_t has_opaque;  /* Any alpha==0xFF texel in CLUT/page (for 1-pass semi skip) */
     uint8_t has_stp;     /* Any alpha==0x80 STP texel in CLUT/page (for 1-pass semi skip) */
-    uint8_t cur_filter;  /* 0=nearest, 1=linear, 2=unset */
+    uint8_t cur_filter;  /* 0=nearest, 1=linear, 2=nearest with UV wrap */
     C3D_Tex tex;
 } TexCacheEntry;
 
@@ -292,8 +292,8 @@ void psx_gpu_shutdown_3ds(void) {
 uint32_t psx_gpu_frame_count(void) { return g_frame_count; }
 
 void psx_vsync_wait_step(void) {
-    if (!aptMainLoop()) {
-        psx_logf("aptMainLoop() false at frame %u; exiting", (unsigned)g_frame_count);
+    if (!psx_app_pump()) {
+        psx_logf("Close requested at frame %u; exiting", (unsigned)g_frame_count);
         extern void psx_app_exit_clean(void);
         psx_app_exit_clean();
     }
@@ -387,14 +387,14 @@ static void mark_vram_rect_dirty(int x0, int y0, int w, int h) {
     for (int dy = 0; dy < h; dy++) {
         int vy = (y0 + dy) & 511;
         ymask[vy >> 8] |= (1u << ((vy & 255) >> 3));
-        if (bx0 <= bx1) {
+        if ((x0 & 1023) + w <= 1024) {
             for (int bx = bx0; bx <= bx1; bx++) g_clut_gen[vy][bx & 63]++;
         } else {
             for (int bx = 0; bx < 64; bx++) g_clut_gen[vy][bx]++;
         }
     }
     uint16_t px_mask = 0;
-    if (px0 <= px1) {
+    if ((x0 & 1023) + w <= 1024) {
         for (int px = px0; px <= px1; px++) px_mask |= (uint16_t)(1u << (px & 15));
     } else {
         px_mask = 0xFFFFu;
@@ -443,7 +443,7 @@ DISPENV *PutDispEnv(DISPENV *env) {
 
 int LoadImage(RECT *recp, u_long *p) {
     if (g_psx_in_interp_frame) return 0;
-    if (!recp || !p || recp->w <= 0 || recp->h <= 0) return 0;
+    if (!recp || !p || recp->w <= 0 || recp->h <= 0 || recp->w > 1024 || recp->h > 512) return 0;
     g_load_images++;
     const uint16_t *src = (const uint16_t *)p;
     int x0 = recp->x, y0 = recp->y, w = recp->w, h = recp->h;
@@ -473,7 +473,7 @@ int LoadImage(RECT *recp, u_long *p) {
         if (row_changed) {
             changed = 1;
             ymask[vy >> 8] |= (1u << ((vy & 255) >> 3));
-            if (bx0 <= bx1) {
+            if ((x0 & 1023) + w <= 1024) {
                 for (int bx = bx0; bx <= bx1; bx++) g_clut_gen[vy][bx & 63]++;
             } else {
                 for (int bx = 0; bx < 64; bx++) g_clut_gen[vy][bx]++;
@@ -486,7 +486,7 @@ int LoadImage(RECT *recp, u_long *p) {
         int px0 = (x0 & 1023) >> 6;
         int px1 = ((x0 + w - 1) & 1023) >> 6;
         uint16_t px_mask = 0;
-        if (px0 <= px1) {
+        if ((x0 & 1023) + w <= 1024) {
             for (int px = px0; px <= px1; px++) px_mask |= (uint16_t)(1u << (px & 15));
         } else {
             px_mask = 0xFFFFu;
@@ -503,7 +503,7 @@ int LoadImage(RECT *recp, u_long *p) {
 }
 
 int StoreImage(RECT *recp, u_long *p) {
-    if (!recp || !p || recp->w <= 0 || recp->h <= 0) return 0;
+    if (!recp || !p || recp->w <= 0 || recp->h <= 0 || recp->w > 1024 || recp->h > 512) return 0;
     uint16_t *dst = (uint16_t *)p;
     int x0 = recp->x, y0 = recp->y, w = recp->w, h = recp->h;
     for (int dy = 0; dy < h; dy++) {
@@ -622,8 +622,10 @@ static uint32_t compute_page_gen(uint16_t tpage) {
     int py = (tpage >> 4) & 1;
     int cols = (tp == 0) ? 1 : (tp == 1 ? 2 : 4);
     uint32_t gen = 0;
+    /* Each source counter only increments. Summing keeps simultaneous
+     * page or palette writes from cancelling in the cache key. */
     for (int c = 0; c < cols; c++) {
-        gen ^= g_page_gen[py][(px + c) & 15] * (uint32_t)(2654435761u + (uint32_t)c * 40503u);
+        gen += g_page_gen[py][(px + c) & 15];
     }
     return gen;
 }
@@ -635,7 +637,7 @@ static inline uint32_t compute_clut_gen(int tp, uint16_t clut) {
     if (tp == 0) return g_clut_gen[cy][bx];
     uint32_t gen = 0;
     for (int k = 0; k < 16; k++) {
-        gen ^= g_clut_gen[cy][(bx + k) & 63] * (uint32_t)(2654435761u + (uint32_t)k * 40503u);
+        gen += g_clut_gen[cy][(bx + k) & 63];
     }
     return gen;
 }
@@ -1075,6 +1077,12 @@ static void set_clip_corner(uint32_t word, int base_x, int base_y, int wide,
     g_clip_h = *bottom > g_clip_y ? *bottom - g_clip_y : 0;
 }
 
+/* Mtx_OrthoTilt maps increasing screen X to decreasing PICA Y.
+ * Reverse the half-open interval only after clamping to the display. */
+static inline void apply_top_scissor(int left, int x0, int right, int x1) {
+    C3D_SetScissor(GPU_SCISSOR_NORMAL, left, 400 - x1, right, 400 - x0);
+}
+
 static inline uint32_t min_ot_words_for_cmd(uint8_t cmd) {
     uint8_t base = cmd & 0xFCu;
     if (cmd == 0x80u) return 4u;
@@ -1479,7 +1487,10 @@ void DrawOTag(u_long *ot) {
                     PsxVert p2 = make_v(x0,      y0 + h, u0, v1_t, s->r0, s->g0, s->b0);
                     PsxVert p3 = make_v(x0 + dw, y0 + h, u1, v1_t, s->r0, s->g0, s->b0);
                     uint8_t abr = (uint8_t)((g_cur_tpage >> 5) & 3);
-                    emit_quad(&p0, &p1, &p2, &p3, slot, raw, semi, abr, 1);
+                    /* PS1 sprite coordinates roll over at the page edge. Keep
+                     * the rescue atlas and filtered polygons clamped. */
+                    int wrap = slot != TEX_CACHE_SLOTS && (u + w > 256 || v + h > 256);
+                    emit_quad(&p0, &p1, &p2, &p3, slot, raw, semi, abr, wrap ? 2 : 1);
                 } else ++drops.textures;
                 if (before == g_cur_verts) {
                     ++drops.sprites;
@@ -1703,7 +1714,7 @@ void DrawOTag(u_long *ot) {
                         sc_empty = (sc_left >= sc_right || sc_bottom >= sc_top);
                         if (!sc_empty && (sc_left != last_sc_l || sc_bottom != last_sc_b ||
                                           sc_right != last_sc_r || sc_top != last_sc_t)) {
-                            C3D_SetScissor(GPU_SCISSOR_NORMAL, (u32)sc_left, (u32)sc_bottom, (u32)sc_right, (u32)sc_top);
+                            apply_top_scissor(sc_left, sc_bottom, sc_right, sc_top);
                             last_sc_l = sc_left; last_sc_b = sc_bottom; last_sc_r = sc_right; last_sc_t = sc_top;
                         }
                     }
@@ -1711,12 +1722,14 @@ void DrawOTag(u_long *ot) {
 
                     if (b->tex_slot >= 0) {
                         TexCacheEntry *te = &g_tex_cache[b->tex_slot];
-                        int want_nearest = (b->nearest || b->semi || !g_3ds_smooth_tex) ? 1 : 0;
+                        int want_nearest = b->nearest ? b->nearest : (b->semi || !g_3ds_smooth_tex);
                         if (bound_slot != b->tex_slot || bound_nearest != want_nearest) {
-                            uint8_t want_flt_idx = want_nearest ? 0 : 1;
+                            uint8_t want_flt_idx = want_nearest == 2 ? 2 : !want_nearest;
                             if (te->cur_filter != want_flt_idx) {
                                 GPU_TEXTURE_FILTER_PARAM flt = want_nearest ? GPU_NEAREST : GPU_LINEAR;
                                 C3D_TexSetFilter(&te->tex, flt, flt);
+                                GPU_TEXTURE_WRAP_PARAM wrap = want_nearest == 2 ? GPU_REPEAT : GPU_CLAMP_TO_EDGE;
+                                C3D_TexSetWrap(&te->tex, wrap, wrap);
                                 te->cur_filter = want_flt_idx;
                             }
                             C3D_TexBind(0, &te->tex);
@@ -1846,7 +1859,7 @@ void DrawOTag(u_long *ot) {
                  (unsigned)asfx, (unsigned)aseq, (unsigned)axa, (unsigned)psx_snd_get_underruns());
     }
 
-    if (!aptMainLoop()) {
+    if (!psx_app_pump()) {
         psx_logf("Exit requested at frame %u", (unsigned)g_frame_count);
         extern void psx_app_exit_clean(void);
         psx_app_exit_clean();

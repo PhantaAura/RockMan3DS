@@ -23,19 +23,38 @@ extern void psx_game_main(void);
 static aptHookCookie g_apt_hook;
 static int g_apt_hooked = 0;
 extern void psx_interp60_reset(void);
+/* libctru calls ONRESTORE before aptDspWakeup. Keep audio stopped
+ * until aptMainLoop returns, including nested HOME and lid events. */
+static unsigned suspended;
+static bool resume_pending;
 static void on_apt_hook(APT_HookType hook, void *param) {
     (void)param;
-    psx_interp60_reset();
     if (hook == APTHOOK_ONSUSPEND || hook == APTHOOK_ONSLEEP) {
+        unsigned old = suspended;
+        suspended |= hook == APTHOOK_ONSUSPEND ? 1u : 2u;
+        if (old || resume_pending) return;
+        psx_interp60_reset();
         psx_ui_cancel_update();
         psx_ui_restore_light();
         psx_snd_set_paused(1);
         psx_cd_set_paused(1);
     } else if (hook == APTHOOK_ONRESTORE || hook == APTHOOK_ONWAKEUP) {
+        unsigned bit = hook == APTHOOK_ONRESTORE ? 1u : 2u;
+        if (!(suspended & bit)) return;
+        suspended &= ~bit;
+        resume_pending = true;
+    }
+}
+
+bool psx_app_pump(void) {
+    if (g_3ds_quit_requested || !aptMainLoop()) return false;
+    if (!suspended && resume_pending) {
+        resume_pending = false;
         psx_cd_set_paused(0);
         psx_snd_set_paused(0);
         psx_botui_invalidate();
     }
+    return true;
 }
 
 static int fatal_exit;

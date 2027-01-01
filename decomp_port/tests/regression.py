@@ -736,6 +736,10 @@ int main(void){
     Game_work.routine_0=0;
     tap(25,160);assert(tab==STATUS);
     tap(25,211);assert(tab==OPTIONS && psx_ui_modal());
+    tap(96,16);assert(page==QUIT_CONFIRM && !g_3ds_quit_requested);
+    tap(90,200);assert(page==HOME && !g_3ds_quit_requested);
+    tap(96,16);tap(250,200);assert(g_3ds_quit_requested);
+    g_3ds_quit_requested=0;
     tap(25,25);assert(tab==STATUS);
     Game_work.routine_0=3;
     tap(25,160);assert(tab==FINDS && !find_open && !psx_ui_modal());
@@ -1481,7 +1485,7 @@ static uint8_t g_psx_ram[2 * 1024 * 1024];
 static int g_ndsp_ready;
 typedef struct { int active, seq_slot, seq_sub, midi_ch; float unbent_rate; } NdspVoiceState;
 static NdspVoiceState g_voices[3];
-''' + section(snd,'/* --- PS1 SEQ / SEP MIDI Sequencer','static int alloc_seq_ndsp_chn') +
+''' + section(snd,'/* --- PS1 SEQ / SEP MIDI Sequencer','/* The DSP may not have started') +
     section(snd,'static void seq_step_track','/* --- PS1 CD-XA') + '''
 int main(void) {
     const uint8_t partial[]={0xff,0x51,0,0};
@@ -1738,6 +1742,12 @@ int main(void){
 
 run('''
 static int16_t g_clip_x, g_clip_y, g_clip_w, g_clip_h;
+static int bounds[4];
+#define GPU_SCISSOR_NORMAL 1
+static void C3D_SetScissor(int mode,int l,int y0,int r,int y1){
+    assert(mode==GPU_SCISSOR_NORMAL);
+    bounds[0]=l;bounds[1]=y0;bounds[2]=r;bounds[3]=y1;
+}
 ''' + section(gpu,'static void set_clip_corner','static inline uint32_t min_ot_words') + '''
 int main(void) {
     int r=320,b=240;
@@ -1749,9 +1759,59 @@ int main(void) {
     assert(g_clip_x==-40 && g_clip_w==72 && g_clip_h==10);
     set_clip_corner(0xe4000000u | 359 | (495<<10),0,256,1,&r,&b);
     assert(g_clip_w==400 && g_clip_h==240);
+    for(int page=0;page<=256;page+=256)for(int wide=0;wide<=1;wide++){
+        /* Actual left-aligned Memory card 1 box, and its right-side mirror. */
+        for(int x=40;x<=160;x+=120){
+            set_clip_corner(0xe3000000u | x | ((page+68)<<10),0,page,wide,&r,&b);
+            set_clip_corner(0xe4000000u | (x+119) | ((page+79)<<10),0,page,wide,&r,&b);
+            apply_top_scissor(240-b,40+g_clip_x,240-g_clip_y,40+r);
+            assert(bounds[0]==160 && bounds[2]==172);
+            for(int px=0;px<400;px++)
+                assert((399-px>=bounds[1] && 399-px<bounds[3])==(px>=40+x && px<160+x));
+        }
+    }
 }
 ''')
 print('PASS separate draw-area commands, empty bounds, negative widescreen origin and page offset')
+
+# Exercise the submission code itself, including the final clamp and rotation.
+# Each axis is independent, so sweep all intervals without a Cartesian product.
+run('''
+static int16_t g_clip_x, g_clip_y, g_clip_w, g_clip_h;
+static int bounds[4];
+#define GPU_SCISSOR_NORMAL 1
+static void C3D_SetScissor(int mode,int l,int bottom,int r,int top) {
+    assert(mode==GPU_SCISSOR_NORMAL);
+    bounds[0]=l; bounds[1]=bottom; bounds[2]=r; bounds[3]=top;
+}
+''' + section(gpu,'static void set_clip_corner','static inline uint32_t min_ot_words') + '''
+static void check(int page,int g_3ds_widescreen,int x,int y,int end_x,int end_y) {
+    int right=320,bottom=240;
+    set_clip_corner(0xe3000000u | (x&1023) | ((page+y)<<10),0,page,g_3ds_widescreen,&right,&bottom);
+    set_clip_corner(0xe4000000u | ((end_x-1)&1023) | ((page+end_y-1)<<10),0,page,g_3ds_widescreen,&right,&bottom);
+    struct Batch {int clip_x,clip_y,clip_w,clip_h;} batch={g_clip_x,g_clip_y,g_clip_w,g_clip_h};
+    const struct Batch *b=&batch;
+    int prev_cx=-32768,prev_cy=-32768,prev_cw=-1,prev_ch=-1;
+    int last_sc_l=-1,last_sc_b=-1,last_sc_r=-1,last_sc_t=-1;
+    int min_sc_l=0,max_sc_t=400,sc_empty=1;
+    bounds[0]=-1;
+''' + section(gpu,'if (b->clip_x != prev_cx','if (sc_empty) continue;') + '''
+    assert(!sc_empty);
+    if (g_3ds_widescreen && x==0 && end_x==320) {x=-40; end_x=360;}
+    assert(240-bounds[2]==y && 240-bounds[0]==end_y);
+    assert(400-bounds[3]==40+x && 400-bounds[1]==40+end_x);
+}
+int main(void) {
+    for(int page=0;page<=256;page+=256)for(int wide=0;wide<=1;wide++) {
+        int pad=wide?40:0;
+        for(int x=-pad;x<320+pad;x++)for(int end=x+1;end<=320+pad;end++)
+            check(page,wide,x,68,end,80);
+        for(int y=0;y<240;y++)for(int end=y+1;end<=240;end++)
+            check(page,wide,37,y,246,end);
+    }
+}
+''')
+print('PASS every visible horizontal and vertical clip interval on both pages in 4:3 and widescreen')
 
 if args.build:
     run('''
@@ -2136,6 +2196,7 @@ int main(void){
 run(section(gpu,'#define MAX_PSX_VERTS','typedef struct {\n    uint32_t key;') + '''
 typedef struct {int inited;struct {void *data;} tex;} TexCacheEntry;
 static TexCacheEntry g_tex_cache[TEX_CACHE_SLOTS+1];
+#define C3D_SetScissor(...) ((void)0)
 static uint16_t g_vram[512][1024], atlas[65536];
 static unsigned g_window, g_frame_count, g_vert_capacity=MAX_PSX_VERTS;
 static unsigned g_vbo_idx, g_vbo_cap[2], g_batch_capacity=MAX_PSX_BATCHES;
@@ -2276,3 +2337,99 @@ if args.build:
     assert view.count('g_3ds_widescreen ? 134 : 106') == 1
     assert view.count('!map_triangle_visible(') == 6
 print('PASS map edges, crossing triangles and 4:3 / widescreen visibility')
+
+run('''
+enum { NDSP_SEQ_FIRST=0, NDSP_SEQ_COUNT=3, NDSP_WBUF_QUEUED=1, NDSP_WBUF_PLAYING=2 };
+typedef struct { struct { int status; } bufs[2]; int active, released; uint32_t age; } NdspVoiceState;
+static NdspVoiceState g_voices[3];
+static uint32_t g_voice_clock=4;
+''' + section(snd,'static int voice_pending','static void seq_note_on') + '''
+int main(void){
+    for(int i=0;i<3;i++){
+        assert(alloc_seq_ndsp_chn()==i);
+        g_voices[i].active=1;
+        g_voices[i].age=i+1;
+        g_voices[i].bufs[i%2].status=NDSP_WBUF_QUEUED;
+    }
+    assert(alloc_seq_ndsp_chn()==0);
+    g_voices[2].released=1;
+    assert(alloc_seq_ndsp_chn()==2);
+    g_voices[1].released=1;
+    assert(alloc_seq_ndsp_chn()==1);
+    g_voices[2].age=UINT32_MAX;
+    assert(alloc_seq_ndsp_chn()==2);
+    g_voices[0].bufs[0].status=NDSP_WBUF_PLAYING;
+    assert(voice_pending(g_voices));
+    g_voices[0].bufs[0].status=3;
+    assert(alloc_seq_ndsp_chn()==0);
+}
+''')
+print('PASS queued attacks, loop handoff, release priority and wrapped voice ages')
+
+run('''
+typedef struct { int16_t x,y,w,h; } RECT;
+typedef unsigned long u_long;
+static uint16_t g_vram[512][1024];
+static uint32_t g_page_gen[2][16], g_clut_gen[512][64], g_vram_gen;
+static int g_last_tex_slot, g_psx_in_interp_frame, g_load_images;
+#define notify_tex_cache_dirty_pages(...) ((void)0)
+''' + section(gpu,'static void mark_vram_rect_dirty','int ClearImage') +
+    section(gpu,'int LoadImage','int MoveImage') +
+    section(gpu,'static uint32_t compute_page_gen','static void update_tex_alpha_flags') + '''
+int main(void) {
+    u_long data[1024]={0}, result[1024]={0};
+    memset(data,0x44,sizeof data);
+    RECT r={1,511,1024,2};
+    LoadImage(&r,data);
+    StoreImage(&r,result);
+    assert(!memcmp(data,result,4096));
+    for(int i=0;i<16;i++)assert(g_page_gen[0][i] && g_page_gen[1][i]);
+    for(int i=0;i<64;i++)assert(g_clut_gen[511][i] && g_clut_gen[0][i]);
+    uint32_t p=compute_page_gen(0x18f), c=compute_clut_gen(1,63);
+    mark_vram_rect_dirty(1,511,1024,2);
+    assert(compute_page_gen(0x18f)!=p && compute_clut_gen(1,63)!=c);
+    uint32_t gen=g_vram_gen;
+    r.w=1025; LoadImage(&r,data); StoreImage(&r,result);
+    r.w=1; r.h=513; LoadImage(&r,data); StoreImage(&r,result);
+    assert(gen==g_vram_gen);
+}
+''')
+print('PASS wrapped VRAM texture pages, palette updates and invalid transfer bounds')
+
+run('''
+typedef enum { APTHOOK_ONSUSPEND, APTHOOK_ONSLEEP, APTHOOK_ONRESTORE, APTHOOK_ONWAKEUP } APT_HookType;
+static int g_3ds_quit_requested, sleeping, paused, cd, resumes, closed, invalidations;
+static bool aptMainLoop(void){return !closed;}
+static void psx_interp60_reset(void){}
+static void psx_ui_cancel_update(void){}
+static void psx_ui_restore_light(void){}
+static void psx_botui_invalidate(void){++invalidations;}
+static void psx_snd_set_paused(int state){
+    if(!state){assert(!sleeping);++resumes;}
+    paused=state;
+}
+static void psx_cd_set_paused(int state){cd=state;}
+''' + section('main_3ds.c','static unsigned suspended;', 'static int fatal_exit;') + '''
+int main(void){
+    for(int i=0;i<50;i++){
+        on_apt_hook(APTHOOK_ONSUSPEND,NULL);
+        sleeping=1;
+        on_apt_hook(APTHOOK_ONSLEEP,NULL);
+        on_apt_hook(APTHOOK_ONWAKEUP,NULL);
+        assert(psx_app_pump() && paused && cd);
+        on_apt_hook(APTHOOK_ONRESTORE,NULL);
+        assert(paused && cd);
+        sleeping=0;
+        assert(psx_app_pump() && !paused && !cd);
+    }
+    assert(resumes==50 && invalidations==50);
+    on_apt_hook(APTHOOK_ONSUSPEND,NULL);
+    on_apt_hook(APTHOOK_ONRESTORE,NULL);
+    closed=1;
+    assert(!psx_app_pump() && paused && cd);
+    closed=0;
+    g_3ds_quit_requested=1;
+    assert(!psx_app_pump() && resumes==50);
+}
+''')
+print('PASS 50 nested HOME/lid cycles, deferred audio resume and close during suspension')

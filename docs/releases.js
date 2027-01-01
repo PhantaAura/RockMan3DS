@@ -3,6 +3,16 @@
   "use strict";
   const builds = [
   {
+    "tag": "v1.6.0",
+    "revision": 19,
+    "built": "2027-01-01",
+    "notes": "Fixes off-center text clipping, improves audio recovery after sleep and adds Options > Quit with confirmation.",
+    "sha256": {
+      "cia": "7ec53bdecb567ebaa7136ed87766df7756614a850d357bc86dafa31869616751",
+      "3dsx": "826f9b8b5f93944f1a7dbb78cab28deff118f0188f757aa601d8bf76fa4524bf"
+    }
+  },
+  {
     "tag": "v1.5.6",
     "revision": 18,
     "built": "2027-01-01",

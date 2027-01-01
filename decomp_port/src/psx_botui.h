@@ -1,7 +1,7 @@
 #ifndef PSX_BOTUI_H
 #define PSX_BOTUI_H
 
-#define UI_VERSION "v1.5.6 r18"
+#define UI_VERSION "v1.6.0 r19"
 
 #include <3ds.h>
 #include <citro3d.h>
@@ -30,6 +30,8 @@ extern int g_3ds_gyro_aim;        /* 0 = Off, 1 = Gyroscope aim assist during L2
 extern int g_3ds_60fps;           /* 1 = Interpolated 60 FPS (New 3DS), 0 = Original 30 FPS */
 extern int g_3ds_show_fps;        /* 0 = Clean native header (default), 1 = Show FPS pill */
 extern int g_3ds_is_n3ds;         /* 1 = New 3DS / New 2DS XL (804 MHz), 0 = Old 3DS */
+bool psx_app_pump(void);
+extern int g_3ds_quit_requested;
 extern int g_3ds_data_save_req;   /* Set to 1 when user taps Call Data (Save Anywhere) */
 extern int g_3ds_swap_arm_req;    /* Set to 1 when user taps Equipped Arm quick-swap */
 extern int g_3ds_fps_x10;         /* Live measured FPS * 10 from psx_gpu.c */
