@@ -3,6 +3,16 @@
   "use strict";
   const builds = [
   {
+    "tag": "v1.5.6",
+    "revision": 18,
+    "built": "2027-01-01",
+    "notes": "Reduces scenery pop-in at screen edges in widescreen and keeps visible sections of large walls and floors on screen.",
+    "sha256": {
+      "cia": "8fa52a2ebc0c35d5d218b86fe55c22b07f6bb4dcd5a2c0630c6a70b2437027fd",
+      "3dsx": "0ba8914bfe903fd7315c540280f5b23ae8cc07658f58c71e201d1101c012fbd9"
+    }
+  },
+  {
     "tag": "v1.5.5",
     "revision": 17,
     "built": "2026-12-31",
