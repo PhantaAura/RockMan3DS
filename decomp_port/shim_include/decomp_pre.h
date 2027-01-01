@@ -2,6 +2,7 @@
 #define DECOMP_PRE_H
 
 #include <stdint.h>
+#include "map_visibility.h"
 #include <stddef.h>
 
 /* Disable MIPS-only splat assembly inclusion macros */

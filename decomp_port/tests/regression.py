@@ -2251,3 +2251,28 @@ int main(void) {
 }
 ''')
 print('PASS CD data and XA status, polling, reentrant completion and callback delivery once')
+
+run((ROOT / 'shim_include/map_visibility.h').read_text() + '''
+int main(void) {
+    /* A long strip crosses the viewport with all sampled points offscreen. */
+    for (int wide = 0; wide <= 1; ++wide) {
+        assert(map_triangle_visible(-980,30,400,50,400,60,wide));
+        assert(map_triangle_visible(400,60,400,50,-980,30,wide));
+        assert(map_triangle_visible(160,-900,-900,800,1000,800,wide));
+        assert(!map_triangle_visible(-150,10,10,-150,-150,-150,wide));
+        assert(!map_triangle_visible(80,240,110,333,100,260,wide));
+        assert(!map_triangle_visible(-400,50,400,50,50,50,wide));
+    }
+    assert(map_triangle_visible(-41,30,-10,60,-10,80,1));
+    assert(!map_triangle_visible(-41,30,-10,60,-10,80,0));
+    assert(map_triangle_visible(359,100,420,100,420,180,1));
+    assert(!map_triangle_visible(359,100,420,100,420,180,0));
+    assert(!map_triangle_visible(360,100,420,100,420,180,1));
+}
+''')
+if args.build:
+    view = (args.build / 'obj_decomp/code_8001F828.o.i').read_text()
+    assert view.count('g_3ds_widescreen ? 0x140 : 0x100') == 2
+    assert view.count('g_3ds_widescreen ? 134 : 106') == 1
+    assert view.count('!map_triangle_visible(') == 6
+print('PASS map edges, crossing triangles and 4:3 / widescreen visibility')

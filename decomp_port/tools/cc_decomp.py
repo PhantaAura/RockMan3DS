@@ -384,6 +384,32 @@ def guard_city_hall_partner(text):
         'if (other) other->ctl.owner_0 =') + text[end:]
 
 
+def guard_map_visibility(text):
+    # A 384-unit projection needs a 200/384 half-width at 400 pixels.
+    # Round outward at both scan edges and at the per-cell radius test.
+    for old, new in [
+        ("cx = yaw - 0x100;", "cx = yaw - (g_3ds_widescreen ? 0x140 : 0x100);"),
+        ("b = (yaw + 0x100) & 0xFFF;", "b = (yaw + (g_3ds_widescreen ? 0x140 : 0x100)) & 0xFFF;"),
+        ("r = ((r * 106) >> 6) + pos->pad;",
+         "r = ((r * (g_3ds_widescreen ? 134 : 106)) >> 6) + pos->pad;"),
+    ]:
+        if text.count(old) != 1:
+            raise ValueError("Unexpected map view code: " + old)
+        text = text.replace(old, new)
+    # Keep the six cheap PS1 tests. Only test the actual two triangles
+    # on rejection, and never resurrect quads crossing the camera plane.
+    pattern = r'(?m)(^ +if \(!psx_in_wide_x[^\n]+>= 0xF0U\)\n +\{\n) +goto cull;(?=\n +\}\n +visible:)'
+    def triangle(indices):
+        coords = ', '.join(f'(sint16)x{i}, (sint16)(scr->sxy_60.w[{i}] >> 16)' for i in indices)
+        return 'map_triangle_visible(' + coords + ', g_3ds_widescreen)'
+    fallback = ('            if (!sz0 || !sz1 || !sz2 || !sz3 || (!' +
+                triangle((0,1,2)) + ' && !' + triangle((1,2,3)) + ')) goto cull;')
+    text, count = re.subn(pattern, lambda m: m[1] + fallback, text)
+    if count != 3:
+        raise ValueError(f'Expected three map quad rejection paths, got {count}')
+    return text
+
+
 def guard_map_tiles(text):
     # Work on definitions only. Missing near tiles must not drop the queue.
     for name, stop, count in [('map_tile_draw', 'return', 3),
@@ -631,7 +657,7 @@ def main():
             raise ValueError("Unexpected Sound_stage_check layout")
         rewritten = rewritten.replace(check, "if (!list || list[Game_work.area_no] != id)")
     if os.path.basename(args.src) == "code_8001F828.c":
-        rewritten = guard_map_tiles(rewritten)
+        rewritten = guard_map_visibility(guard_map_tiles(rewritten))
     if os.path.basename(args.src) == "r3_st05_11898.c":
         rewritten = guard_downtown_wagon(rewritten)
     if os.path.basename(args.src) == "r3_st06_194D8.c":
