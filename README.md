@@ -1,5 +1,7 @@
 # RockMan3DS — Native Nintendo 3DS Decompilation Port of Mega Man Legends
 
+For Mega Man Legends 2, see the separate [RockManDash2 development source and setup guide](dash2/README.md).
+
 A native ARM32 Nintendo 3DS / Old 3DS XL port of *Mega Man Legends* (PlayStation 1, USA `SLUS-00603`), compiled directly from matching C decompilation source and running on the 3DS PICA200 GPU (`citro3d`) and 24-channel DSP (`ndsp`) at a locked **30 fps**.
 
 > **BYOG (Bring Your Own Game):** The website shows gameplay screenshots. Game data is not included. You must supply your own legal copy of *Mega Man Legends (USA)* (`SLUS-00603`) to build and extract game data.

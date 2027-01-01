@@ -5,7 +5,7 @@ const sample = "RockMan3DS v1.5.4 r16\nModel New 3DS XL\nIssue Crash\nLog -1\nDe
 const writes=[];
 const allow={limit:async()=>({success:true})};
 const env={LIMIT:allow,TOTAL:allow,REPORTS:{put:async(k,t,o)=>{writes.push([k,t,o])}}};
-const post=(text,bindings=env)=>api.fetch(new Request("https://worker.invalid/v1/reports",{
+const post=(text,bindings=env,route="/v1/reports")=>api.fetch(new Request("https://worker.invalid"+route,{
   method:"POST",headers:{"Content-Type":"text/plain; charset=utf-8","Content-Length":String(Buffer.byteLength(text))},body:text
 }),bindings);
 const saved=await post(sample);
@@ -24,3 +24,14 @@ assert.equal((await post(sample,{...env,REPORTS:{put:async()=>{throw Error()}}})
 assert.equal(writes.length,1);
 if(process.argv[2])assert.equal((await post(readFileSync(process.argv[2],"utf8"))).status,201);
 console.log("PASS private reports, validation, receipts, limits and storage errors");
+const second = sample.replace("RockMan3DS v1.5.4 r16","RockManDash2 Preview 1").replace("Log -1","Log 1")+
+  "Session Preview 1\nFrame 120 stage 12/2 mode 3 fps 29.9 KB 14000 underruns 0\n";
+const route2="/v1/dash2/reports";
+assert.equal((await post(second)).status,400);
+assert.equal((await post(sample,env,route2)).status,400);
+assert.equal((await post(second+"sdmc:/saves/file\n",env,route2)).status,400);
+assert.equal((await post(second,env,route2)).status,201);
+assert.match(writes.at(-1)[0],/^mml2\//);
+assert.equal(writes.at(-1)[1],second);
+assert.equal(writes.at(-1)[2].expirationTtl,2592000);
+console.log("PASS separate MML2 route, format, retention and storage prefix");
